@@ -56,7 +56,7 @@ import GHC.Core.DataCon
 import GHC.Core.PatSyn
 import GHC.Core.Type
 import GHC.Core.TyCo.Compare( eqType, eqTypes )
-import GHC.Core.Coercion ( eqCoercion, isReflCo )
+import GHC.Core.Coercion ( eqCoercion )
 import GHC.Core.TyCon    ( isNewTyCon )
 import GHC.Core.Multiplicity
 import GHC.Builtin.WiredIn.Types
@@ -665,15 +665,8 @@ tidyLPat _ (L loc (OrPat ty lpats))
 -- Unwrap reflexive CoPats before pattern classification.
 -- See Note [Eliminating reflexive CoPats].
 tidyLPat v (L loc (XPat (CoPat wrap pat _)))
-  | is_refl_wrap wrap
+  | isReflHsWrapper wrap
   = tidyLPat v (L loc pat)
-  where
-    is_refl_wrap WpHole            = True
-    is_refl_wrap (WpCast co)       = isReflCo co
-    is_refl_wrap (WpCompose w1 w2) = is_refl_wrap w1 && is_refl_wrap w2
-    is_refl_wrap (WpSubType w)     = is_refl_wrap w
-    is_refl_wrap (WpLet evs)       = isEmptyTcEvBinds evs
-    is_refl_wrap _                 = False
 
 -- Everything else goes through unchanged...
 tidyLPat _ non_interesting_pat

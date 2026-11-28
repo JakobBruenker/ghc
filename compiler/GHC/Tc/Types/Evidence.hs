@@ -9,7 +9,7 @@ module GHC.Tc.Types.Evidence (
   mkWpEvLams, mkWpLet, mkWpFun, mkWpRetainedFun, mkWpExistsPack, mkWpCastN, mkWpCastR, mkWpEta, mkWpSubType,
   SubMultCo(..), mkSubMultFunCo, subMultCoRKind,
   collectHsWrapBinders,
-  idHsWrapper, isIdHsWrapper, hsWrapperCast_maybe,
+  idHsWrapper, isIdHsWrapper, isReflHsWrapper, hsWrapperCast_maybe,
   pprHsWrapper, hsWrapDictBinders,
   optSubTypeHsWrapper,
 
@@ -531,6 +531,16 @@ idHsWrapper = WpHole
 isIdHsWrapper :: HsWrapper -> Bool
 isIdHsWrapper WpHole = True
 isIdHsWrapper _      = False
+
+-- | Return 'True' if this 'HsWrapper' contains only reflexive casts and empty
+-- evidence bindings.
+isReflHsWrapper :: HsWrapper -> Bool
+isReflHsWrapper WpHole            = True
+isReflHsWrapper (WpCast co)       = isReflCo co
+isReflHsWrapper (WpCompose w1 w2) = isReflHsWrapper w1 && isReflHsWrapper w2
+isReflHsWrapper (WpSubType w)     = isReflHsWrapper w
+isReflHsWrapper (WpLet evs)       = isEmptyTcEvBinds evs
+isReflHsWrapper _                 = False
 
 -- | Is this 'HsWrapper' a cast?
 hsWrapperCast_maybe :: HsWrapper -> Maybe TcMCoercionR
