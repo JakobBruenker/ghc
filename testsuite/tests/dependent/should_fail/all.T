@@ -296,3 +296,4 @@ test('NativeCalledHoleNoPanic', normal, compile_fail, ['-fno-show-valid-hole-fit
 test('NativeHoleLaterSignedFit', normal, compile_fail, ['-fno-show-provenance-of-hole-fits'])
 test('NativeEarlyHoleLaterSignedFit', normal, compile_fail, ['-fno-show-provenance-of-hole-fits'])
 test('NativeSourceTypeAppFail', normal, compile_fail, [''])
+test('NativeClosedFunDepTermVarFixpoint', normal, compile_fail, [''])

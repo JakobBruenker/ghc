@@ -1315,7 +1315,7 @@ deepSubstTyCoMapper
    subst_ch ch = StrictReaderT $ \subst -> return (deepSubstCoHole subst ch)
 
    subst_index v = StrictReaderT $ \subst ->
-     return (substNativeIndexUsing deepSubstTy subst v)
+     return (deepSubstTermVar subst v)
 
    index_bndr :: Id -> (Id -> SubstM r) -> SubstM r
    index_bndr old k = StrictReaderT $ \subst ->
@@ -1340,6 +1340,21 @@ deepSubstTyVar subst@(Subst _ _ tenv _) tv
     case lookupVarEnv tenv tv of
       Just ty -> ty
       Nothing -> TyVarTy (updateVarType (deepSubstTy subst) tv)
+
+-- | Substitute deeply into a free runtime index occurrence, updating the type
+-- and multiplicity of local 'Id's so fixpoint substitution converges when a
+-- substituted 'TyVar' appears in the index's type.
+deepSubstTermVar :: Subst -> Id -> Type
+deepSubstTermVar subst@(Subst in_scope ids _ _) v
+  | isGlobalId v
+  = TermVarTy v
+  | Nothing <- lookupVarEnv ids v
+  = let actual = lookupInScope in_scope v `orElse` v
+    in if isGlobalId actual
+         then TermVarTy actual
+         else TermVarTy (updateIdTypeAndMult (deepSubstTy subst) actual)
+  | otherwise
+  = substNativeIndexUsing deepSubstTy subst v
 
 deepSubstCoVar :: Subst -> CoVar -> Coercion
 deepSubstCoVar subst@(Subst _ _ _ cenv) cv
