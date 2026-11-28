@@ -2657,13 +2657,18 @@ tcTopSrcTablesWith prev_deriv =
         checkLocalOpenDeferrals extra_demands
         tcIndependentFamilyProducersWith derivs extra_demands g pure
 
+-- | Return 'True' when any typechecker plugin is active in 'HscEnv'.
+hasTcPlugins :: TcM Bool
+hasTcPlugins =
+  not . null . catMaybes . flip mapPlugins tcPlugin . hsc_plugins <$> getTopEnv
+
 tcTopSrcTablesCont :: Bool -> [DerivInfo]
                    -> ([DerivInfo] -> [(Name, SrcSpan)] -> HsGroup GhcRn -> TcM (TcGblEnv, TcLclEnv))
                    -> HsGroup GhcRn -> TcM (TcGblEnv, TcLclEnv)
 tcTopSrcTablesCont has_open_demands prev_deriv finish_cont group = do
     enabled <- xoptM LangExt.DependentTypes
     env <- getGblEnv
-    has_tc_plugins <- not . null . catMaybes . flip mapPlugins tcPlugin . hsc_plugins <$> getTopEnv
+    has_tc_plugins <- hasTcPlugins
     strict_mode <- xoptM LangExt.Strict
     hpc_mode <- goptM Opt_Hpc
     defer_on <- or <$> sequence
@@ -3395,7 +3400,7 @@ tcLocalOpenGroupWith prev_deriv demands group@HsGroup
                                     (opportunisticOpenDefinitions
                                       (tcg_ev_binds early_env `unionBags` evs) (tcg_binds early_env))
         let definitions@(def_map, _) = (opp_defs `plusNameEnv` req_defs, opp_owners `plusNameEnv` req_owners)
-        has_tc_plugins <- not . null . catMaybes . flip mapPlugins tcPlugin . hsc_plugins <$> getTopEnv
+        has_tc_plugins <- hasTcPlugins
         strict_mode <- xoptM LangExt.Strict
         hpc_mode <- goptM Opt_Hpc
         let demoted_in_rest = M.toList $ M.fromList

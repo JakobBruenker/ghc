@@ -4598,13 +4598,16 @@ then to the uninterpreted closed family @U:f@.
 
 When a typechecker plugin is active, allow any solved non-large-elimination
 local function to reach @U:f@ so the plugin can inspect or refute the goal.
-When no typechecker plugin is active, 'isSafeLocalUninterpretedRhs' restricts
-this fallback to lazy, non-HPC, non-bottoming Core right-hand sides without
-pattern-match error calls or strict single-@DEFAULT@ cases. Local recursive
-@let@/@where@ helpers are permitted when their branches are exhaustive. Direct
-top-level self-recursion is permitted only when the body scrutinizes literals
-with a @DEFAULT@ branch, which rejects unproductive structural loops on
-algebraic datatypes.
+When no typechecker plugin is active, 'isSafeLocalUninterpretedRhs' applies a
+syntactic check that restricts this fallback to lazy, non-HPC, non-bottoming
+Core right-hand sides without pattern-match error calls or strict
+single-@DEFAULT@ cases. Local recursive @let@/@where@ helpers are permitted
+when their branches are exhaustive. Direct top-level self-recursion is
+permitted only when the body scrutinizes literals with a @DEFAULT@ branch,
+which blocks direct structural loops on algebraic datatypes.
+'isSafeLocalUninterpretedRhs' does not prove termination: literal-case
+self-recursion and local recursive helpers can still diverge at runtime, which
+is harmless at the type level because @U:f@ has no equations and stays opaque.
 -}
 
 -- | Drop unreferenced non-recursive 'Core.Let' bindings left behind by
