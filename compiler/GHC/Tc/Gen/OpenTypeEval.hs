@@ -30,10 +30,10 @@ import GHC.Core.Reduction (Reduction(..))
 import GHC.Core.DataCon
   ( DataCon, classDataCon, dataConName, dataConRepArgTys, dataConTyCon, dataConUnivTyVars, dataConUserTyVars
   , dataConWorkId, dataConWrapId, isVanillaDataCon
-  , promoteDataCon, promotedDataConMatchabilityArity )
+  , splitPromotedDataConApp )
 import GHC.Core.InstEnv (instanceDFunId, isIncoherent, lookupUniqueInstEnv)
 import GHC.Core.TyCon
-  ( TyCon, closedFamilyTyConCoAxiom_maybe, isBoxedDataTyCon, isNewTyCon, isPromotedDataCon_maybe
+  ( TyCon, closedFamilyTyConCoAxiom_maybe, isBoxedDataTyCon, isNewTyCon
   , newTyConCo_maybe, tyConArity, tyConDataCons, tyConName )
 import GHC.Core.Predicate (classMethodInstTy, getClassPredTys_maybe, isUnaryClass)
 import GHC.Core.TyCo.FVs (tyCoVarsOfTypeList)
@@ -232,28 +232,18 @@ observeOpenType local_call indexed instantiated result_kind operands
     checkedOperand ty
       | Just (v, args) <- splitOpenRigid ty
       = OpenRigid v <$> checkArgs (varType v) args
-      | Just (promoted, args) <- splitTyConApp_maybe ty
-      , Just con <- isPromotedDataCon_maybe promoted
+      | Just (con, rest_args) <- splitPromotedDataConApp ty
       , Just (parent, parameters) <- splitTyConApp_maybe (typeKind ty)
       , parent == dataConTyCon con
       , Just field_types <- openDataConFieldTypes con parameters
-      , let n_ma = promotedDataConMatchabilityArity con
-            (ma_args, rest_args) = splitAt n_ma args
-            (prefix, fields) = splitAt (length parameters) rest_args
-      , length ma_args == n_ma
-      , all (`tcEqType` unmatchableDataConTy) ma_args
+      , let (prefix, fields) = splitAt (length parameters) rest_args
       , equalLength prefix parameters
       , and (zipWith tcEqType prefix parameters)
       , kindsMatch fields field_types
       = OpenConstructor con (map Type parameters) <$> traverse checkedOperand fields
       | indexed
-      , Just (promoted, args) <- splitTyConApp_maybe ty
-      , Just con <- isPromotedDataCon_maybe promoted
-      , let n_ma = promotedDataConMatchabilityArity con
-            (ma_args, rest_args) = splitAt n_ma args
-            (source, fields) = splitAt (length (dataConUserTyVars con)) rest_args
-      , length ma_args == n_ma
-      , all (`tcEqType` unmatchableDataConTy) ma_args
+      , Just (con, rest_args) <- splitPromotedDataConApp ty
+      , let (source, fields) = splitAt (length (dataConUserTyVars con)) rest_args
       , Just (worker, proofs, field_types) <- openIndexedDataCon con (typeKind ty) source
       , kindsMatch fields field_types
       = OpenConstructor con (map Type worker ++ map Coercion proofs) <$> traverse checkedOperand fields
@@ -667,14 +657,9 @@ sourceTableCoreTemplate owner table
       | let (q_tys, lhs_pats) = splitAt (length tvs) (coAxBranchLHS br)
       , equalLength lhs_pats arg_ids
       , Just q_tvs <- traverse getTyVar_maybe q_tys
-      , Just (prom_dc, dc_all_args) <- splitTyConApp_maybe (lhs_pats !! col_idx)
-      , Just dc <- isPromotedDataCon_maybe prom_dc
+      , Just (dc, dc_rest) <- splitPromotedDataConApp (lhs_pats !! col_idx)
       , dataConTyCon dc == tc
-      , let n_ma = promotedDataConMatchabilityArity dc
-            (dc_ma, dc_rest) = splitAt n_ma dc_all_args
-            (dc_univ, dc_field_pats) = splitAt (length tc_args) dc_rest
-      , length dc_ma == n_ma
-      , all (`tcEqType` unmatchableDataConTy) dc_ma
+      , let (dc_univ, dc_field_pats) = splitAt (length tc_args) dc_rest
       , equalLength dc_univ tc_args
       , Just field_tvs <- traverse getTyVar_maybe dc_field_pats
       , Just other_tvs <- sequence [ getTyVar_maybe p | (i, p) <- zip [0 ..] lhs_pats, i /= col_idx ]
@@ -694,11 +679,7 @@ sourceTableCoreTemplate owner table
 
     trans_rhs ty_subst term_env rhs_ty
       | Just tv <- getTyVar_maybe rhs_ty = lookup tv term_env
-      | Just (prom_c, c_args) <- splitTyConApp_maybe rhs_ty
-      , Just c <- isPromotedDataCon_maybe prom_c = do
-          let n_ma = promotedDataConMatchabilityArity c
-              (c_ma, c_rest) = splitAt n_ma c_args
-          guard (length c_ma == n_ma && all (`tcEqType` unmatchableDataConTy) c_ma)
+      | Just (c, c_rest) <- splitPromotedDataConApp rhs_ty = do
           let (c_univ, c_fields) = splitAt (length (dataConUnivTyVars c)) c_rest
           val_args <- traverse (trans_rhs ty_subst term_env) c_fields
           pure (mkApps (Var (dataConWorkId c)) (map (Type . substTy ty_subst) c_univ ++ val_args))

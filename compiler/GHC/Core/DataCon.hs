@@ -68,6 +68,8 @@ module GHC.Core.DataCon (
 
         -- ** Promotion related functions
         promoteDataCon, promotedDataConMatchabilityArity,
+        promotedDataConMatchabilityArgs, mkPromotedDataConApp,
+        stripPromotedDataConMatchabilityArgs, splitPromotedDataConApp,
         promotedRetainedFields, dataConHasPromotedRetained,
         dataConHasPromotedRetainedSiblings, validRetainedRecordFields
     ) where
@@ -2825,6 +2827,44 @@ promotedDataConMatchabilityArity con
       max 0 (tyConArity (promoteDataCon con)
              - length (dataConUserTyVars con)
              - dataConSourceArity con)
+
+-- | Return the leading 'unmatchableDataConTy' arguments for a promoted data
+-- constructor.
+-- See Note [Matchability of promoted constructor function fields].
+promotedDataConMatchabilityArgs :: DataCon -> [Type]
+promotedDataConMatchabilityArgs con =
+  replicate (promotedDataConMatchabilityArity con) unmatchableDataConTy
+
+-- | Build a promoted data constructor type application with
+-- 'unmatchableDataConTy' for all leading 'Matchability' parameters.
+-- See Note [Matchability of promoted constructor function fields].
+mkPromotedDataConApp :: DataCon -> [Type] -> Type
+mkPromotedDataConApp con args =
+  mkTyConApp (promoteDataCon con) (promotedDataConMatchabilityArgs con ++ args)
+
+-- | Strip leading 'unmatchableDataConTy' arguments from a promoted data
+-- constructor argument list.
+-- See Note [Matchability of promoted constructor function fields].
+stripPromotedDataConMatchabilityArgs :: DataCon -> [Type] -> Maybe [Type]
+stripPromotedDataConMatchabilityArgs con args
+  | length ma_args == n_ma
+  , all (`eqType` unmatchableDataConTy) ma_args
+  = Just rest_args
+  | otherwise
+  = Nothing
+  where
+    n_ma = promotedDataConMatchabilityArity con
+    (ma_args, rest_args) = splitAt n_ma args
+
+-- | Split a promoted data constructor type application whose leading
+-- 'Matchability' arguments are all 'unmatchableDataConTy'.
+-- See Note [Matchability of promoted constructor function fields].
+splitPromotedDataConApp :: Type -> Maybe (DataCon, [Type])
+splitPromotedDataConApp ty = do
+  (tc, args) <- splitTyConApp_maybe ty
+  con <- isPromotedDataCon_maybe tc
+  rest_args <- stripPromotedDataConMatchabilityArgs con args
+  pure (con, rest_args)
 
 -- | Replace unmatchable value-arrow annotations on constructor field spines
 -- with fresh 'Matchability' type variables for the promoted constructor kind.
