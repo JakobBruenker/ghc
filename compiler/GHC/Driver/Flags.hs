@@ -26,6 +26,7 @@ module GHC.Driver.Flags
    , minusWeverythingOpts
    , minusWcompatOpts
    , unusedBindsFlags
+   , totalityFlags
 
    , OnOff(..)
    , TurnOnFlag
@@ -453,6 +454,7 @@ data DumpFlag
    | Opt_D_dump_deriv
    | Opt_D_dump_ds
    | Opt_D_dump_ds_preopt
+   | Opt_D_dump_totality
    | Opt_D_dump_foreign
    | Opt_D_dump_inlinings
    | Opt_D_dump_verbose_inlinings
@@ -896,7 +898,6 @@ data GeneralFlag
    | Opt_WriteSourceEquations
    | Opt_ExplicitWriteSourceEquations
    | Opt_SuppressSourceEquations
-   | Opt_ReportTotality
    deriving (Eq, Show, Enum)
 
 -- | The set of flags which affect optimisation for the purposes of
@@ -1129,6 +1130,8 @@ data WarningFlag =
    | Opt_WarnPunBindings
    | Opt_WarnPunUses
    | Opt_WarnCusks                                  -- ^ @since 10.2
+   | Opt_WarnNonPositiveDatatypes                   -- ^ @since 10.2
+   | Opt_WarnNonTotalBindings                       -- ^ @since 10.2
    deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Return the names of a WarningFlag
@@ -1258,6 +1261,8 @@ warnFlagNames wflag = case wflag of
   Opt_WarnPunBindings                             -> "pun-bindings" :| []
   Opt_WarnPunUses                                 -> "pun-uses" :| []
   Opt_WarnCusks                                   -> "cusks" :| []
+  Opt_WarnNonPositiveDatatypes                    -> "non-positive-datatypes" :| []
+  Opt_WarnNonTotalBindings                        -> "non-total-bindings" :| []
 
 -- -----------------------------------------------------------------------------
 -- Standard sets of warning options
@@ -1275,6 +1280,7 @@ warnFlagNames wflag = case wflag of
 -- e.g. using @-Wcompat@ to enable all warnings in the 'W_compat' group.
 data WarningGroup = W_compat
                   | W_unused_binds
+                  | W_totality
                   | W_extended_warnings
                   | W_default
                   | W_extra
@@ -1285,6 +1291,7 @@ data WarningGroup = W_compat
 warningGroupName :: WarningGroup -> String
 warningGroupName W_compat            = "compat"
 warningGroupName W_unused_binds      = "unused-binds"
+warningGroupName W_totality          = "totality"
 warningGroupName W_extended_warnings = "extended-warnings"
 warningGroupName W_default           = "default"
 warningGroupName W_extra             = "extra"
@@ -1294,6 +1301,7 @@ warningGroupName W_everything        = "everything"
 warningGroupFlags :: WarningGroup -> [WarningFlag]
 warningGroupFlags W_compat            = minusWcompatOpts
 warningGroupFlags W_unused_binds      = unusedBindsFlags
+warningGroupFlags W_totality          = totalityFlags
 warningGroupFlags W_extended_warnings = []
 warningGroupFlags W_default           = standardWarnings
 warningGroupFlags W_extra             = minusWOpts
@@ -1309,6 +1317,7 @@ warningGroupFlags W_everything        = minusWeverythingOpts
 warningGroupIncludesExtendedWarnings :: WarningGroup -> Bool
 warningGroupIncludesExtendedWarnings W_compat            = False
 warningGroupIncludesExtendedWarnings W_unused_binds      = False
+warningGroupIncludesExtendedWarnings W_totality          = False
 warningGroupIncludesExtendedWarnings W_extended_warnings = True
 warningGroupIncludesExtendedWarnings W_default           = True
 warningGroupIncludesExtendedWarnings W_extra             = True
@@ -1465,3 +1474,9 @@ unusedBindsFlags = [ Opt_WarnUnusedTopBinds
                    , Opt_WarnUnusedLocalBinds
                    , Opt_WarnUnusedPatternBinds
                    ]
+
+-- | Things you get with @-Wtotality@.
+totalityFlags :: [WarningFlag]
+totalityFlags = [ Opt_WarnNonPositiveDatatypes
+                , Opt_WarnNonTotalBindings
+                ]

@@ -535,21 +535,69 @@ GADT equality Givens:
   constructors under ``Suggested fixes``.
 
 Dependent Haskell does not require termination by default. Authors who want
-local structural termination feedback can enable :ghc-flag:`-freport-totality`.
+strict positivity or structural termination checks can enable
+:ghc-flag:`-Wnon-positive-datatypes`, :ghc-flag:`-Wnon-total-bindings`,
+the warning group :ghc-flag:`-Wtotality`, or the dump flag
+:ghc-flag:`-ddump-totality`. None of these flags are enabled by
+:ghc-flag:`-Wall` or :extension:`DependentTypes`.
 
-.. ghc-flag:: -freport-totality
-    :shortdesc: Emit an advisory structural totality report for top-level bindings.
+.. ghc-flag:: -Wnon-positive-datatypes
+    :shortdesc: Warn on data and newtype declarations that are not strictly positive.
     :type: dynamic
-    :reverse: -fno-report-totality
-    :category: verbosity
+    :reverse: -Wno-non-positive-datatypes
+    :category: warnings
 
     :default: off
     :since: 10.2
 
-    Inspect zonked top-level value bindings and emit one informational
-    ``totality: <name>: <status>`` diagnostic per binding. The report is
-    advisory: it never fails compilation under :ghc-flag:`-Werror`, and it does
-    not alter Core conversion, optimization, or ``.hi`` interface files.
+    Warn when a local ``data`` or ``newtype`` declaration contains a
+    non-strictly-positive recursive occurrence (including mutual recursion
+    and occurrences hidden behind type synonyms or container types). Use
+    ``-Werror=non-positive-datatypes`` to reject non-positive datatypes as
+    compile errors.
+
+.. ghc-flag:: -Wnon-total-bindings
+    :shortdesc: Warn on top-level bindings not verified as structurally total.
+    :type: dynamic
+    :reverse: -Wno-non-total-bindings
+    :category: warnings
+
+    :default: off
+    :since: 10.2
+
+    Warn when a zonked top-level value binding cannot be verified as
+    ``checked-structural`` (for example, non-structural recursion, mutual
+    recursion, partial or guarded equations, higher-order calls, unlifted or
+    non-positive domains, or calls to unverified imports). Use
+    ``-Werror=non-total-bindings`` to reject unverified bindings as compile
+    errors.
+
+.. ghc-flag:: -Wtotality
+    :shortdesc: Enable -Wnon-positive-datatypes and -Wnon-total-bindings.
+    :type: dynamic
+    :reverse: -Wno-totality
+    :category: warnings
+
+    :default: off
+    :since: 10.2
+
+    Warning group enabling both :ghc-flag:`-Wnon-positive-datatypes` and
+    :ghc-flag:`-Wnon-total-bindings`. Pass ``-Werror=totality`` to turn both
+    checks into compile errors.
+
+.. ghc-flag:: -ddump-totality
+    :shortdesc: Dump structural totality classifications for top-level bindings.
+    :type: dynamic
+    :category: debugging
+
+    :default: off
+    :since: 10.2
+
+    Inspect local algebraic datatypes and zonked top-level value bindings and
+    dump one classification line per binding (plus any non-positive local
+    datatypes) through GHC's standard dump output. The dump is advisory: it
+    never fails compilation under :ghc-flag:`-Werror`, and it does not alter
+    Core conversion, optimization, or ``.hi`` interface files.
 
     GHC recomputes the top-level call graph across signed and unsigned bindings,
     checks pattern-match coverage privately without requiring

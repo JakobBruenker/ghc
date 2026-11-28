@@ -267,6 +267,12 @@ instance Diagnostic DsMessage where
            2
            (hsep $ punctuate comma $
             map ppr (take maxCons cons) ++ [ ellipsis | lengthExceeds cons maxCons ])
+    DsNonPositiveDatatype name -> mkSimpleDecorated $
+      text "Datatype" <+> quotes (ppr name) <+> text "is not strictly positive."
+    DsNonTotalBinding name reason -> mkSimpleDecorated $
+      text "Binding" <+> quotes (ppr name)
+        <+> text "could not be verified as structurally total"
+        <+> parens (text reason) <> dot
 
   diagnosticReason = \case
     DsUnknownMessage m          -> diagnosticReason m
@@ -299,6 +305,8 @@ instance Diagnostic DsMessage where
     DsRuleMightInlineFirst{}                    -> WarningWithFlag Opt_WarnInlineRuleShadowing
     DsAnotherRuleMightFireFirst{}               -> WarningWithFlag Opt_WarnInlineRuleShadowing
     DsIncompleteRecordSelector{}                -> WarningWithFlag Opt_WarnIncompleteRecordSelectors
+    DsNonPositiveDatatype{}                     -> WarningWithFlag Opt_WarnNonPositiveDatatypes
+    DsNonTotalBinding{}                         -> WarningWithFlag Opt_WarnNonTotalBindings
 
   diagnosticHints = \case
     DsUnknownMessage m          -> diagnosticHints m
@@ -337,6 +345,8 @@ instance Diagnostic DsMessage where
     DsRuleMightInlineFirst _ lhs_id rule_act    -> [SuggestAddInlineOrNoInlinePragma lhs_id rule_act]
     DsAnotherRuleMightFireFirst _ bad_rule _    -> [SuggestAddPhaseToCompetingRule bad_rule]
     DsIncompleteRecordSelector{}                -> noHints
+    DsNonPositiveDatatype{}                     -> noHints
+    DsNonTotalBinding{}                         -> noHints
 
   diagnosticCode = constructorCode @GHC
 

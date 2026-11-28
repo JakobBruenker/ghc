@@ -17,7 +17,7 @@ DepPatternMatrix stresses three coupled passes:
 2. Pattern-match coverage checking (GHC.HsToCore.Pmc) under
    -Werror=incomplete-patterns, verifying that all impossible off-diagonal
    clauses are refuted without redundant catch-all equations.
-3. Advisory structural totality checking (-freport-totality) across indexed
+3. Advisory structural totality checking (-ddump-totality) across indexed
    recursive functions and existential unpackings.
 -}
 

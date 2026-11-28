@@ -178,6 +178,12 @@ data DsMessage
   -- | Separate equations would match a linear retained package more than once.
   | DsLinearRetainedPackageRows
 
+  -- A data or newtype declaration has a non-strictly-positive recursive occurrence.
+  | DsNonPositiveDatatype !Name
+
+  -- A top-level binding could not be verified as structurally total.
+  | DsNonTotalBinding !Name !String
+
   deriving Generic
 
 -- The positional number of the argument for an expression (first, second, third, etc)

@@ -221,7 +221,7 @@ test('NativeBootSigmaExists', extra_files(['NativeBootSigmaExistsProvider.hs', '
 test('NativeAutoNumLiterals', extra_files(['NativeAutoNumLiteralsProvider.hs', 'NativeAutoNumExplicitFam.hs', 'NativeAutoNumMTransProvider.hs', 'NativeAutoNumMTransClient.hs']), multimod_compile_and_run, ['NativeAutoNumLiterals', ''])
 test('NativeProposal378PatternsAndT2T', extra_files(['NativeProposal378PatternsAndT2TProvider.hs']), multimod_compile_and_run, ['NativeProposal378PatternsAndT2T', ''])
 test('NativeHaskLibInterop', [omit_ways(ghci_ways), extra_files(['HaskLibCore.hs', 'HaskLibProps.hs', 'HaskLibOrdinaryClient.hs', 'HaskLibDependentClient.hs'])], multimod_compile_and_run, ['NativeHaskLibInterop', '-fobject-code'])
-test('NativeTotalityReport', omit_ways(ghci_ways), warn_and_run, ['-v0 -freport-totality -Wno-incomplete-patterns -Werror'])
+test('NativeTotalityReport', omit_ways(ghci_ways), warn_and_run, ['-v0 -ddump-totality -dsuppress-timestamps -Wno-incomplete-patterns -Werror'])
 test('NativeRetainedScrutineePoly', extra_files(['NativeRetainedScrutineePolyProvider.hs', 'NativeRetainedScrutineePitaSurface.hs']), multimod_compile_and_run, ['NativeRetainedScrutineePoly', ''])
 test('NativeDataHeraldInTypes', extra_files(['NativeDataHeraldInTypesProvider.hs', 'NativeDataHeraldPunsOn.hs', 'NativeDataHeraldNoPunWarnings.hs']), multimod_compile_and_run, ['NativeDataHeraldInTypes', ''])
 test('NativeMutualLargeElimData', extra_files(['NativeMutualLargeElimDataProvider.hs']), multimod_compile_and_run, ['NativeMutualLargeElimData', '-Werror=inaccessible-code -Werror=incomplete-patterns'])

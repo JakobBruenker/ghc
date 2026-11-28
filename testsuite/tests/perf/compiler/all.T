@@ -934,7 +934,7 @@ test('DepPatternMatrix',
      , collect_compiler_residency(15)
      , collect_compiler_stats('bytes allocated', 3) ],
      compile,
-     ['-v0 -O -Werror=incomplete-patterns -freport-totality'])
+     ['-v0 -O -Werror=incomplete-patterns -ddump-totality'])
 
 test('NoDepBaseline',
      [ only_ways(['normal'])

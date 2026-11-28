@@ -1,8 +1,9 @@
--- | Conservative advisory totality report for top-level bindings.
+-- | Structural totality and strict positivity checks for top-level bindings
+-- and algebraic datatypes.
 -- See Note [Advisory structural totality report].
 module GHC.Tc.Gen.Totality
   ( TotalityStatus (..)
-  , reportModuleTotality
+  , checkModuleTotality
   ) where
 
 import GHC.Prelude
@@ -25,19 +26,22 @@ import GHC.Core.TyCon
   , tyConName
   , tyConTyVars
   )
-import GHC.Core.Type (coreFullView, isUnliftedType, mkTyVarTys)
+import GHC.Core.Type (coreFullView, expandTypeSynonyms, isUnliftedType, mkTyVarTys)
 import GHC.Data.Bag (bagToList)
 import GHC.Data.Graph.Directed
   ( Node (..)
   , SCC (..)
   , stronglyConnCompFromEdgedVerticesUniq
   )
+import GHC.Driver.Config.Diagnostic (initDiagOpts)
 import GHC.Driver.DynFlags
-  ( DynFlags
+  ( DumpFlag (Opt_D_dump_totality)
+  , DynFlags
   , GeneralFlag (Opt_Hpc)
   , WarningFlag (..)
   , gopt_unset
   , initPromotionTickContext
+  , wopt
   , wopt_set
   )
 import GHC.Driver.Env (HscEnv (..), hscUpdateFlags, hsc_unit_env)
@@ -48,12 +52,14 @@ import GHC.HsToCore.Monad (initDs)
 import GHC.Tc.Types (TcGblEnv (..))
 import GHC.Types.Basic (RecFlag (..))
 import GHC.Types.Error
-  ( MessageClass (MCInfo)
+  ( Messages
   , MsgEnvelope (..)
+  , addMessage
+  , emptyMessages
   , getErrorMessages
   , getWarningMessages
-  , mkLocMessage
   )
+import GHC.Utils.Error (mkMsgEnvelope)
 import GHC.Types.Id (Id, idMult, idName, idType, isClassOpId_maybe, isDataConId_maybe)
 import GHC.Types.Name
   ( Name
@@ -87,51 +93,59 @@ import GHC.Types.Var.Set
   , unionVarSets
   )
 import GHC.Unit.Module (Module)
-import GHC.Utils.Logger (logFlags, putLogMsg)
+import GHC.Utils.Logger (DumpFormat (FormatText), logHasDumpFlag, putDumpFileMaybe')
 import GHC.Utils.Misc (equalLength)
 import GHC.Utils.Outputable
-  ( Depth (AllTheWay)
-  , Outputable (..)
+  ( Outputable (..)
   , colon
   , parens
   , text
-  , withUserStyle
+  , vcat
   , (<+>)
   , (<>)
   )
 
-import Control.Monad (foldM, forM_)
+import Control.Monad (foldM)
 import Data.List (sortBy)
 import qualified Data.List.NonEmpty as NE
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 
 {- Note [Advisory structural totality report]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 GHC Proposal #378 (Section 4.10) keeps Haskell partial by default. Type
 conversion, proof erasure, and module interfaces do not assume termination.
 At the same time, authors of proofs and indexed programs want local feedback
-on whether a function is total on finite, total inputs; see GHC Proposal #378
-(§4.13) and Casinghino, Sjöberg and Weirich (POPL 2014).
+on strict positivity and whether a function is total on finite, total inputs;
+see GHC Proposal #378 (§4.13) and Casinghino, Sjöberg and Weirich (POPL 2014).
 
-When -freport-totality is enabled, reportModuleTotality inspects the zonked
-top-level value bindings of the module and emits one informational MCInfo
-line per user binding. The report is strictly advisory:
-  1. It never fails compilation, even under -Werror.
-  2. It does not change Core conversion, simplifier rules, or .hi files.
-  3. It distinguishes three statuses:
-       * checked-structural: covered, unguarded equations over closed,
-         strictly positive algebraic data types; first-order argument and
-         result types; no external or higher-order calls; and either no
-         recursion or direct self-recursion on a strict constructor subterm
-         in one fixed parameter position.
-       * trusted-import: reserved for external functions with an explicit
-         verified contract. Ordinary Haskell imports carry no totality
-         contract, so calls to external functions stay unknown.
-       * unknown (reason): mutual recursion, uncovered or guarded equations,
-         higher-order calls or function-typed parameters, unlifted or
-         non-positive domains, calls to external imports, calls to local
-         bindings that are not checked-structural, or non-structural
-         recursive arguments.
+Three opt-in controls drive checkModuleTotality (none enabled by -Wall or
+-XDependentTypes):
+  1. -ddump-totality dumps one line per user binding (plus any non-positive
+     local datatypes) through GHC's standard dump logger. It never fails
+     compilation, even under -Werror.
+  2. -Wnon-positive-datatypes emits DsNonPositiveDatatype warnings on user
+     data and newtype declarations that contain a non-strictly-positive
+     recursive occurrence (including mutual recursion and expanded synonyms).
+  3. -Wnon-total-bindings emits DsNonTotalBinding warnings on user top-level
+     bindings classified as unknown.
+  4. The warning group -Wtotality enables both -Wnon-positive-datatypes and
+     -Wnon-total-bindings, so -Werror=totality rejects both as compile errors.
+
+None of these flags alter Core conversion, simplifier rules, or .hi files.
+Binding classification distinguishes three statuses:
+  * checked-structural: covered, unguarded equations over closed,
+    strictly positive algebraic data types; first-order argument and
+    result types; no external or higher-order calls; and either no
+    recursion or direct self-recursion on a strict constructor subterm
+    in one fixed parameter position.
+  * trusted-import: reserved for external functions with an explicit
+    verified contract. Ordinary Haskell imports carry no totality
+    contract, so calls to external functions stay unknown.
+  * unknown (reason): mutual recursion, uncovered or guarded equations,
+    higher-order calls or function-typed parameters, unlifted or
+    non-positive domains, calls to external imports, calls to local
+    bindings that are not checked-structural, or non-structural
+    recursive arguments.
 
 Why recompute the call graph?
 Type inference breaks binding cycles at explicit type signatures (see
@@ -139,7 +153,7 @@ Note [Polymorphic recursion] in GHC.Hs.Binds). A signed function in the
 zonked AST therefore sits in its own singleton AbsBinds even when it calls
 or is called by another top-level function. Furthermore, an unsigned
 recursive binding refers to abe_mono internally and abe_poly externally.
-Function reportModuleTotality maps every abe_mono and abe_poly Name to one
+Function checkModuleTotality maps every abe_mono and abe_poly Name to one
 canonical top-level Name and recomputes strongly connected components across
 all user top-level bindings before classification.
 
@@ -186,37 +200,89 @@ data SelfCall = SelfCall
   , scSubterms :: ![VarSet]
   }
 
--- | Analyze zonked top-level bindings and log advisory totality statuses.
+-- | Analyze local datatypes and zonked top-level bindings, dumping totality
+-- output when @-ddump-totality@ is set and returning any requested
+-- @-Wnon-positive-datatypes@ or @-Wnon-total-bindings@ warnings.
 -- See Note [Advisory structural totality report].
-reportModuleTotality :: HscEnv -> TcGblEnv -> IO ()
-reportModuleTotality hsc_env tcg_env = do
-  let dflags       = hsc_dflags hsc_env
-      logger       = hsc_logger hsc_env
-      this_mod     = tcg_semantic_mod tcg_env
-      ptc          = initPromotionTickContext dflags
-      name_ppr_ctx = mkNamePprCtx ptc (hsc_unit_env hsc_env) (tcg_rdr_env tcg_env)
-      (raw_tops, alias_pairs) = collectTopBindings this_mod (tcg_binds tcg_env)
-      tops         = sortBy compareTopBinding raw_tops
-      top_set      = mkNameSet (map tbName tops)
-      alias_env    = mkNameEnv alias_pairs
-      resolve v    = resolveTopCallee this_mod top_set alias_env v
-      nodes        = [ DigraphNode tb (tbName tb) (bindingCallees resolve (tbInnerBind tb))
-                     | tb <- tops
-                     ]
-      sccs         = stronglyConnCompFromEdgedVerticesUniq nodes
-      pmc_hsc_env  = hscUpdateFlags enablePmcFlags hsc_env
+checkModuleTotality :: HscEnv -> TcGblEnv -> IO (Messages DsMessage)
+checkModuleTotality hsc_env tcg_env = do
+  let dflags         = hsc_dflags hsc_env
+      logger         = hsc_logger hsc_env
+      this_mod       = tcg_semantic_mod tcg_env
+      ptc            = initPromotionTickContext dflags
+      name_ppr_ctx   = mkNamePprCtx ptc (hsc_unit_env hsc_env) (tcg_rdr_env tcg_env)
+      diag_opts      = initDiagOpts dflags
+      want_dump      = logHasDumpFlag logger Opt_D_dump_totality
+      want_non_pos   = wopt Opt_WarnNonPositiveDatatypes dflags
+      want_non_total = wopt Opt_WarnNonTotalBindings dflags
 
-  (status_env, _) <- foldM (classifyScc pmc_hsc_env tcg_env this_mod resolve)
-                           (mkNameEnv [], mkNameEnv [])
-                           sccs
+      non_pos_tcs
+        | want_non_pos || want_dump = findNonPositiveDatatypes this_mod (tcg_tcs tcg_env)
+        | otherwise                 = []
 
-  forM_ tops $ \tb -> do
-    let status = case lookupNameEnv status_env (tbName tb) of
-                   Just st -> st
-                   Nothing -> TotalityUnknown "unanalyzed binding"
-        msg    = text "totality:" <+> ppr (getOccName (tbName tb)) <> colon <+> ppr status
-        doc    = withUserStyle name_ppr_ctx AllTheWay (mkLocMessage MCInfo (tbSpan tb) msg)
-    putLogMsg logger (logFlags logger) MCInfo (tbSpan tb) doc
+  binding_results <-
+    if want_non_total || want_dump
+      then do
+        let (raw_tops, alias_pairs) = collectTopBindings this_mod (tcg_binds tcg_env)
+            tops        = sortBy compareTopBinding raw_tops
+            top_set     = mkNameSet (map tbName tops)
+            alias_env   = mkNameEnv alias_pairs
+            resolve v   = resolveTopCallee this_mod top_set alias_env v
+            nodes       = [ DigraphNode tb (tbName tb) (bindingCallees resolve (tbInnerBind tb))
+                          | tb <- tops
+                          ]
+            sccs        = stronglyConnCompFromEdgedVerticesUniq nodes
+            pmc_hsc_env = hscUpdateFlags enablePmcFlags hsc_env
+        (status_env, _) <- foldM (classifyScc pmc_hsc_env tcg_env this_mod resolve)
+                                 (mkNameEnv [], mkNameEnv [])
+                                 sccs
+        return
+          [ ( tb
+            , fromMaybe (TotalityUnknown "unanalyzed binding")
+                        (lookupNameEnv status_env (tbName tb))
+            )
+          | tb <- tops
+          ]
+      else return []
+
+  if want_dump
+    then do
+      let tc_lines =
+            [ text "datatype" <+> ppr (getOccName (tyConName tc)) <> colon <+> text "non-positive"
+            | tc <- non_pos_tcs
+            ]
+          bind_lines =
+            [ ppr (getOccName (tbName tb)) <> colon <+> ppr status
+            | (tb, status) <- binding_results
+            ]
+      putDumpFileMaybe' logger name_ppr_ctx Opt_D_dump_totality "Totality" FormatText
+                        (vcat (tc_lines ++ bind_lines))
+    else return ()
+
+  let non_pos_msgs
+        | want_non_pos =
+            foldr
+              (\tc acc ->
+                let nm = tyConName tc
+                in mkMsgEnvelope diag_opts (nameSrcSpan nm) name_ppr_ctx (DsNonPositiveDatatype nm)
+                     `addMessage` acc)
+              emptyMessages
+              non_pos_tcs
+        | otherwise = emptyMessages
+
+      all_msgs
+        | want_non_total =
+            foldr
+              (\(tb, status) acc -> case status of
+                TotalityUnknown reason ->
+                  mkMsgEnvelope diag_opts (tbSpan tb) name_ppr_ctx (DsNonTotalBinding (tbName tb) reason)
+                    `addMessage` acc
+                _ -> acc)
+              non_pos_msgs
+              binding_results
+        | otherwise = non_pos_msgs
+
+  return all_msgs
 
 -- | Enable pattern-match exhaustiveness checks in a local 'DynFlags' copy.
 enablePmcFlags :: DynFlags -> DynFlags
@@ -230,14 +296,90 @@ enablePmcFlags dflags =
 -- | Order top-level bindings deterministically by source span and name.
 compareTopBinding :: TopBinding -> TopBinding -> Ordering
 compareTopBinding a b =
-  case compareSpan (tbSpan a) (tbSpan b) of
-    EQ  -> stableNameCmp (tbName a) (tbName b)
+  compareSpanAndName (tbSpan a) (tbName a) (tbSpan b) (tbName b)
+
+-- | Order source-level declarations deterministically by source span and name.
+compareSpanAndName :: SrcSpan -> Name -> SrcSpan -> Name -> Ordering
+compareSpanAndName sp1 nm1 sp2 nm2 =
+  case compareSpan sp1 sp2 of
+    EQ  -> stableNameCmp nm1 nm2
     ord -> ord
   where
     compareSpan (RealSrcSpan r1 _) (RealSrcSpan r2 _) = compare r1 r2
     compareSpan (RealSrcSpan _ _)  _                  = LT
     compareSpan _                  (RealSrcSpan _ _)  = GT
     compareSpan _                  _                  = EQ
+
+-- | Find user-written data and newtype declarations in the module that contain
+-- a non-strictly-positive recursive occurrence.
+findNonPositiveDatatypes :: Module -> [TyCon] -> [TyCon]
+findNonPositiveDatatypes this_mod tcs =
+  [ tc
+  | tc <- user_tcs
+  , let scc_names = fromMaybe (unitNameSet (tyConName tc))
+                              (lookupNameEnv scc_env (tyConName tc))
+  , not (isStrictlyPositiveDatatype scc_names tc)
+  ]
+  where
+    user_tcs = sortBy (\a b -> compareSpanAndName (nameSrcSpan (tyConName a)) (tyConName a)
+                                                  (nameSrcSpan (tyConName b)) (tyConName b))
+      [ tc
+      | tc <- tcs
+      , isAlgTyCon tc
+      , not (isClassTyCon tc)
+      , not (isFamilyTyCon tc)
+      , not (isAbstractTyCon tc)
+      , let nm = tyConName tc
+      , nameModule_maybe nm == Just this_mod
+      , not (isDerivedOccName (getOccName nm))
+      , not (isGeneratedSrcSpan (nameSrcSpan nm))
+      ]
+    user_set = mkNameSet (map tyConName user_tcs)
+    nodes =
+      [ DigraphNode tc (tyConName tc) (datatypeDeps tc)
+      | tc <- user_tcs
+      ]
+    sccs = stronglyConnCompFromEdgedVerticesUniq nodes
+    scc_env = mkNameEnv
+      [ (tyConName tc, scc_names)
+      | scc <- sccs
+      , let members   = case scc of
+                          AcyclicSCC tc  -> [tc]
+                          CyclicSCC  mts -> mts
+            scc_names = mkNameSet (map tyConName members)
+      , tc <- members
+      ]
+
+    datatypeDeps :: TyCon -> [Name]
+    datatypeDeps tc =
+      [ nm
+      | dc <- tyConDataCons tc
+      , let (_, _, eq_spec, theta, orig_args, _) = dataConFullSig dc
+            tys = eqSpecPreds eq_spec ++ theta ++ map scaledThing orig_args
+      , ty <- tys
+      , dep_tc <- nonDetEltsUniqSet (tyConsOfType (expandTypeSynonyms ty))
+      , let nm = tyConName dep_tc
+      , nm `elemNameSet` user_set
+      ]
+
+-- | Check that every constructor of a data or newtype declaration is strictly
+-- positive with respect to its mutually recursive SCC.
+isStrictlyPositiveDatatype :: NameSet -> TyCon -> Bool
+isStrictlyPositiveDatatype scc_names tc =
+  all strictlyPositiveCon (tyConDataCons tc)
+  where
+    strictlyPositiveCon :: DataCon -> Bool
+    strictlyPositiveCon dc =
+      let (_, _, eq_spec, theta, orig_args, _) = dataConFullSig dc
+      in all (noTyConOcc scc_names) (eqSpecPreds eq_spec ++ theta)
+           && all (strictlyPositiveInSet True scc_names . scaledThing) orig_args
+
+-- | Check that none of the target 'TyCon' names appear in a type (after
+-- expanding type synonyms).
+noTyConOcc :: NameSet -> Type -> Bool
+noTyConOcc rec_tcs ty =
+  not (any ((`elemNameSet` rec_tcs) . tyConName)
+           (nonDetEltsUniqSet (tyConsOfType (expandTypeSynonyms ty))))
 
 -- | Extract user-written top-level bindings and map mono/poly names to canonical names.
 collectTopBindings :: Module -> LHsBinds GhcTc -> ([TopBinding], [(Name, Name)])
@@ -1007,16 +1149,19 @@ isClosedPositiveAlgTyCon tc =
     && not (isAbstractTyCon tc)
     && all strictlyPositiveCon (tyConDataCons tc)
   where
+    rec_set = unitNameSet (tyConName tc)
     strictlyPositiveCon :: DataCon -> Bool
     strictlyPositiveCon dc =
       let (_, _, eq_spec, _, _, _) = dataConFullSig dc
-      in all (not . mentionsTyCon tc) (eqSpecPreds eq_spec)
-           && all (strictlyPositiveIn tc . scaledThing) (dataConOrigArgTys dc)
+      in all (noTyConOcc rec_set) (eqSpecPreds eq_spec)
+           && all (strictlyPositiveInSet False rec_set . scaledThing) (dataConOrigArgTys dc)
 
--- | Check that 'tc' never occurs to the left of an arrow, inside a binder kind,
--- under a type family, or in a non-strictly-positive container argument.
-strictlyPositiveIn :: TyCon -> Type -> Bool
-strictlyPositiveIn target = go (unitNameSet (tyConName target)) emptyVarSet
+-- | Check that no 'TyCon' in 'initial_rec_tcs' occurs to the left of an arrow,
+-- inside a binder kind, under a type family, or in a non-strictly-positive
+-- container argument.
+strictlyPositiveInSet :: Bool -> NameSet -> Type -> Bool
+strictlyPositiveInSet allow_newtypes initial_rec_tcs ty_in =
+  go initial_rec_tcs emptyVarSet (expandTypeSynonyms ty_in)
   where
     no_occ rec_tcs pos_tvs ty =
       isEmptyVarSet (tyCoVarsOfType ty `intersectVarSet` pos_tvs)
@@ -1042,14 +1187,14 @@ strictlyPositiveIn target = go (unitNameSet (tyConName target)) emptyVarSet
           CastTy t _ -> go rec_tcs pos_tvs t
           TyConApp tc args
             | isAlgTyCon tc
-            , not (isNewTyCon tc)
+            , allow_newtypes || not (isNewTyCon tc)
             , not (isClassTyCon tc)
             , not (isFamilyTyCon tc)
             , not (isAbstractTyCon tc)
             , let tc_tvs = tyConTyVars tc
             , equalLength args tc_tvs
             , all (\dc -> let (_, _, eq_spec, _, _, _) = dataConFullSig dc
-                          in all (no_occ rec_tcs pos_tvs) (eqSpecPreds eq_spec))
+                          in all (no_occ rec_tcs pos_tvs . expandTypeSynonyms) (eqSpecPreds eq_spec))
                   (tyConDataCons tc)
             -> if tyConName tc `elemNameSet` rec_tcs
                  then all (no_occ rec_tcs pos_tvs) args || eqTypes args (mkTyVarTys tc_tvs)
@@ -1058,22 +1203,6 @@ strictlyPositiveIn target = go (unitNameSet (tyConName target)) emptyVarSet
                                                      , not (no_occ rec_tcs pos_tvs arg) ]
                           rec_tcs'   = extendNameSet rec_tcs (tyConName tc)
                       in isEmptyVarSet active_tvs ||
-                         all (\dc -> all (go rec_tcs' active_tvs . scaledThing) (dataConOrigArgTys dc))
+                         all (\dc -> all (go rec_tcs' active_tvs . expandTypeSynonyms . scaledThing) (dataConOrigArgTys dc))
                              (tyConDataCons tc)
           _ -> False
-
--- | Test whether 'target' appears anywhere in a type.
-mentionsTyCon :: TyCon -> Type -> Bool
-mentionsTyCon target ty0 = case coreFullView ty0 of
-  TyConApp tc args  -> tc == target || any (mentionsTyCon target) args
-  FunTy _ _ _ a b   -> mentionsTyCon target a || mentionsTyCon target b
-  DepFunTy _ bndr b -> mentionsTyCon target (varType bndr) || mentionsTyCon target (idMult bndr) || mentionsTyCon target b
-  ForAllTy _ bndr b -> mentionsTyCon target (binderType bndr) || mentionsTyCon target b
-  ExistsTy _ tv b   -> mentionsTyCon target (varType tv) || mentionsTyCon target b
-  DepDictTy d b     -> mentionsTyCon target (varType d) || mentionsTyCon target b
-  ClassAppTy _ i d a k -> any (mentionsTyCon target) [i, d, a, k]
-  TermAppTy f a     -> mentionsTyCon target (varType f) || mentionsTyCon target a
-  TermVarTy v       -> mentionsTyCon target (varType v)
-  AppTy f a         -> mentionsTyCon target f || mentionsTyCon target a
-  CastTy t _        -> mentionsTyCon target t
-  _                 -> False

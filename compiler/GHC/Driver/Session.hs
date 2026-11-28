@@ -1550,6 +1550,8 @@ dynamic_flags_deps = [
         (setDumpFlag Opt_D_dump_ds)
   , make_ord_flag defGhcFlag "ddump-ds-preopt"
         (setDumpFlag Opt_D_dump_ds_preopt)
+  , make_ord_flag defGhcFlag "ddump-totality"
+        (setDumpFlag Opt_D_dump_totality)
   , make_ord_flag defGhcFlag "ddump-foreign"
         (setDumpFlag Opt_D_dump_foreign)
   , make_ord_flag defGhcFlag "ddump-inlinings"
@@ -2420,6 +2422,8 @@ wWarningFlagsDeps = [minBound..maxBound] >>= \x -> case x of
   Opt_WarnPunBindings -> warnSpec x
   Opt_WarnPunUses -> warnSpec x
   Opt_WarnCusks -> warnSpec x
+  Opt_WarnNonPositiveDatatypes -> warnSpec x
+  Opt_WarnNonTotalBindings -> warnSpec x
 
 warningGroupsDeps :: [(Deprecation, FlagSpec WarningGroup)]
 warningGroupsDeps = map mk warningGroups
@@ -2602,7 +2606,6 @@ fFlagsDeps = [
   flagSpec "write-interface"                  Opt_WriteInterface,
   flagSpec "write-if-simplified-core"         Opt_WriteIfSimplifiedCore,
   flagSpec "write-source-equations"           Opt_WriteSourceEquations,
-  flagSpec "report-totality"                  Opt_ReportTotality,
   flagSpec "write-if-self-recomp"             Opt_WriteSelfRecompInfo,
   flagSpec "write-if-self-recomp-flags"       Opt_WriteSelfRecompFlags,
   flagSpec "write-ide-info"                   Opt_WriteHie,

@@ -46,7 +46,7 @@ import GHC.Tc.Utils.Monad
   , getGblEnv, setEnvs
   )
 import GHC.Tc.Module ( runTcInteractive )
-import GHC.Tc.Gen.Totality ( reportModuleTotality )
+import GHC.Tc.Gen.Totality ( checkModuleTotality )
 
 import GHC.Core.Type
 import GHC.Core.TyCo.Compare( eqType )
@@ -230,9 +230,13 @@ deSugar hsc_env
 
         ; endPassHscEnvIO hsc_env name_ppr_ctx CoreDesugar ds_binds ds_rules_for_imps
 
-        ; if gopt Opt_ReportTotality dflags && not (isHsBootOrSig hsc_src)
-            then reportModuleTotality hsc_env tcg_env
-            else return ()
+        ; totality_msgs <-
+            if not (isHsBootOrSig hsc_src)
+               && (logHasDumpFlag logger Opt_D_dump_totality
+                   || wopt Opt_WarnNonPositiveDatatypes dflags
+                   || wopt Opt_WarnNonTotalBindings dflags)
+              then checkModuleTotality hsc_env tcg_env
+              else return emptyMessages
 
         ; let pluginModules = map lpModule (loadedPlugins (hsc_plugins hsc_env))
               home_unit     = hsc_home_unit hsc_env
@@ -285,7 +289,7 @@ deSugar hsc_env
                 mg_complete_matches = complete_matches,
                 mg_docs         = docs
               }
-        ; return (msgs, Just mod_guts)
+        ; return (msgs `unionMessages` totality_msgs, Just mod_guts)
         }}}}
 
 combineEvBinds :: [CoreBind] -> [(Id,CoreExpr)] -> [CoreBind]

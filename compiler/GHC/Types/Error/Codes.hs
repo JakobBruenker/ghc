@@ -232,6 +232,8 @@ type family GhcDiagnosticCode c = n | n -> c where
   GhcDiagnosticCode "DsRuleMightInlineFirst"                        = 95396
   GhcDiagnosticCode "DsAnotherRuleMightFireFirst"                   = 87502
   GhcDiagnosticCode "DsIncompleteRecordSelector"                    = 17335
+  GhcDiagnosticCode "DsNonPositiveDatatype"                         = 92841
+  GhcDiagnosticCode "DsNonTotalBinding"                             = 92842
 
     -- Constructors of 'UselessSpecialisePragmaReason'
   GhcDiagnosticCode "UselessSpecialiseForClassMethodSelector"       = 93315

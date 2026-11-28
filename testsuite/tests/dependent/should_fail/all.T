@@ -297,3 +297,5 @@ test('NativeHoleLaterSignedFit', normal, compile_fail, ['-fno-show-provenance-of
 test('NativeEarlyHoleLaterSignedFit', normal, compile_fail, ['-fno-show-provenance-of-hole-fits'])
 test('NativeSourceTypeAppFail', normal, compile_fail, [''])
 test('NativeClosedFunDepTermVarFixpoint', normal, compile_fail, [''])
+test('NativeNonPositiveFail', normal, compile_fail, ['-Werror=non-positive-datatypes'])
+test('NativeTotalityFail', normal, compile_fail, ['-Werror=totality'])
