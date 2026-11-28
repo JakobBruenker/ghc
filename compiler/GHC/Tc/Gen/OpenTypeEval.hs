@@ -104,7 +104,7 @@ data OpenArgument
 data OperandState = OperandState !(VarEnv Id) !(VarEnv Type)
 
 -- | Apply the instantiated function to symbolic operands of the checked kind.
-observeOpenType :: Bool -- ^ Permit opaque ground types for a checked local definition.
+observeOpenType :: Bool -- ^ Local-call flag passed to 'openReadbackM'.
                 -> Bool -- ^ Check known indexed constructor cases.
                 -> CoreExpr -> Kind -> [Type]
                 -> TcM (Either OpenTypeFailure (Type, [(Name, Maybe Name)], NameSet))
@@ -247,7 +247,7 @@ observeOpenType local_call indexed instantiated result_kind operands
       , Just (worker, proofs, field_types) <- openIndexedDataCon con (typeKind ty) source
       , kindsMatch fields field_types
       = OpenConstructor con (map Type worker ++ map Coercion proofs) <$> traverse checkedOperand fields
-      | local_call, isLiftedTypeKind (typeKind ty)
+      | isLiftedTypeKind (typeKind ty)
       , noFreeVarsOfType ty, isTyFamFree ty
       = Just (OpenGroundType ty)
       | otherwise = Nothing

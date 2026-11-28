@@ -128,3 +128,6 @@ test('LinearPolyMultSumCase', normal, compile, ['-O1 -dcore-lint'])
 test('OpenFamBinderKindMatchability', normal, compile, ['-dcore-lint'])
 test('FindSatArityCoercedResult', normal, compile, ['-O1 -dcore-lint'])
 test('PromotedConKindArrowMatchability', normal, compile, ['-O1 -dcore-lint'])
+test('NativeSourceTypeApp',
+     [extra_files(['NativeSourceTypeAppProv.hs'])],
+     multimod_compile, ['NativeSourceTypeApp', '-v0 -dcore-lint'])

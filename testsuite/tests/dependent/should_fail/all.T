@@ -295,3 +295,4 @@ test('RetainedAppHoles', normal, compile_fail, ['-fno-show-provenance-of-hole-fi
 test('NativeCalledHoleNoPanic', normal, compile_fail, ['-fno-show-valid-hole-fits'])
 test('NativeHoleLaterSignedFit', normal, compile_fail, ['-fno-show-provenance-of-hole-fits'])
 test('NativeEarlyHoleLaterSignedFit', normal, compile_fail, ['-fno-show-provenance-of-hole-fits'])
+test('NativeSourceTypeAppFail', normal, compile_fail, [''])

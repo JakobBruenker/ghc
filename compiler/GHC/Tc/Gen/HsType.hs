@@ -3776,6 +3776,7 @@ tcTermAppInType mode rn_ty exp_kind
   where
     (hs_fun_ty, hs_args) = splitHsAppTys rn_ty
     value_args = hsValArgsOnly hs_args
+    leading_args = splitLeadingTypeArgs hs_args
     val_args_only = [arg | HsValArg _ arg <- hs_args]
     ordinary_call = isNothing (mode_holes mode) || isJust (mode_complete_type_arg mode)
     ready_partial_call
@@ -3877,31 +3878,34 @@ tcTermAppInType mode rn_ty exp_kind
           let inter_term = isInteractiveStmtTerm env name
               is_local = not inter_term && nameIsLocalOrFrom (tcg_semantic_mod env) name
           mb_fun <- resolve_term_head env is_local name
-          case (mb_fun, value_args) of
+          case (mb_fun, leading_args) of
             (Nothing, _) -> unsupported name
             (Just fun, Nothing)
+              | Just table <- partial_source_callback fun val_args_only
+              -> checked_callback table
+              | is_local, ordinary_call
+              , Just table <- local_certified_table env fun val_args_only
+              -> use_source_table table
+              | not is_local, ordinary_call
+              , Just table <- imported_certified_table True fun val_args_only
+              -> use_imported_table fun val_args_only table
               | ordinary_call, (is_local || not (null hs_args)) ->
                   stage4_uninterp fun (unsupported name)
               | otherwise -> unsupported name
-            (Just fun, Just args)
+            (Just fun, Just (exp_ty_args, args))
               -- Stage 2: Certified SourceTable, opaque callback, or pending wildcard deferral.
               | Just table <- partial_source_callback fun args
               -> checked_callback table
               | is_local, ordinary_call
               , Just table <- local_certified_table env fun args
               -> use_source_table table
-              | not is_local, ordinary_call, null args, isQual rdr
+              | not is_local, ordinary_call, null exp_ty_args, null args, isQual rdr
               , isNativeNamedOpaqueFunctionId fun, isNothing (sourceTableId_maybe fun)
               -> checkExpKind mode rn_ty (TermVarTy fun) (varType fun) exp_kind
               | not is_local, ordinary_call
-              , Just table <- imported_certified_table fun args
-              -> do prefer_uninterp <- hasImportedUninterpretedFamily fun
-                    let use_tbl = do when (lengthIs args 1) (void (tcOpenTypeContext mode name))
-                                     use_source_table table
-                    if prefer_uninterp
-                      then stage4_uninterp fun use_tbl
-                      else use_tbl
-              | [arg] <- args, is_local || isQual rdr
+              , Just table <- imported_certified_table (not (null exp_ty_args)) fun args
+              -> use_imported_table fun args table
+              | null exp_ty_args, [arg] <- args, is_local || isQual rdr
               , Just defer <- defer_pending_call name fun arg
               -> defer
               -- Stage 3: Pure OpenTypeEval with ClosedEval bytecode fallback.
@@ -3909,10 +3913,10 @@ tcTermAppInType mode rn_ty exp_kind
               , not is_local || isJust (lookupNameEnv (tcg_local_open_defs env) name) || isJust (isClassOpId_maybe fun)
               , Just sig@(_, domains, _, _) <- openTypeFunctionSignature is_local fun
               , equalLength domains args
-              , let is_open_arg = if is_local then is_local_open_operand else isOpenTypeOperand mode
-              , is_local || any is_open_arg args
+              , let is_open_arg = is_local_open_operand
+              , is_local || any is_open_arg args || not (null exp_ty_args)
               , all (\a -> is_open_arg a || isClosedConTypeOperand a) args
-              -> do outcome <- tcTryOpenTypeCall mode name fun sig args
+              -> do outcome <- tcTryOpenTypeCall mode name fun sig exp_ty_args args
                     case outcome of
                       Right (result, result_kind) -> checkExpKind mode rn_ty result result_kind exp_kind
                       Left err@(CannotReduce Exhausted) -> reportOpenTypeFailure name err
@@ -3922,9 +3926,9 @@ tcTermAppInType mode rn_ty exp_kind
                           then stage4_uninterp fun (reportOpenTypeFailure name err)
                           else reportOpenTypeFailure name err
                       Left (UnavailableDefinition _ MissingTemplate)
-                        | not is_local -> stage3_closed_or_uninterp is_local rdr name fun args
+                        | not is_local, null exp_ty_args -> stage3_closed_or_uninterp is_local rdr name fun args
                       Left err -> stage4_uninterp fun (reportOpenTypeFailure name err)
-              | ordinary_call
+              | ordinary_call, null exp_ty_args
               , not is_local || isJust (lookupNameEnv (tcg_local_open_defs env) name) || isJust (isClassOpId_maybe fun)
               , Just telescope@(_, inputs, _) <- indexedOpenTypeFunction fun
               , equalLength inputs args
@@ -3936,13 +3940,21 @@ tcTermAppInType mode rn_ty exp_kind
                       Nothing
                         | not is_local -> stage3_closed_or_uninterp is_local rdr name fun args
                         | otherwise    -> stage4_uninterp fun (unsupported name)
-              | not (null args)
+              | null exp_ty_args, not (null args)
               , ordinary_call || ((is_local || isQual rdr) && ready_partial_call && lengthIs args 1)
               , not is_local || isJust (lookupNameEnv (tcg_local_open_defs env) name) || isJust (isClassOpId_maybe fun)
               -> stage3_closed_or_uninterp is_local rdr name fun args
               -- Stage 4: Uninterpreted closed family U:f when TcPlugins are active.
               | ordinary_call -> stage4_uninterp fun (unsupported name)
               | otherwise -> unsupported name
+      where
+        use_imported_table fun args table = do
+          prefer_uninterp <- hasImportedUninterpretedFamily fun
+          let use_tbl = do when (lengthIs args 1) (void (tcOpenTypeContext mode name))
+                           use_source_table table
+          if prefer_uninterp
+            then stage4_uninterp fun use_tbl
+            else use_tbl
 
     resolve_term_head env True name =
       case lookupTypeEnv (tcg_type_env env) name of
@@ -3970,7 +3982,7 @@ tcTermAppInType mode rn_ty exp_kind
       = Just table
       | otherwise = Nothing
 
-    imported_certified_table fun [left, right]
+    imported_certified_table _ fun [left, right]
       | Just (table, nullary : recursive) <- indexedProjectionSource fun
       , (L _ (HsTyVar _ _ (L _ (WithUserRdr _ operand))), left_args) <-
           splitHsAppTys (unLoc (indexed_operand left))
@@ -3978,12 +3990,13 @@ tcTermAppInType mode rn_ty exp_kind
         ((any ((== operand) . getName) recursive || operand == getName fun) &&
          any open_indexed_operand [left, right])
       = Just table
-    imported_certified_table fun [arg]
+    imported_certified_table has_ty_args fun [arg]
       | Just table <- sourceTableId_maybe fun
-      , (isFinalCoreIdentity fun && retained_identity_operand arg) ||
+      , (isFinalCoreIdentity fun
+          && (retained_identity_operand arg || is_type_constructor_app arg || has_ty_args)) ||
         (isFinalCoreReverseWrapper fun && open_indexed_operand arg && not (isOpenTypeOperand mode arg))
       = Just table
-    imported_certified_table _ _ = Nothing
+    imported_certified_table _ _ _ = Nothing
 
     stage3_closed_or_uninterp is_local _rdr name fun args = do
       selected <- if ordinary_call then checkedClassMethod fun args else pure Nothing
@@ -4091,6 +4104,11 @@ tcTermAppInType mode rn_ty exp_kind
     is_type_constructor_app arg = case unLoc (ignoreParens arg) of
       HsTyVar _ NotPromoted (L _ (WithUserRdr _ nm)) -> isTyConName nm
       HsAppTy _ f operand -> is_type_constructor_app f && is_type_constructor_app operand
+      HsAppKindTy _ f ki  -> is_type_constructor_app f && is_type_constructor_app ki
+      HsListTy _ t        -> is_type_constructor_app t
+      HsTupleTy _ _ ts    -> all is_type_constructor_app ts
+      HsFunTy _ _ a b     -> is_type_constructor_app a && is_type_constructor_app b
+      HsStarTy _          -> True
       _ -> False
 
     retained_identity_operand arg
@@ -4319,12 +4337,28 @@ tc_app_ty_with_head mode rn_ty exp_kind fun_ty
 tcTryOpenTypeCall
   :: TcTyMode -> Name -> Id
   -> ([TyVar], [Kind], Kind, Core.CoreExpr -> Core.CoreExpr)
+  -> [LHsKind GhcRn]
   -> [LHsType GhcRn]
   -> TcM (Either OpenTypeFailure (Type, Kind))
-tcTryOpenTypeCall mode name fun (tvs, domains, result_tpl, wrap) args = do
+tcTryOpenTypeCall mode name fun (tvs, domains, result_tpl, wrap) exp_ty_args args = do
   local <- tcOpenTypeContext mode name
   (meta_tvs, res_k0, raw_ops) <- solveEqualities "tcTryOpenTypeCall" $ do
     (subst, mvs) <- newMetaTyVars tvs
+    unless (null exp_ty_args) $ do
+      let (all_binders, _) = splitForAllForAllTyBinders (varType fun)
+          spec_mvs = [ mv | ((_, Bndr _ flag), mv) <- zip all_binders mvs
+                          , isSpecifiedForAllTyFlag flag ]
+      case drop (length spec_mvs) exp_ty_args of
+        extra_ki : _ ->
+          setSrcSpanA (getLoc extra_ki) $
+            failWithTc (TcRnInvalidVisibleKindArgument extra_ki (varType fun))
+        [] -> do
+          arg_mode <- mkHoleMode KindLevel HM_VTA
+          forM_ (zip exp_ty_args spec_mvs) $ \(hs_ki_arg, mv) -> do
+            ki_arg <- setSrcSpanA (getLoc hs_ki_arg) $
+              tc_check_lhs_type (arg_mode { mode_indices = mode_indices mode })
+                                hs_ki_arg (tyVarKind mv)
+            discardResult (unifyKind Nothing (mkTyVarTy mv) ki_arg)
     let exp_doms = map (Subst.substTy subst) domains
     ops <- zipWithM (\arg kd -> setSrcSpanA (getLoc arg) (tc_check_lhs_type mode arg kd)) args exp_doms
     pure (mvs, Subst.substTy subst result_tpl, ops)
@@ -4587,6 +4621,15 @@ hsValArgsOnly []                    = Just []
 hsValArgsOnly (HsArgPar{} : rest)   = hsValArgsOnly rest
 hsValArgsOnly (HsValArg _ x : rest) = (x :) <$> hsValArgsOnly rest
 hsValArgsOnly _                     = Nothing
+
+-- | Split leading visible type arguments from trailing value arguments,
+-- ignoring parenthesis markers.
+splitLeadingTypeArgs :: [HsArg p tm ty] -> Maybe ([ty], [tm])
+splitLeadingTypeArgs = go []
+  where
+    go ks (HsArgPar{} : rest)    = go ks rest
+    go ks (HsTypeArg _ k : rest) = go (k : ks) rest
+    go ks rest                   = (reverse ks,) <$> hsValArgsOnly rest
 
 -- | Find a resolved term call or a checked source family call.
 nestedClosedCall :: LHsType GhcRn -> Maybe (SrcSpan, RdrName, Name, [LHsType GhcRn])

@@ -1839,6 +1839,12 @@ rnLHsAppHead env (eligible, has_sym) (L l tv@(HsTyVar ann ip name)) = setSrcSpan
 rnLHsAppHead env state (L l (HsAppTy _ fun arg)) = setSrcSpanA l $ do
   (ty', fvs) <- rnHsAppTy env state fun arg
   return (L l ty', fvs)
+rnLHsAppHead env state (L l (HsAppKindTy _ ty k)) = setSrcSpanA l $ do
+  kind_app <- xoptM LangExt.TypeApplications
+  unless kind_app (addErr (typeAppErr KindLevel k))
+  (ty', fvs1) <- rnLHsAppHead env state ty
+  (k', fvs2) <- rnLHsTyKi (env { rtke_level = KindLevel }) k
+  return (L l (HsAppKindTy noExtField ty' k'), fvs1 `plusFN` fvs2)
 rnLHsAppHead env state (L l (HsParTy _ ty)) = do
   (ty', fvs) <- rnLHsAppHead env state ty
   return (L l (HsParTy noAnn ty'), fvs)
