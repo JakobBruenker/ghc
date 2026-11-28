@@ -11,3 +11,9 @@ badKind = undefined
 
 tooMany :: localId @Type @Bool Int
 tooMany = undefined
+
+localTypeId :: Type -> Type
+localTypeId x = x
+
+monoTypeApp :: localTypeId @Type Int
+monoTypeApp = undefined

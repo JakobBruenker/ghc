@@ -3810,65 +3810,72 @@ tcTermAppInType mode rn_ty exp_kind
       | otherwise = tc_app_ty_generic mode rn_ty exp_kind
 
     -- Stage 2-4 on a resolved T:f family head.
-    dispatch_source_family loc rdr name
-      | Just args <- value_args
-      , not (null args)
-      , isTypeLevel (mode_tyki mode)
-      , ordinary_call || (lengthIs args 1 && ready_partial_call)
-      = do env <- getGblEnv
-           if nameIsLocalOrFrom (tcg_semantic_mod env) name
-              && isNothing (lookupTypeEnv (tcg_type_env env) name)
-             then do
-               owner <- closedFamilyOwner name
-               if owner `elemNameEnv` tcg_local_open_defs env
-                 then setSrcSpanA loc (dispatch_term_head rdr owner)
-                 else do
-                   fallback <- localFallbackFamilyOwner name
-                   case fallback of
-                     Just fun -> setSrcSpanA loc $ do
-                       staging <- closedOperandStaging args
-                       if isJust staging
-                         then run_closed_tree (RunClosedFunction fun) args
-                         else stage4_uninterp fun (unsupported (getName fun))
-                     Nothing -> setSrcSpanA loc (unsupported owner)
-             else do
-               fallback <- localFallbackFamilyOwner name
-               case fallback of
-                 Just fun -> setSrcSpanA loc $ do
-                   staging <- closedOperandStaging args
-                   if isJust staging
-                     then run_closed_tree (RunClosedFunction fun) args
-                     else stage4_uninterp fun (unsupported (getName fun))
-                 Nothing
-                   | ordinary_call || (lengthIs args 1 && isQual rdr && ready_partial_call) -> do
-                       staging <- closedOperandStaging args
-                       executable <- tcClosedCaseExecutableOwner False rdr name args staging
-                       let run_or_generic act
-                             | ordinary_call = do
-                                 active <- hasActiveTcPlugins
-                                 if active
-                                   then tryTcDiscardingErrs (tc_app_ty_generic mode rn_ty exp_kind) act
-                                   else act
-                             | otherwise = act
-                       case executable of
-                         Just owner -> run_or_generic $ setSrcSpanA loc (run_closed_tree (RunClosedFunction owner) args)
-                         Nothing
-                           | ordinary_call, isNothing staging, any (isJust . bareClosedCallback) args -> do
-                               table <- tcLookupTyCon name
-                               checkOpenCallbackInterfaces table args
-                               mapM_ checkNominalCallback args
-                               tc_app_ty_generic mode rn_ty exp_kind
-                           | ordinary_call, any nominalCallback args -> do
-                               mapM_ checkNominalCallback args
-                               tc_app_ty_generic mode rn_ty exp_kind
-                           | ordinary_call, staging == Just True -> do
-                               table <- tcLookupTyCon name
-                               if supportsClosedFamilyTree table args
-                                 then run_or_generic $ setSrcSpanA loc (run_closed_tree (CheckClosedCase table) args)
-                                 else tc_app_ty_generic mode rn_ty exp_kind
-                           | otherwise -> tc_app_ty_generic mode rn_ty exp_kind
-                   | otherwise -> tc_app_ty_generic mode rn_ty exp_kind
-      | otherwise = tc_app_ty_generic mode rn_ty exp_kind
+    dispatch_source_family loc rdr name = do
+      env <- getGblEnv
+      if nameIsLocalOrFrom (tcg_semantic_mod env) name
+         && isNothing (lookupTypeEnv (tcg_type_env env) name)
+        then do
+          owner <- closedFamilyOwner name
+          if owner `elemNameEnv` tcg_local_open_defs env
+            then setSrcSpanA loc (dispatch_term_head rdr owner)
+            else do
+              fallback <- localFallbackFamilyOwner name
+              case (fallback, value_args) of
+                (Just fun, Just args)
+                  | not (null args)
+                  , isTypeLevel (mode_tyki mode)
+                  , ordinary_call || (lengthIs args 1 && ready_partial_call) ->
+                    setSrcSpanA loc $ do
+                      staging <- closedOperandStaging args
+                      if isJust staging
+                        then run_closed_tree (RunClosedFunction fun) args
+                        else stage4_uninterp fun (unsupported (getName fun))
+                (Just fun, _)
+                  | isTypeLevel (mode_tyki mode) ->
+                    setSrcSpanA loc (stage4_uninterp fun (unsupported (getName fun)))
+                _ -> setSrcSpanA loc (unsupported owner)
+        else case value_args of
+          Just args
+            | not (null args)
+            , isTypeLevel (mode_tyki mode)
+            , ordinary_call || (lengthIs args 1 && ready_partial_call) -> do
+                fallback <- localFallbackFamilyOwner name
+                case fallback of
+                  Just fun -> setSrcSpanA loc $ do
+                    staging <- closedOperandStaging args
+                    if isJust staging
+                      then run_closed_tree (RunClosedFunction fun) args
+                      else stage4_uninterp fun (unsupported (getName fun))
+                  Nothing
+                    | ordinary_call || (lengthIs args 1 && isQual rdr && ready_partial_call) -> do
+                        staging <- closedOperandStaging args
+                        executable <- tcClosedCaseExecutableOwner False rdr name args staging
+                        let run_or_generic act
+                              | ordinary_call = do
+                                  active <- hasActiveTcPlugins
+                                  if active
+                                    then tryTcDiscardingErrs (tc_app_ty_generic mode rn_ty exp_kind) act
+                                    else act
+                              | otherwise = act
+                        case executable of
+                          Just owner -> run_or_generic $ setSrcSpanA loc (run_closed_tree (RunClosedFunction owner) args)
+                          Nothing
+                            | ordinary_call, isNothing staging, any (isJust . bareClosedCallback) args -> do
+                                table <- tcLookupTyCon name
+                                checkOpenCallbackInterfaces table args
+                                mapM_ checkNominalCallback args
+                                tc_app_ty_generic mode rn_ty exp_kind
+                            | ordinary_call, any nominalCallback args -> do
+                                mapM_ checkNominalCallback args
+                                tc_app_ty_generic mode rn_ty exp_kind
+                            | ordinary_call, staging == Just True -> do
+                                table <- tcLookupTyCon name
+                                if supportsClosedFamilyTree table args
+                                  then run_or_generic $ setSrcSpanA loc (run_closed_tree (CheckClosedCase table) args)
+                                  else tc_app_ty_generic mode rn_ty exp_kind
+                            | otherwise -> tc_app_ty_generic mode rn_ty exp_kind
+                    | otherwise -> tc_app_ty_generic mode rn_ty exp_kind
+          _ -> tc_app_ty_generic mode rn_ty exp_kind
 
     -- Stage 2-4 on a resolved term Name (both same-module and imported).
     dispatch_term_head rdr name
