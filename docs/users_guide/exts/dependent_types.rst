@@ -382,7 +382,11 @@ shared-type binder groups, and dot or bar delimiters:
 - With :extension:`OverloadedRecordDot` (`GHC Proposal #282`), dot projection
   ``r.field`` resolves dependent record selectors and ``GHC.Sigma`` projections
   (``pkg.first`` and ``pkg.second``) by substituting ``r`` into dependent field
-  result types. Dependent record update checks interrelated fields together.
+  result types. ``r`` must be a retained index, such as a variable: a nested
+  projection ``b.inner.letters`` of a dependent field is not supported yet,
+  because ``b.inner`` is an ordinary selector call. Write
+  ``let i = b.inner in i.letters`` instead. Dependent record update checks
+  interrelated fields together.
 
 Term promotion, large eliminations, and compile-time evaluation
 ---------------------------------------------------------------
