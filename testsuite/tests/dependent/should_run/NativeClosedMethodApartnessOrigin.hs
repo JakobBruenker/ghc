@@ -3,7 +3,7 @@
 module NativeClosedMethodApartnessOrigin
   ( ImageAlias, ImageFamily, ImageNested, ImageOpaqueAlias, ImageOpaqueCallback, ImageMultiple, ImageMixed ) where
 
-import NativeClosedMethodApartnessOperand (Input, opaqueNot)
+import NativeClosedMethodApartnessOperand (Input, opaqueNot (..))
 
 type ImageAlias = Prelude.fmap Prelude.not ('Just 'True)
 

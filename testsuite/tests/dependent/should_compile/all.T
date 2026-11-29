@@ -242,7 +242,7 @@ test('NativeBodyExport',
      multimod_compile, ['NativeBodyExport', '-v0 -dcore-lint'])
 test('NativeBodyExportPlainImport',
      [extra_files(['NativeBodyExportProv.hs'])],
-     multimod_compile, ['NativeBodyExportPlainImport', '-v0 -dcore-lint'])
+     multimod_compile, ['NativeBodyExportPlainImport', '-v0 -dcore-lint -Wno-missing-body-imports'])
 test('NativeBodyExportH2010',
      [extra_files(['NativeBodyExportProv.hs'])],
      multimod_compile, ['NativeBodyExportH2010', '-v0 -O1 -dcore-lint'])

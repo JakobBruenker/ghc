@@ -10,7 +10,7 @@ module NativeDepComposeImpredicative (checkImpredicative) where
 
 import Data.Kind (Type)
 import Data.Type.Equality ((:~:) (Refl), gcastWith, type (~))
-import NativeDepComposeLib (Nat (..), cong, plus)
+import NativeDepComposeLib (Nat (..), cong, plus (..))
 import Prelude (Bool (..), const, (&&))
 
 rewrite :: forall {k} (a :: k) (b :: k) r. (a :~: b) -> ((a ~ b) => r) -> r

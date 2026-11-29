@@ -6,7 +6,7 @@ module ListCursor (Cursor, Selection, cursor, prepare, withIndex, lookupAligned,
 
 import Data.Type.Equality ((:~:)(Refl))
 import GHC.Sigma (Sigma(Pair))
-import PackedVecLibrary (sameNat, sourceLength)
+import PackedVecLibrary (sameNat, sourceLength (..))
 import ParameterizedIndexLibrary (Fin(..), indexGeneric, mkFinGeneric)
 
 -- | The position is bounded by the list in the same pair.

@@ -6,7 +6,7 @@ module NativeRuleFreeIdentity where
 
 import Data.Kind (Type)
 import GHC.Matchability (U)
-import NativeRuleFreeIdentityProv (Fin (..), Nat (..), One, polyId)
+import NativeRuleFreeIdentityProv (Fin (..), Nat (..), One, polyId (..))
 
 prelude :: id Bool
 prelude = True

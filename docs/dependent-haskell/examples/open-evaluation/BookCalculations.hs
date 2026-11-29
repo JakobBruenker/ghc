@@ -3,7 +3,7 @@
 -- | Two computations from the Lists and Denotational chapters of PLFA.
 module BookCalculations (downFrom (..), lengthDownFrom (..), Value(..), dom (..), domJoin (..)) where
 
-import Data.List.Dependent (size)
+import Data.List.Dependent (size (..))
 import Data.Nat.Dependent (Nat(..))
 import Data.Type.Equality.Dependent (rewrite, (:~:)(Refl))
 

@@ -3,8 +3,8 @@
 module ZipRows (Min, countWithHeaderStep, zipMinimum, zipRows) where
 
 import Data.Type.Equality ((:~:)(Refl))
-import PackedVecLibrary (Nat(..), Vec(..), sourceLength)
-import ZipLengthSource (countWithHeader, zipLength)
+import PackedVecLibrary (Nat(..), Vec(..), sourceLength (..))
+import ZipLengthSource (countWithHeader (..), zipLength (..))
 
 -- | Pair the elements up to the end of the shorter list.
 zipRows :: forall a b. foreach (xs :: [a]) -> foreach (ys :: [b])

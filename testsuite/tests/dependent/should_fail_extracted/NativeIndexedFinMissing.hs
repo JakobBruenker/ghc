@@ -4,7 +4,7 @@
 -- a declared equality refutes.
 module NativeIndexedFinMissing where
 import NativeIndexedFinGate
-import PackedVecLibrary (Nat(..), Vec(..), sourceLength)
+import PackedVecLibrary (Nat(..), Vec(..), sourceLength (..))
 import ParameterizedIndexLibrary (Fin(..))
 
 type family Unknown (g :: Gate) :: Bool where

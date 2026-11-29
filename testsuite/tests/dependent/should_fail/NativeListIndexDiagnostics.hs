@@ -3,7 +3,7 @@
 module NativeListIndexDiagnostics where
 
 import Data.Kind (Type)
-import PackedVecLibrary (sourceLength)
+import PackedVecLibrary (sourceLength (..))
 import ParameterizedIndexLibrary (Fin(..))
 
 missing :: forall (a :: Type). foreach (items :: [a]) -> Fin (sourceLength items) -> a

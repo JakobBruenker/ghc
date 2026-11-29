@@ -35,7 +35,7 @@ module BookProposal378
 import Data.Kind (Type)
 import qualified Data.List.Dependent as DepList
 import qualified Data.List.Dependent.Properties as DepListProps
-import Data.Nat.Dependent (Nat (..), minSize, plus)
+import Data.Nat.Dependent (Nat (..), minSize, plus (..))
 import Data.Nat.Dependent.Properties (congFirst, congSucc, plusSucc, plusZero)
 import Data.Type.Equality.Dependent ((:~:) (Refl), Matchability (..), U, cong, trans)
 import GHC.Sigma (Sigma (Pair))

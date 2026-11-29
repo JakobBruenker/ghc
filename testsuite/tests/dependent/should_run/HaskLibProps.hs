@@ -5,7 +5,7 @@ module HaskLibProps
   ) where
 
 import Data.Type.Equality ((:~:) (Refl), sym, trans)
-import HaskLibCore (Nat (..), cong, mul, plus)
+import HaskLibCore (Nat (..), cong, mul (..), plus (..))
 import Prelude ()
 
 plusZero :: foreach (n :: Nat) -> plus n Zero :~: n

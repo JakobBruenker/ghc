@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns #-}
 module NativeIndexedFinMissingSucc where
-import PackedVecLibrary (sourceLength)
+import PackedVecLibrary (sourceLength (..))
 import ParameterizedIndexLibrary (Fin(..))
 
 missingSucc :: forall a. foreach (xs :: [a]) -> Fin (sourceLength xs) -> a

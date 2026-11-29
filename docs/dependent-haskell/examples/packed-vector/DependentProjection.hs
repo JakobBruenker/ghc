@@ -1,7 +1,7 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, GADTs, PolyKinds #-}
 module DependentProjection (second (..)) where
 
-import DependentPair (DPair(..), first)
+import DependentPair (DPair(..), first (..))
 
 -- | Return the payload at this pair's witness.
 second :: foreach (q :: DPair a p) -> p (first q)

@@ -4,7 +4,7 @@ module NativeSourceTypeApp where
 import Data.Kind (Type)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.Types (List)
-import NativeSourceTypeAppProv (provId, provTypeId)
+import NativeSourceTypeAppProv (provId (..), provTypeId (..))
 
 localId :: forall a. a -> a
 localId x = x

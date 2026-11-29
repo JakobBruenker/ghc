@@ -10,7 +10,7 @@ import Data.Proxy (Proxy(..))
 import Data.Type.Equality ((:~:)(Refl), (:~~:)(HRefl))
 import GHC.Sigma (Sigma(Pair))
 import PackedProjection (Length)
-import PackedVecLibrary (Add, Nat(..), PackedVec(..), Vec(..), plus)
+import PackedVecLibrary (Add, Nat(..), PackedVec(..), Vec(..), plus (..))
 
 type Keep (n :: Nat) (m :: Nat) (x :: Proxy (Add n m)) =
     some (tag :: Bool) | (x :~: x)

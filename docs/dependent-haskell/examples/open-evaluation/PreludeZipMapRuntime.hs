@@ -3,8 +3,8 @@
 module PreludeZipMapRuntime (lengthZipMap) where
 
 import Data.Type.Equality ((:~:)(Refl))
-import Prelude (map, zipWith)
-import PreludeMapLengthSize (minSize, size)
+import Prelude (map (..), zipWith (..))
+import PreludeMapLengthSize (minSize (..), size (..))
 
 -- | Mapping the left list before zipping preserves the shorter length.
 lengthZipMap :: forall a b c d. foreach (pre :: a -> b) -> foreach (combine :: b -> c -> d)

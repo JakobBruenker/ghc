@@ -17,7 +17,7 @@ import GHC.Sigma (Sigma (..), first, second)
 import NativeDepComposeH2010 (checkH2010)
 import NativeDepComposeImpredicative (checkImpredicative)
 import NativeDepComposeSymUnsatOk ()
-import Prelude (Bool (..), Char, Int, IO, Maybe (..), fail, id, pure, (==), (&&), (++))
+import Prelude (Bool (..), Char, Int, IO, Maybe (..), fail, id (..), pure, (==), (&&), (++) (..))
 
 type VecAt a = \n -> Vec a n
 

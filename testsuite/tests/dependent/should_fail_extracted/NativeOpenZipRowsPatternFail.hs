@@ -2,7 +2,7 @@
 module NativeOpenZipRowsPatternFail where
 
 import PackedVecLibrary (Vec(..))
-import ZipLengthSource (zipLength)
+import ZipLengthSource (zipLength (..))
 
 shadowed :: forall a b. foreach (xs :: [a]) -> foreach (ys :: [b])
          -> Vec (a, b) (zipLength xs ys)

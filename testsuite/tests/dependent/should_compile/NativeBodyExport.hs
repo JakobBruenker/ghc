@@ -3,8 +3,8 @@ module NativeBodyExport where
 
 import Data.Type.Equality ((:~:) (Refl))
 import NativeBodyExportProv (Nat (..), Vec (..), pr (..), half, st, halfVec)
-import NativeBodyExportReexport (twice)
-import NativeBodyExportNoList (dec)
+import NativeBodyExportReexport (twice (..))
+import NativeBodyExportNoList (dec (..))
 
 -- pr (..): the body reduces pr (Succ n) to n.
 safeTail :: Vec a n -> Either (n :~: Zero) (Vec a (pr n))

@@ -2,8 +2,8 @@
 module PreludeZipRuntime (lengthZip, lengthZipWith, lengthZipMap) where
 
 import Data.Type.Equality ((:~:)(Refl))
-import Prelude (zip, zipWith)
-import PreludeMapLengthSize (minSize, size)
+import Prelude (zip (..), zipWith (..))
+import PreludeMapLengthSize (minSize (..), size (..))
 import PreludeZipMapRuntime (lengthZipMap)
 
 -- | Prove the length law by matching the two input lists.

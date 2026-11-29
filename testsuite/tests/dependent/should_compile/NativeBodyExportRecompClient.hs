@@ -3,7 +3,7 @@
 -- module must then compile again, also through the re-exporting module.
 module NativeBodyExportRecompClient where
 
-import NativeBodyExportReexport (Nat (..), Vec (..), half)
+import NativeBodyExportReexport (Nat (..), Vec (..), half (..))
 
 v :: Vec Bool (half (Succ (Succ Zero)))
 v = True :> Nil

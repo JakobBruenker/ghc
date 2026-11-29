@@ -4,7 +4,7 @@
 module BookFoldProof (foldrPlusAppend (..), checkedSum (..)) where
 
 import BookCongruence (plusAssoc)
-import Data.Nat.Dependent (Nat(..), plus)
+import Data.Nat.Dependent (Nat(..), plus (..))
 import Data.Type.Equality.Dependent (cong, sym, trans, (:~:)(Refl))
 import qualified GHC.Internal.List as List
 

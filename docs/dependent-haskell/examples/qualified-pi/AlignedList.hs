@@ -4,7 +4,7 @@
 module AlignedList (zipWithExact, checkedZipWith) where
 
 import Data.Type.Equality ((:~:)(Refl))
-import PackedVecLibrary (Vec(..), sameNat, sourceLength)
+import PackedVecLibrary (Vec(..), sameNat, sourceLength (..))
 
 -- | The result has the common length of the inputs.
 zipWithExact :: forall a b c. foreach (xs :: [a]) -> foreach (ys :: [b])

@@ -2,7 +2,7 @@
 module Main (main) where
 
 import Data.Type.Equality ((:~:) (Refl))
-import Data.Nat.Dependent (Nat(..), eqSize, natToInt, plus)
+import Data.Nat.Dependent (Nat(..), eqSize (..), natToInt, plus)
 import Data.Nat.Dependent.Properties (eqSizeRefl, plusZero)
 import Prelude (Bool(..), Eq(..), IO, error, pure)
 
