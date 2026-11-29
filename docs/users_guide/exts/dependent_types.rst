@@ -411,6 +411,10 @@ shared-type binder groups, and dot or bar delimiters:
   dictionary. Thus the draft's recursive equation
   ``toVec (x : xs) = x :> toVec xs`` is rejected; write
   ``toVec (x : xs) = withEvidence (toVec xs) (\v -> x :> v)``.
+- A binding without a signature can infer a function type whose result is an
+  implicit existential. For example, ``f xs = fromList xs`` infers
+  ``f :: forall a. List a -> exists n. Vec n a`` when
+  ``fromList :: List a -> exists n. Vec n a``.
 - A pattern synonym type cannot have an existential result type
   (``GHC-61428``). An argument of existential type is allowed.
 - ``some (m n :: Nat) | Pair2 (Vec a m) (Vec a n)`` and

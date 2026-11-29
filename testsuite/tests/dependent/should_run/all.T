@@ -416,3 +416,4 @@ test('NativeCertifiedCallCaseImported', extra_files(['NativeCertifiedCallCasePro
 test('NativeExistsPatSynArg', normal, compile_and_run, [''])
 test('NativeExistsQualifiedPack', normal, compile_and_run, [''])
 test('NativeExistsQualifiedPackDeep', normal, compile_and_run, [''])
+test('NativeExistsInferredResult', normal, compile_and_run, [''])

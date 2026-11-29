@@ -1356,7 +1356,8 @@ checkInferredRetainedTypes local_value infos
            ; ty <- if anyFreeVarsOfType isMetaTyVar raw_ty || hasCoercionHole raw_ty
                    then liftZonkM (zonkTcType raw_ty)
                    else pure raw_ty
-           ; when (hasNativeDependentExpr (Type ty) && not (closed_package ty)) $
+           ; when (hasNativeDependentExpr (Type ty) && not (closed_package ty)
+                   && not (package_result ty)) $
                if local_value ty && isNothing (mbi_sig info) && scoped_type ty
                then checkValidType (InfSigCtxt name) ty
                else failWithTc $ TcRnRetainedQuantificationError (RetainedInference ty) }
@@ -1366,6 +1367,15 @@ checkInferredRetainedTypes local_value infos
       = noFreeVarsOfType ty && isFamFreeTy ty
         && isTauTy (varType binder) && ordinary_schema body
       | otherwise = False
+
+    -- See Note [Inferred implicit existential results].
+    package_result ty
+      | Just (_, arg, res) <- tcSplitFunTy_maybe ty
+      = ordinary_type (scaledThing arg) && package_result res
+      | ExistsTy ImplicitExists _ _ <- coreFullView ty
+      = isFamFreeTy ty && ordinary_schema ty
+      | otherwise
+      = False
 
     scoped_type ty
       | ExistsTy ImplicitExists _ _ <- coreFullView ty
@@ -1390,7 +1400,8 @@ Zonk first to expose native syntax behind filled metavariables. Check NoGen
 bindings too, with the exception in Note [Scoped inferred native values]. Keep
 complete signatures on their checking path, including those in a binding group.
 Ordinary inferred functions whose types contain no native syntax are unchanged.
-See Note [Rigid retained indices] in GHC.Tc.Utils.Unify.
+See Note [Rigid retained indices] in GHC.Tc.Utils.Unify, and
+Note [Inferred implicit existential results] for a package result.
 
 An inferred existential can have consecutive binders. Check closure on the
 whole package. In `exists n. exists m. Rows Int n m`, the inner package
@@ -1399,6 +1410,31 @@ the final payload for ordinary tau syntax. Keep the family-free check.
 This examines a type that the RHS already synthesized. A metavariable
 assignment has separate requirements. See
 Note [Closed existential packages in type inference] in GHC.Core.Type.
+
+Note [Inferred implicit existential results]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Draft proposal #473 (PR 473, head 72de21d16a, "Type inference" item 6) says:
+"When inferring the type of a lambda-expression or case, we existentially
+quantify over any Witness type in the result that mentions a locally bound
+variable." Its example `f xs = toVec xs` infers
+`f :: [a] -> exists b. Vec b a`. The proposal is not accepted and can change.
+
+This implementation has no Witness types. Application checking does not open
+a package in a result position. See Note [Implicit existential arguments] in
+GHC.Tc.Gen.App. Thus the RHS of f already has the package type, and ordinary
+generalisation gives `forall a. List a -> exists n. Vec n a`. The candidate
+collection in GHC.Tc.Utils.TcMType looks under ExistsTy binders.
+
+Accept an inferred type when an implicit package is the result of zero or
+more visible arrows, each argument is an ordinary tau type, and each package
+has an ordinary schema, as for a closed package. Other inferred types with
+native syntax keep the RetainedInference error.
+
+This passes an unopened result package through. It is not the draft's
+re-quantification of Witness types. When a body opens a package and its
+result mentions the witness more than once, for example
+`\xs -> case fromList xs of v -> (v, v)`, the result has two packages and not
+one shared witness.
 
 Note [Scoped inferred native values]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
