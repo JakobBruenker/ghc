@@ -18,7 +18,7 @@ module GHC.Tc.Gen.Expr
          tcMonoLExpr, tcMonoLExprNC,
          tcInferRhoFRR, tcInferRhoFRRNC,
          tcPolyLExpr,  tcPolyLExprSig, tcPolyLExprNC,
-         tcPolyExpr, tcExpr,
+         tcPolyExpr, tcExpr, etaExpandLargeElim,
          tcSyntaxOp, tcSyntaxOpGen, SyntaxOpType(..), synKnownType,
          tcCheckId,
          ) where
@@ -147,6 +147,86 @@ tcCheckPolyExpr   expr res_ty = tcPolyLExpr   expr (mkCheckExpType res_ty)
 tcCheckPolyExprNC expr res_ty = tcPolyLExprNC expr (mkCheckExpType res_ty)
 
 -----------------
+-- | Eta-expand an unapplied function whose expected type is a function type
+-- that ends in a large-elimination kind, such as Nat -> Type.
+-- See Note [Eta-expanding Type-valued definitions].
+etaExpandLargeElim :: TcType -> HsExpr GhcRn -> TcM (Maybe (HsExpr GhcRn))
+etaExpandLargeElim rho expr
+  | Just n <- large_elim_arity rho, n > 0
+  , Just (name, n_args) <- app_head 0 expr
+  = do { ok <- head_ok name n_args
+       ; if not ok then pure Nothing else do
+         { names <- replicateM n (newSysName (mkVarOcc "eta"))
+         ; let body  = mkHsApps (wrapGenSpan expr) (map genLHsVar names)
+               match = genSimpleMatch (LamAlt LamSingle) (map genVarPat names) body
+               group = mkMatchGroup (Generated LargeElimEtaExpansion SkipPmc) noAnn (wrapGenSpan [match])
+         ; pure (Just (HsLam noAnn LamSingle group)) } }
+  | otherwise = pure Nothing
+  where
+    large_elim_arity :: TcType -> Maybe Int
+    large_elim_arity ty
+      | isLargeElimResultKind ty = Just 0
+      | Just (FTF_T_T, _, mult, _, res) <- splitFunTy_maybe ty
+      , isManyTy mult
+      = (+ 1) <$> large_elim_arity res
+      | otherwise = Nothing
+
+    app_head :: Int -> HsExpr GhcRn -> Maybe (Name, Int)
+    app_head k (HsPar _ (L _ e))         = app_head k e
+    app_head k (HsApp _ (L _ f) _)       = app_head (k + 1) f
+    app_head k (HsAppType _ (L _ f) _)   = app_head k f
+    app_head k (HsVar _ lname)           = Just (unLocWithUserRdr lname, k)
+    app_head _ _                         = Nothing
+
+    -- A type constructor, or an unapplied function with a type-level reading.
+    head_ok name n_args
+      | isTcClsNameSpace (occNameSpace (nameOccName name)) = pure True
+      | n_args == 0 = do
+          { simple <- lookupLocalSimpleFunBind name
+          ; mb_id  <- tcLookupIdMaybe name
+          ; pure (isJust simple || maybe False (isJust . sourceTableId_maybe) mb_id) }
+      | otherwise = pure False
+
+{- Note [Eta-expanding Type-valued definitions]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A signed Type-valued definition can be eta-reduced:
+
+  g1, g2 :: Nat -> Type
+  g1 = finSucc
+  g2 = Fin
+
+tcFunBindMatches checks these as g1 = \x -> finSucc x and g2 = \x -> Fin x.
+It keeps the written RHS as the context of the expansion, so a diagnostic
+shows g1 = finSucc. readEmbSpec looks through the expansion.
+In the expanded form, the body has type Type, so tcPolyExprCheck reads Fin x
+as a type. The source table of g1 also needs the lambda, because readEmbSpec
+reads its equations from the checked lambda. Without the expansion, Fin is an illegal
+term-level use of a type constructor (GHC-01928), and g1 has no checked
+equations (GHC-68947).
+
+Eisenberg's thesis has no eta rule (2016, footnote 80). The expansion does
+not need one: unfolding g1 and then a beta step gives finSucc x in both
+forms. Agda also treats f and \x -> f x as equal.
+
+Expand only the RHS of a function binding without patterns, guards, or a
+where clause. An argument such as ret in routeType ret rest keeps its form,
+because a source table reads such an argument as a variable.
+
+The expansion must not change seq. If h2 matches on its first argument,
+seq (h2 (error "boom")) diverges, but seq (\x -> h2 (error "boom") x) does
+not. So the expansion is a type-level view only. Its lambda has the origin
+Generated LargeElimEtaExpansion, and dsExpr eta-reduces the desugared lambda
+\x -> f x back to f when x is not free in f and the types agree. The
+runtime binding is then the written RHS, whatever the head is. A type
+constructor application has no term of its own, so its lambda stays.
+
+The view itself is limited to RHSs whose expansion has a type-level
+reading: a type constructor head with any number of arguments, or an
+unapplied term head that has a source table or that
+lookupLocalSimpleFunBind lists. A partial application such as
+h2 (error "boom") and g = undefined keep their form.
+-}
+
 -- These versions take an ExpType
 tcPolyLExpr, tcPolyLExprNC :: LHsExpr GhcRn -> ExpSigmaType
                             -> TcM (LHsExpr GhcTc)

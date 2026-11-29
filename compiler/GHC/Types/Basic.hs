@@ -536,11 +536,15 @@ isGenerated FromSource   = False
 --   It is useful for generating the right error context
 -- See Part 3 in Note [Expanding HsDo with XXExprGhcRn] in `GHC.Tc.Gen.Do`
 data GenReason = DoExpansion HsDoFlavour
+               | LargeElimEtaExpansion
+                 -- ^ See Note [Eta-expanding Type-valued definitions]
+                 -- in "GHC.Tc.Gen.Expr"
                | OtherExpansion
                deriving (Eq, Data)
 
 instance Outputable GenReason where
   ppr DoExpansion{}  = text "DoExpansion"
+  ppr LargeElimEtaExpansion = text "LargeElimEtaExpansion"
   ppr OtherExpansion = text "OtherExpansion"
 
 doExpansionFlavour :: Origin -> Maybe HsDoFlavour

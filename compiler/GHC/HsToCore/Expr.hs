@@ -402,8 +402,20 @@ dsExpr (NegApp _ expr neg_expr)
        ; dsSyntaxExpr neg_expr [expr'] }
 
 dsExpr (HsLam _ variant group)
-  = uncurry mkCoreLams <$> matchWrapper ctxt Nothing group
+  = eta_reduce . uncurry mkCoreLams <$> matchWrapper ctxt Nothing group
   where
+    -- See Note [Eta-expanding Type-valued definitions] in GHC.Tc.Gen.Expr.
+    eta_reduce core
+      | Generated LargeElimEtaExpansion _ <- mg_origin (mg_ext group)
+      , (bndrs, body) <- collectBinders core
+      , (fun, args) <- collectArgs body
+      , map Var bndrs `eq_args` args
+      , not (any (`elemVarSet` exprFreeVars fun) bndrs)
+      , exprType fun `eqType` exprType core
+      = fun
+      | otherwise
+      = core
+    eq_args xs ys = length xs == length ys && and (zipWith cheapEqExpr xs ys)
     -- See Note [Implicit existential function patterns] in GHC.Tc.Gen.Match.
     ctxt | LamCases <- variant
          , L _ (L _ Match{m_ctxt = fun_ctxt@FunRhs{}} : _) <- mg_alts group = fun_ctxt

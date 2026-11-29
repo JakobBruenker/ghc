@@ -378,7 +378,11 @@ Each equation right-hand side writes its result type with the ``type`` herald.
 GHC synthesizes a promoted closed type family for type-level calls such as
 ``valPred v``. Multi-argument functions (``Val -> Val -> Type``), polymorphic
 list eliminations (``forall a. [a] -> Type``), and functions mutually recursive
-with datatypes follow the same rule.
+with datatypes follow the same rule. A definition without patterns whose
+right-hand side is a function or a type constructor applied to zero or more
+arguments is eta-expanded. For example, ``g :: Val -> Type`` with
+``g = valPred`` behaves like ``g v = valPred v``, and ``f :: Nat -> Type``
+with ``f = Fin`` behaves like ``f n = Fin n``.
 
 The parameters of a promoted function have unmatchable arrow kinds. When the
 function has checked equations, GHC also accepts a type constructor or a

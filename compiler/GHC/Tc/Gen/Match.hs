@@ -43,13 +43,13 @@ where
 
 import GHC.Prelude
 
-import {-# SOURCE #-}   GHC.Tc.Gen.Expr( tcSyntaxOp, tcInferRho, tcInferRhoFRRNC
+import {-# SOURCE #-}   GHC.Tc.Gen.Expr( etaExpandLargeElim, tcSyntaxOp, tcInferRho, tcInferRhoFRRNC
                                        , tcMonoLExprNC, tcExpr
                                        , tcCheckMonoExpr, tcCheckMonoExprNC
                                        , tcCheckPolyExpr, tcPolyLExpr )
 
 import GHC.Rename.Utils ( bindLocalNames, wrapGenSpan, wrapGenSpan'
-                        , genLHsVar, genHsApps, genSimpleFunBind, genHsLet )
+                        , genLHsVar, genHsApps, genSimpleFunBind, genHsLet, mkExpandedExpr )
 import GHC.Tc.Errors.Types
 import GHC.Tc.Utils.Monad
 import GHC.Tc.Utils.Env
@@ -161,10 +161,12 @@ tcFunBindMatches :: UserTypeCtxt
                                     -- has skolemised any outer forall's
                  -> TcM (HsWrapper, MatchGroup GhcTc (LHsExpr GhcTc))
 -- See Note [Skolemisation overview] in GHC.Tc.Utils.Unify
-tcFunBindMatches ctxt fun_name mult source_matches invis_pat_tys source_exp_ty
-  = assertPpr (funBindPrecondition source_matches) (pprMatches source_matches) $
-    do  { -- Check that they all have the same no of arguments
-          source_arity <- checkArgCounts source_matches
+tcFunBindMatches ctxt fun_name mult written_matches invis_pat_tys source_exp_ty
+  = assertPpr (funBindPrecondition written_matches) (pprMatches written_matches) $
+    do  { -- See Note [Eta-expanding Type-valued definitions] in GHC.Tc.Gen.Expr.
+          source_matches <- eta_expand_rhs source_exp_ty written_matches
+          -- Check that they all have the same no of arguments
+        ; source_arity <- checkArgCounts source_matches
         ; (visibility_wrap, matches, exp_ty, arity)
             <- case source_exp_ty of
                  Check ty
@@ -199,6 +201,19 @@ tcFunBindMatches ctxt fun_name mult source_matches invis_pat_tys source_exp_ty
         ; return (visibility_wrap <.> wrap_fun, r) }
   where
     mctxt  = mkPrefixFunRhs (noLocA fun_name) noAnn
+
+    eta_expand_rhs (Check ty)
+                   mg@(MG { mg_alts = L l [L ml m@Match
+                     { m_pats = L _ []
+                     , m_grhss = grhss@GRHSs { grhssGRHSs = L gl (GRHS x [] (L bl body)) :| []
+                                             , grhssLocalBinds = L _ EmptyLocalBinds{} } }] })
+      = do { enabled <- xoptM LangExt.DependentTypes
+           ; mb_lam <- if enabled then etaExpandLargeElim ty body else pure Nothing
+           ; pure $ case mb_lam of
+               Nothing  -> mg
+               Just lam -> mg { mg_alts = L l [L ml m { m_grhss = grhss
+                                  { grhssGRHSs = L gl (GRHS x [] (L bl (mkExpandedExpr body lam))) :| [] } }] } }
+    eta_expand_rhs _ mg = pure mg
 
     rhs_has_invis_lam (MG { mg_alts = L _ [L _ Match { m_pats = L _ pats
                                                      , m_grhss = GRHSs { grhssGRHSs = L _ (GRHS _ [] body) :| [] } }] })

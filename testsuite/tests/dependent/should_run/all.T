@@ -242,6 +242,7 @@ test('NativeOpenInstalledMapRun', [omit_ways(ghci_ways), extra_files(['PreludeMa
 test('NativeIndexedGadtFieldsRun', extra_files(['PackedVecLibrary.hs', 'NativeIndexedGadtFieldsProvider.hs', 'NativeNonuniformGadtFieldsProvider.hs', 'NativeIndexedGadtFields.hs']), multimod_compile_and_run, ['NativeIndexedGadtFields', ''])
 test('NativeSameModuleClosedEvalRun', [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['NativeSameModuleClosedEval.hs'])], multimod_compile_and_run, ['NativeSameModuleClosedEval', config.ghc_th_way_flags])
 test('NativeVarOnlyLargeElim', normal, compile_and_run, [''])
+test('NativeEtaReducedSeqCertified', normal, compile_and_run, ['-fpedantic-bottoms'])
 
 # Group (c): Stateful multi-step recompilation, binary interface mutation, and package DB targets
 test('DepRecompHomeRules',

@@ -4068,6 +4068,8 @@ readEmbSpec binding = do
   where
     stripLamWrap (HsPar _ (L _ e))           = stripLamWrap e
     stripLamWrap (XExpr (WrapExpr WpHole e)) = stripLamWrap e
+    -- See Note [Eta-expanding Type-valued definitions] in GHC.Tc.Gen.Expr.
+    stripLamWrap (XExpr (ExpandedThingTc (HSE _ (L _ e)))) = stripLamWrap e
     stripLamWrap e                           = e
 
     -- Peel leading lambda binders (`f = \x -> ...`, `f x = \y -> ...`) and

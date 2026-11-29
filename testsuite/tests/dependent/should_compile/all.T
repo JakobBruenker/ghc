@@ -137,4 +137,5 @@ test('NativeSourceFamilyConParam', normal, compile, ['-dcore-lint'])
 test('NativeRuleFreeIdentity',
      [extra_files(['NativeRuleFreeIdentityProv.hs'])],
      multimod_compile, ['NativeRuleFreeIdentity', '-v0 -O1'])
+test('NativeEtaReducedLargeElim', normal, compile, ['-dcore-lint'])
 test('NativeCaseFieldLargeElim', normal, compile, ['-dcore-lint'])
