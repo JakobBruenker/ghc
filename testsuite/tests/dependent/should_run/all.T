@@ -353,7 +353,6 @@ test('NativeLocalOpenRun', [req_interp, req_rts_linker, only_ways(['normal']), e
 test('NativeOpenInstalledMapRun', [omit_ways(ghci_ways), extra_files(['PreludeMapSource.hs', 'PreludeMapProof.hs', 'PreludeFilterSource.hs', 'PreludeFilterProof.hs', 'PreludeFilterLengthProof.hs', 'PreludeFilterRuntime.hs', 'PreludeFilterDecider.hs', 'PreludeFilterAppendProof.hs', 'PreludeFilterAppendRuntime.hs', 'PreludeAppendLengthSource.hs', 'PreludeMapLengthSize.hs', 'PreludeMapLengthSource.hs', 'PreludeMapLengthProof.hs', 'NativeRetainedSourceOperand.hs'])], multimod_compile_and_run, ['NativeOpenInstalledMapRun', '-O1'])
 test('NativeSameModuleClosedEvalRun', [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['NativeSameModuleClosedEval.hs'])], multimod_compile_and_run, ['NativeSameModuleClosedEval', config.ghc_th_way_flags])
 test('NativeVarOnlyLargeElim', normal, compile_and_run, [''])
-test('NativeEtaReducedSeqCertified', normal, compile_and_run, ['-fpedantic-bottoms'])
 
 test('PromotedConCallbackTypeApp', normal, compile_and_run, [''])
 test('NativeSynonymRetainedArg', normal, compile_and_run, [''])
@@ -364,6 +363,7 @@ test('NativeInvisibleFromResult', normal, compile_and_run, [''])
 test('NativeTermSomeExists', normal, compile_and_run, [''])
 test('NativeOpaqueIntField', [extra_files(['NativeOpaqueIntFieldProvider.hs'])], multimod_compile_and_run, ['NativeOpaqueIntField', ''])
 test('NativeEtaReducedSeq', normal, compile_and_run, ['-fpedantic-bottoms'])
+test('NativeEtaReducedSeqCertified', normal, compile_and_run, ['-fpedantic-bottoms'])
 test('NativeSumLargeElimPayload', normal, compile_and_run, [''])
 test('NativeClosedLargeElimCallback',
      [req_interp, req_rts_linker, only_ways(['normal']),
@@ -390,3 +390,7 @@ test('NativeRetainedFieldOrder', normal, compile_and_run, ['-dcore-lint'])
 test('NativeRetainedFieldOrderMod',
      [omit_ways(ghci_ways), extra_files(['NativeRetainedFieldOrderProv.hs'])],
      multimod_compile_and_run, ['NativeRetainedFieldOrderMod', '-O2 -dcore-lint'])
+test('NativeClosedCallNoCodeObjects',
+     [req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['NativeClosedCallDependencyCode.hs', 'NativeClosedCallDependencyCodeProv.hs'])],
+     makefile_test, ['NativeClosedCallNoCodeObjects'])

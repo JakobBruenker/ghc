@@ -1464,14 +1464,21 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
                  -- to by the user. But we need them, so we patch their locations in
                  -- the ModSummary with temporary files.
                  --
+               let user_hi = (ml_hi_file_ospath ms_location, ml_dyn_hi_file_ospath ms_location)
+                   user_o  = (ml_obj_file_ospath ms_location, ml_dyn_obj_file_ospath ms_location)
                ((hi_file, dyn_hi_file), (o_file, dyn_o_file)) <-
                  -- If ``-fwrite-interface` is specified, then the .o and .hi files
                  -- are written into `-odir` and `-hidir` respectively.  #16670
-                 if gopt Opt_WriteInterface dflags
-                   then return ((ml_hi_file_ospath ms_location, ml_dyn_hi_file_ospath ms_location)
-                               , (ml_obj_file_ospath ms_location, ml_dyn_obj_file_ospath ms_location))
-                   else (,) <$> (new_temp_file (hiSuf_ dflags) (dynHiSuf_ dflags))
-                            <*> (new_temp_file (objectSuf_ dflags) (dynObjectSuf_ dflags))
+                 -- Objects that only closed calls in types need stay temporary.
+                 -- See Note [Code for closed calls in types].
+                 if | gopt Opt_WriteInterface dflags, needs_th_code ms
+                    -> return (user_hi, user_o)
+                    | gopt Opt_WriteInterface dflags
+                    -> do (_, dyn_hi) <- new_temp_file (hiSuf_ dflags) (dynHiSuf_ dflags)
+                          (,) (fst user_hi, dyn_hi) <$> new_temp_file (objectSuf_ dflags) (dynObjectSuf_ dflags)
+                    | otherwise
+                    -> (,) <$> (new_temp_file (hiSuf_ dflags) (dynHiSuf_ dflags))
+                           <*> (new_temp_file (objectSuf_ dflags) (dynObjectSuf_ dflags))
                let new_dflags = case enable_spec of
                                   EnableByteCode -> dflags { backend = bytecodeBackend }
                                   EnableObject   -> dflags { backend = defaultBackendOf ms }
@@ -1589,6 +1596,10 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
       let !deps = queryReachable need_bc_set
       in \k -> deps (expectJust $ lookup_node k)
 
+    !query_th =
+      let !deps = queryReachable need_th_set
+      in \k -> deps (expectJust $ lookup_node k)
+
     -- The direct dependencies of modules which require object code
     -- TODO: See Note [Code for closed calls in types].
     need_obj_set =
@@ -1608,6 +1619,18 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
         , needsImportCodeNonBoot ms
         , gopt Opt_UseBytecodeRatherThanObjects (ms_hspp_opts ms)
         ]
+
+    -- The direct dependencies of modules which use Template Haskell or
+    -- QuasiQuotes, not only closed calls in types.
+    -- See Note [Code for closed calls in types].
+    need_th_set =
+        [ (mkNodeKey m, RunStage)
+        | m@(ModuleNode _deps (ModuleNodeCompile ms)) <- nodes
+        , isTemplateHaskellOrQQNonBoot ms
+        ]
+
+    needs_th_code :: ModSummary -> Bool
+    needs_th_code ms = query_th (NodeKey_Module (msKey ms), CompileStage)
 
     needs_obj_set, needs_bc_set :: ModNodeKeyWithUid -> Bool
     needs_obj_set k = query_obj (NodeKey_Module k, CompileStage)
@@ -1656,6 +1679,10 @@ uses the same mechanism (needsImportCodeNonBoot): its imports are needed at
 every stage, and enableCodeGenWhen enables code generation for them. With a
 dynamic internal interpreter, this adds -dynamic-too. Under -fno-code, the
 dependencies get temporary unoptimised objects, as for Template Haskell.
+With -fwrite-interface, Template Haskell writes these objects to -odir
+(#16670). A dependency that only closed calls in types need keeps its
+objects and its dynamic interface temporary also then. It writes only its
+ordinary interface to -hidir, so -fno-code writes the same files as before.
 
 Cost, measured on dependent-base (22 DependentTypes modules) as the CPU
 time of the whole build, the minimum of three runs on a loaded machine:

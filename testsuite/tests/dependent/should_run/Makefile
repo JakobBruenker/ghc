@@ -14,7 +14,8 @@ DEPENDENT_OBS_EQ_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-
         DepRecompClosedOptimised \
         DepIfaceBinaryMutate DepIfaceGadtFieldsMutate \
         DepInstalledBootIfaceDb DepPackageFacadeDb \
-        DepPluginsPackageDb DepObsEqPackageDb
+        DepPluginsPackageDb DepObsEqPackageDb \
+        NativeClosedCallNoCodeObjects
 
 # 1a. Home-rule interface-hash invalidation.
 DepRecompHomeRules:
@@ -563,3 +564,14 @@ DepObsEqPackageDb:
 	! $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/BareReflAssume.hs > obs_neg/bre.log 2>&1 && tr '\n' ' ' < obs_neg/bre.log | grep -Eq 'Couldn.t match type'; \
 	$(HC_BASE) $$pflags -O2 -dynamic --make -package base -package ghc-experimental -package dependent-obs-eq -fplugin-opt=Dependent.Plugin.ObsEq:policy=assume -XGHC2024 -i -iobs_prov -odir obs_ass -hidir obs_ass plugins_package_db/BareReflAssume.hs -o obs_ass/prog 2>/dev/null && ./obs_ass/prog; \
 	! $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/BareReflFalseAssume.hs > obs_neg/brfa.log 2>&1 && tr '\n' ' ' < obs_neg/brfa.log | grep -Eq 'Observational equivalence refuted.*<bottom#'
+
+# Under -fno-code, the dependency objects that a closed call needs are
+# temporary, also with -fwrite-interface. Only the .hi files go to -hidir.
+NativeClosedCallNoCodeObjects:
+	@set -euo pipefail; \
+	$(HC_BASE) -v0 --make -fno-code -outputdir nc_plain NativeClosedCallDependencyCode.hs; \
+	test -z "$$(find . -name '*.o' -o -name '*.dyn_o')"; \
+	$(HC_BASE) -v0 --make -fno-code -fwrite-interface -outputdir nc_wif NativeClosedCallDependencyCode.hs; \
+	test -z "$$(find . -name '*.o' -o -name '*.dyn_o' -o -name '*.dyn_hi')"; \
+	test -f nc_wif/NativeClosedCallDependencyCodeProv.hi; \
+	test -f nc_wif/Main.hi
