@@ -88,7 +88,7 @@ import GHC.Unit.Module.Imported (imv_is_safe, importedByUser)
 import GHC.Unit.Module.ModIface (ModIface, mi_deps, mi_hsc_src, mi_trust, mi_trust_pkg)
 import GHC.Unit.Info (unitPackageNameString)
 import GHC.Unit.State (UnitState, isUnitIdTrusted, isUnitTrusted, lookupUnitId)
-import GHC.Unit.Types (ghcInternalUnitId, moduleUnitId)
+import GHC.Unit.Types (UnitId, ghcInternalUnitId, moduleUnitId)
 
 import GHC.Types.Error (errorsOrFatalWarningsFound, emptyMessages)
 import GHC.Types.InlinePragma (isNeverActive)
@@ -879,7 +879,7 @@ tcPrepareClosedResult name result_kind = do
     failIfErrsM
     unless (exprType call `tcEqType` result_kind) $
       bad "The runtime expression does not have the checked result type."
-    checkClosedCallRules loc call
+    checkClosedCallRules name loc call
     let response = render call
     unless (exprType response `tcEqType` stringTy) $
       bad "Unexpected type for the interpreter response."
@@ -941,9 +941,15 @@ rewrite only a call to one of these functions.
 
 The check sees only the rules that are visible in this module. An
 importer can see an orphan rule that this module does not see, and can
-then compute a different value for the same term. To close this gap, the
-interface must record the reached functions, so that each importer can
-check them against its own rules.
+then compute a different value for the same term. So each closed call
+also records the reached functions as source-proof dependencies
+(recordClosedCallProof): on the signature that GHC checks, or as an
+occurrence. checkAndInstallSourceProofs in GHC.Tc.Gen.SourceTable puts
+them in the IdInfo of an exported function, and an importer that uses
+the function checks them against its own rules. The dependencies leave
+out the functions of the boot libraries, because the source-proof check
+does not trust boot-library rules, and leave out data constructors. So an
+importer's orphan rule on a boot-library function is not checked.
 
 GHC trusts these rules:
   * built-in rules;
@@ -975,25 +981,52 @@ unfolding, including those of the boot packages.
 
 -- | Refuse a closed call when an untrusted rewrite rule can change its result.
 -- See Note [Rewrite rules and closed calls].
-checkClosedCallRules :: SrcSpan -> Core.CoreExpr -> TcM ()
-checkClosedCallRules loc call = do
+checkClosedCallRules :: Name -> SrcSpan -> Core.CoreExpr -> TcM ()
+checkClosedCallRules name loc call = do
   rewriting <- goptM Opt_EnableRewriteRules
+  env <- getGblEnv
+  hsc_env <- getTopEnv
+  let units = hsc_units hsc_env
+      reached = closedCallReach (tcg_local_open_defs env) call
+      from_boot v = maybe False (bootRuleUnit units . moduleUnitId) (nameModule_maybe (idName v))
+      deps = [ (idName v, Nothing, False, [])
+             | v <- reached, isExternalName (idName v), not (isDataConWorkId v), not (from_boot v) ]
   when rewriting $ do
-    env <- getGblEnv
-    hsc_env <- getTopEnv
     visible <- visibleSourceMethodRules env
     unloaded <- unloadedSourceRuleHeads env
-    let reached = closedCallReach (tcg_local_open_defs env) call
-        local = sourceRuleOwners (tcg_rules env)
-        untrusted = not . trustedClosedRule (hsc_units hsc_env)
+    let local = sourceRuleOwners (tcg_rules env)
+        untrusted = not . trustedClosedRule units
         changes v = idName v `elemNameSet` local || idName v `elemNameSet` unloaded
                     || any untrusted (getRules visible (globaliseId v))
     forM_ (find changes reached) $ \v ->
       failWithTc (TcRnRetainedQuantificationError (RetainedSourceRule (idName v)))
-    -- TODO: See Note [Rewrite rules and closed calls]. Importers do not
-    -- check the reached functions against their own rules yet.
-    updTcRef (tcg_source_check env) $ \s ->
-      s { scs_closed_reach = (loc, mkNameSet (map idName reached)) : scs_closed_reach s }
+  -- Record the reached functions as source-proof dependencies.
+  in_signature <- recordClosedCallProof name loc deps
+  -- The source-proof check covers the other functions of an occurrence.
+  let own_check | in_signature = reached
+                | otherwise = filter from_boot reached
+  when rewriting $ updTcRef (tcg_source_check env) $ \s ->
+    s { scs_closed_reach = (loc, mkNameSet (map idName own_check)) : scs_closed_reach s }
+
+-- | Record the functions that a closed call reaches as source-proof
+-- dependencies: on the signature that GHC checks, or as an occurrence.
+-- An exported function then carries them, so that each importer checks
+-- them against its own rules. Return whether a signature took them.
+-- See Note [Rewrite rules and closed calls].
+recordClosedCallProof :: Name -> SrcSpan -> [SourceProofRule] -> TcM Bool
+recordClosedCallProof name loc deps = do
+  env <- getGblEnv
+  state <- scs_rule_uses <$> readTcRef (tcg_source_check env)
+  case sourceProofSignature state of
+    Just owner -> do
+      updTcRef (tcg_source_check env) $ \s ->
+        let r = scs_rule_uses s
+            !defs' = extendNameEnv_C (++) (sourceProofDefinitions r) owner deps
+        in s { scs_rule_uses = r { sourceProofDefinitions = defs' } }
+      pure True
+    Nothing -> do
+      unless (null deps) (recordSourceProofUse loc name deps)
+      pure False
 
 -- | Check the closed calls of the module against its own rewrite rules.
 -- See Note [Rewrite rules and closed calls].
@@ -1027,10 +1060,14 @@ closedCallReach local_defs call = go emptyVarSet (free call)
 trustedClosedRule :: UnitState -> Core.CoreRule -> Bool
 trustedClosedRule _ Core.BuiltinRule{} = True
 trustedClosedRule units rule =
-  Core.isAutoRule rule || isNeverActive (Core.ruleActivation rule) || boot (moduleUnitId (Core.ru_origin rule))
-  where
-    boot uid = uid == ghcInternalUnitId ||
-      maybe False ((`elem` bootRulePackages) . unitPackageNameString) (lookupUnitId units uid)
+  Core.isAutoRule rule || isNeverActive (Core.ruleActivation rule) ||
+  bootRuleUnit units (moduleUnitId (Core.ru_origin rule))
+
+-- | Whether a unit is one of the GHC boot libraries.
+-- See Note [Rewrite rules and closed calls].
+bootRuleUnit :: UnitState -> UnitId -> Bool
+bootRuleUnit units uid = uid == ghcInternalUnitId ||
+  maybe False ((`elem` bootRulePackages) . unitPackageNameString) (lookupUnitId units uid)
 
 -- | The GHC boot libraries, whose rewrite rules a closed call trusts.
 -- See Note [Rewrite rules and closed calls].

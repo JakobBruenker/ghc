@@ -505,8 +505,11 @@ that the call or its unfoldings reach has an active ``RULES`` pragma. GHC
 ignores built-in rules, rules that GHC generates (for example from
 ``SPECIALISE`` pragmas), rules that are never active, and rules from the
 libraries that come with GHC, such as ``base``, ``containers`` and ``text``.
-A rule that GHC cannot see in the module that makes the closed call, such
-as an orphan rule that only an importer imports, is not checked.
+The interface of a function records the functions that its closed calls
+reach. A module that uses the function checks them against its own rules, so
+an orphan rule that only an importer sees also makes GHC reject the use. GHC
+does not record functions of the libraries that come with GHC, so an
+importer's orphan rule on such a function is not checked.
 
 Type-level ``let``, ``case``, lambdas, and the ``data`` herald
 --------------------------------------------------------------

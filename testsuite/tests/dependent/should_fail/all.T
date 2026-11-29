@@ -297,7 +297,12 @@ test('NativeNewtypeRetainedSig', normal, compile_fail, [''])
 test('NativeNewtypeNestedRetained', normal, compile_fail, [''])
 test('NativeOpaqueUncertifiedCallsFail', normal, compile_fail, [''])
 test('NativeOpenTypeOperandsStuck', normal, compile_fail, [''])
+test('NativeClosedCallRuleImporter',
+     [req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(closed_rule_files + ['NativeClosedRuleProof.hs'])],
+     multimod_compile_fail, ['NativeClosedCallRuleImporter', '-v0 -O1 ' + config.ghc_th_way_flags])
 test('NativeClosedCallPartialTableWrong',
      [req_interp, req_rts_linker, only_ways(['normal']),
       extra_files(['../should_run/NativeClosedCallPartialTableProv.hs'])],
      multimod_compile_fail, ['NativeClosedCallPartialTableWrong', '-v0'])
+test('NativeClosedComputedPair', [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['../should_run/ComputedPair.hs', '../should_run/ComputedPairProof.hs', '../should_run/PairProjection.hs', 'NativeClosedComputedPairAlias.hs'])], multimod_compile_fail, ['NativeClosedComputedPair', '-v0 -fomit-interface-pragmas -fno-write-if-simplified-core -fenable-rewrite-rules -Wno-inline-rule-shadowing ' + config.ghc_th_way_flags])
