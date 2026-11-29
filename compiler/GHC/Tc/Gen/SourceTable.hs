@@ -488,8 +488,36 @@ generative first kind argument (`groundFirstHead`) when available.
 sourceTableFamilyUse :: TyCon -> TcM ()
 sourceTableFamilyUse table = sourceTableFamilyUseAt table Nothing
 
+-- | Record the use of a source family application that the solver reduces.
+-- See Note [Source uses in discarded solver runs].
 sourceTableFamilyAppUse :: TyCon -> [Type] -> TcM ()
-sourceTableFamilyAppUse table args
+sourceTableFamilyAppUse table args = do
+    discarded <- discardedSourceUses
+    unless discarded (sourceTableFamilyAppUse' table args)
+
+{- Note [Source uses in discarded solver runs]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+When the solver reduces a source family application or a source literal
+method, it records the use in 'tcg_source_check' ('sourceTableFamilyAppUse',
+'recordSourceLiteralUse'). The recorded uses feed the usages and fingerprints
+of the module interface and the rule checks of the module.
+
+The pattern-match checker runs the solver for its oracle through
+'initTcDsForSolver' in GHC.HsToCore.Monad. That function starts a new 'initTc'
+with a new 'tcg_source_check', and drops the whole 'TcGblEnv' when the run
+ends. Thus nothing reads the uses that these runs record, and the oracle
+produces no evidence that reaches Core. 'initTcDsForSolver' sets
+'scs_discarded', and the two functions return at once. The recording repeated
+the dependency walk and the rule checks for each speculative rewrite: on a
+test module with many proof matches it took 7% of the compiler allocation.
+
+The recorded uses, fingerprints and diagnostics of the module do not change,
+because the dropped state was never read. A recording error in such a run made
+'initTcDsForSolver' panic; that panic can no longer occur.
+-}
+
+sourceTableFamilyAppUse' :: TyCon -> [Type] -> TcM ()
+sourceTableFamilyAppUse' table args
   | not (args `lengthAtLeast` tyConArity table)
   , isJust (sourceTableTermOcc (nameOccName (tyConName table))) =
       getGblEnv >>= (`recordSourceTableUse` tyConName table)
@@ -579,9 +607,8 @@ unloadedSourceRuleHeads env = do
 'unloadedSourceRuleHeads' decodes the rule-head field of every loaded
 external interface and of every home interface below the module. The
 recording of each source table use calls it, and the solver records uses
-again each time it rewrites a source family application, also in the
-speculative solver calls of the pattern-match checker. On a test module with
-many proof matches, the repeated decoding took 22% of the compile time.
+again each time it rewrites a source family application. On a test module
+with many proof matches, the repeated decoding took 22% of the compile time.
 
 The result depends only on the set of interfaces. The cache in
 'scs_unloaded_heads' relies on this invariant:
@@ -1473,10 +1500,20 @@ sourceLiteralWorkers = fmap sequence $
       (gHC_TYPES, "isTrue#") :
       [(gHC_INTERNAL_NUM_INTEGER, occ) | occ <- ["integerLt", "integerEq", "integerSub", "integerLt#", "integerEq#", "integerCompare"]]
 
+-- | See Note [Source uses in discarded solver runs].
 recordSourceLiteralUse :: Id -> Id -> TcM ()
 recordSourceLiteralUse dfun selector = do
+  discarded <- discardedSourceUses
+  unless discarded $ do
     ops <- sourceLiteralUses dfun selector
     maybe (failWithTc (TcRnRetainedQuantificationError (RetainedUncheckedSourceCall (idName selector)))) recordSourceUses ops
+
+-- | Is the current source-check state dropped after this run?
+-- See Note [Source uses in discarded solver runs].
+discardedSourceUses :: TcM Bool
+discardedSourceUses = do
+    env <- getGblEnv
+    scs_discarded <$> readTcRef (tcg_source_check env)
 
 sourceLiteralUses :: Id -> Id -> TcM (Maybe [(Id, Maybe Name)])
 sourceLiteralUses dfun selector = case sourceLiteralCons_maybe dfun selector of

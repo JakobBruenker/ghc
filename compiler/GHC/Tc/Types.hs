@@ -582,6 +582,10 @@ data SourceCheckState = SourceCheckState
   , scs_closed_reach   :: ![(SrcSpan, NameSet)]
     -- ^ Each closed call in a type and the functions that its code reaches.
     -- See Note [Rewrite rules and closed calls] in GHC.Tc.Gen.ClosedEval.
+  , scs_discarded :: !Bool
+    -- ^ Nothing reads this state after the current type checker run, so
+    -- the solver does not record source uses in it.
+    -- See Note [Source uses in discarded solver runs] in GHC.Tc.Gen.SourceTable.
   , scs_unloaded_heads :: !(Maybe (Int, NameSet))
     -- ^ The last result of 'unloadedSourceRuleHeads', with the number of
     -- loaded external interfaces that it read.
@@ -597,6 +601,7 @@ emptySourceCheckState = SourceCheckState
   , scs_home_rule_deps = M.empty
   , scs_optional_uses  = []
   , scs_closed_reach   = []
+  , scs_discarded = False
   , scs_unloaded_heads = Nothing
   }
 

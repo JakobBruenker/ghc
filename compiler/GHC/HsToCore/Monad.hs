@@ -544,10 +544,19 @@ initTcDsForSolver thing_inside
                                       , tcg_plugins      = tcm_plugins_ref
                                         -- Re-use known-entity maps
                                       , tcg_known_key_maps = ds_known_key_maps gbl }) $
-         thing_inside
+         discardSourceUses thing_inside
        ; case mb_ret of
            Just ret -> pure ret
            Nothing  -> panicMessage "initTcDsForSolver" (getErrorMessages msgs) }
+
+-- | The 'TcGblEnv' of 'initTcDsForSolver' is dropped after the run, so the
+-- solver need not record source uses in it.
+-- See Note [Source uses in discarded solver runs] in GHC.Tc.Gen.SourceTable.
+discardSourceUses :: TcM a -> TcM a
+discardSourceUses thing_inside
+  = do { env <- getGblEnv
+       ; updTcRef (tcg_source_check env) (\s -> s { scs_discarded = True })
+       ; thing_inside }
 
 mkDsEnvs :: UnitEnv -> Module -> GlobalRdrEnv -> TypeEnv -> FamInstEnv
          -> TcMPluginsRun
