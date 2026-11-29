@@ -1,6 +1,18 @@
-NativeOpenConstructorStrictFieldFail.hs:6:31: error: [GHC-70566]
-    • Cannot reduce the open call to ‘W.pick’ in a type.
-        The open evaluator could not represent an operand at the required kind. Use rigid variables or ordinary boxed constructors with lazy fields for symbolic inputs. The evaluator instantiates lifted polymorphic parameters at Type.
-    • In the type signature:
-        left :: forall a b. a -> b -> W.pick ('W.LeftFields a b)
+NativeOpenConstructorStrictFieldFail.hs:7:12: error: [GHC-25897]
+    • Couldn't match expected type ‘NativeOpenConstructorStrictWorker.U:pick
+                                      (W.LeftFields a b)’
+                  with actual type ‘b’
+      ‘b’ is a rigid type variable bound by
+        the type signature for:
+          left :: forall a b.
+                  a
+                  -> b -> NativeOpenConstructorStrictWorker.U:pick (W.LeftFields a b)
+        at NativeOpenConstructorStrictFieldFail.hs:6:1-56
+    • In the expression: y
+      In an equation for ‘left’: left _ y = y
+    • Relevant bindings include
+        y :: b (bound at NativeOpenConstructorStrictFieldFail.hs:7:8)
+        left :: a
+                -> b -> NativeOpenConstructorStrictWorker.U:pick (W.LeftFields a b)
+          (bound at NativeOpenConstructorStrictFieldFail.hs:7:1)
 

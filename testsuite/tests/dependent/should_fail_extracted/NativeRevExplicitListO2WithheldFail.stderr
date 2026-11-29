@@ -1,15 +1,31 @@
-NativeRevExplicitListO2WithheldFail.hs:9:34: error: [GHC-70565]
-    • Cannot evaluate ‘revHijack’ in a type.
-        The argument must be a closed literal of one of these kinds: [Natural], [Char], [Bool].
-    • In the first argument of ‘(:~:)’, namely ‘revHijack ('[] :: [a])’
-      In the type signature:
-        badHijack :: forall a. revHijack ('[] :: [a]) :~: '[]
+NativeRevExplicitListO2WithheldFail.hs:10:13: error: [GHC-83865]
+    • Couldn't match type: NativeRevExplicitListO2WithheldProvider.U:revHijack
+                             '[]
+                     with: '[]
+      Expected: NativeRevExplicitListO2WithheldProvider.U:revHijack '[]
+                :~: '[]
+        Actual: '[] :~: '[]
+    • In the expression: Refl
+      In an equation for ‘badHijack’: badHijack = Refl
+    • Relevant bindings include
+        badHijack :: NativeRevExplicitListO2WithheldProvider.U:revHijack
+                       '[]
+                     :~: '[]
+          (bound at NativeRevExplicitListO2WithheldFail.hs:10:1)
 
-NativeRevExplicitListO2WithheldFail.hs:12:40: error: [GHC-70565]
-    • Cannot evaluate ‘revInlinable’ in a type.
-        The argument must be a closed literal of one of these kinds: [Natural], [Char], [Bool].
-    • In the first argument of ‘(:~:)’, namely
-        ‘revInlinable ('[] :: [a])’
-      In the type signature:
-        badInlinable :: forall a. revInlinable ('[] :: [a]) :~: '[]
+NativeRevExplicitListO2WithheldFail.hs:13:16: error: [GHC-83865]
+    • Couldn't match type: NativeRevExplicitListO2WithheldProvider.U:revInlinable
+                             '[]
+                     with: '[]
+      Expected: NativeRevExplicitListO2WithheldProvider.U:revInlinable
+                  '[]
+                :~: '[]
+        Actual: '[] :~: '[]
+    • In the expression: Refl
+      In an equation for ‘badInlinable’: badInlinable = Refl
+    • Relevant bindings include
+        badInlinable :: NativeRevExplicitListO2WithheldProvider.U:revInlinable
+                          '[]
+                        :~: '[]
+          (bound at NativeRevExplicitListO2WithheldFail.hs:13:1)
 

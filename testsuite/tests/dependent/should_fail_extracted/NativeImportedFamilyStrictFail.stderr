@@ -1,6 +1,8 @@
-NativeImportedFamilyStrictFail.hs:15:29: error: [GHC-70566]
-    • Cannot reduce the open call to ‘keep’ in a type.
-        Reduction cannot inspect the value of a type operand. A type operand supplies no runtime value.
-    • In the type ‘NativeImportedFamilyStrictFail.keep Bool Char’
-      In the type family instance declaration for ‘Payload’
+NativeImportedFamilyStrictFail.hs:15:15: error: [GHC-22979]
+    • The type-family application ‘NativeImportedFamilyStrictFail.U:keep
+                                     Bool Char’
+        is no smaller than the LHS of the family instance ‘Payload Int’
+    • In the type family instance declaration for ‘Payload’
+    Suggested fix:
+      Perhaps you intended to use the ‘UndecidableInstances’ extension
 

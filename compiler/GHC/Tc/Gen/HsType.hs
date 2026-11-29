@@ -112,14 +112,14 @@ import GHC.Tc.Utils.Env
 import GHC.Tc.Utils.TcMType
 import GHC.Tc.Validity
 import GHC.Core.OpenWhnf (EvalFailure(Exhausted))
-import GHC.Tc.Gen.OpenTypeEval (OpenTypeFailure(CannotReduce, GroundTypeCase, InvalidInput, UnavailableDefinition),
+import GHC.Tc.Gen.OpenTypeEval (OpenTypeFailure(CannotReduce, InvalidInput, UnavailableDefinition),
                                DefinitionFailure(MissingTemplate), instantiateOpenDictMethod, instantiateOpenMethod,
                                openTypeFunctionSignature, observeOpenType,
                                openTypeFailureReason, readOpenMethodWorker)
 import GHC.Tc.Gen.SourceTable (recordUnfoldedSourceUses, sourceTableFamilyUse, sourceTableTypeUses,
                               sourceCaseKindUse, sourceTableOccurrence, sourceTableReferenceUse, indexedProjectionSource, isSourceConstructorCase, monomorphicEnumCaseArity, sourceCaseVisibleArity, sourceTableOwner, sourcePairBuilderField,
                               isFinalCoreIdentity, isFinalCoreReverseWrapper, isFinalStructuralSource,
-                              isLargeElimResultKind, isSafeLocalUninterpretedRhs, toKindMatchableArrows,
+                              isLargeElimResultKind, toKindMatchableArrows,
                               lookupSourceUnaryMethod, lookupSourceBinaryMethod, sourceMapSelector, lookupSourceContainerMethod,
                               lookupSourceGroundDFun, lookupSourceCheckedMapMethod,
                               recordSourceMethodUse, recordSourceProofAliasUse,
@@ -3844,7 +3844,7 @@ tcTermAppInType mode rn_ty exp_kind
                     setSrcSpanA loc $ do
                       staging <- closedOperandStaging args
                       if isJust staging
-                        then run_closed_tree (RunClosedFunction fun) args
+                        then run_closed_or_opaque fun args
                         else stage4_uninterp fun (unsupported (getName fun))
                 (Just fun, _)
                   | isTypeLevel (mode_tyki mode) ->
@@ -3860,24 +3860,20 @@ tcTermAppInType mode rn_ty exp_kind
                   Just fun -> setSrcSpanA loc $ do
                     staging <- closedOperandStaging args
                     if isJust staging
-                      then run_closed_tree (RunClosedFunction fun) args
+                      then run_closed_or_opaque fun args
                       else stage4_uninterp fun (unsupported (getName fun))
                   Nothing
                     | ordinary_call || (lengthIs args 1 && isQual rdr && ready_partial_call) -> do
                         staging <- closedOperandStaging args
                         executable <- tcClosedCaseExecutableOwner False rdr name args staging
+                        -- A failed evaluation keeps the family application.
+                        -- See Note [Uninterpreted term applications for TcPlugins].
                         let run_or_generic act
-                              | ordinary_call = do
-                                  active <- hasActiveTcPlugins
-                                  if active
-                                    then tryTcDiscardingErrs (tc_app_ty_generic mode rn_ty exp_kind) act
-                                    else act
+                              | ordinary_call = tryTcDiscardingErrs family_call act
                               | otherwise = act
                         case executable of
-                          Just owner
-                            | isJust (missing_value_args owner args) -> family_call
-                            | otherwise -> run_or_generic $ setSrcSpanA loc $
-                                run_closed_tree_or (Just family_call) (RunClosedFunction owner) args
+                          Just owner -> run_or_generic $ setSrcSpanA loc $
+                            run_closed_tree (RunClosedFunction owner) args
                           Nothing
                             | ordinary_call, isNothing staging, any (isJust . bareClosedCallback) args -> do
                                 table <- tcLookupTyCon name
@@ -3945,12 +3941,6 @@ tcTermAppInType mode rn_ty exp_kind
               -> do outcome <- tcTryOpenTypeCall mode name fun sig exp_ty_args args
                     case outcome of
                       Right (result, result_kind) -> checkExpKind mode rn_ty result result_kind exp_kind
-                      Left err@(CannotReduce Exhausted) -> reportOpenTypeFailure name err
-                      Left err@GroundTypeCase -> do
-                        active <- hasActiveTcPlugins
-                        if active
-                          then stage4_uninterp fun (reportOpenTypeFailure name err)
-                          else reportOpenTypeFailure name err
                       Left (UnavailableDefinition _ MissingTemplate)
                         | not is_local, null exp_ty_args -> stage3_closed_or_uninterp is_local rdr name fun args
                       Left err -> stage4_uninterp fun (reportOpenTypeFailure name err)
@@ -4050,18 +4040,14 @@ tcTermAppInType mode rn_ty exp_kind
             Just (result, result_kind) -> checkExpKind mode rn_ty result result_kind exp_kind
             Nothing
               | not is_local -> do
-                  let run_closed = run_closed_tree (RunClosedFunction fun) args
-                  can_uninterp <- if ordinary_call then canUseUninterpretedTerm fun else pure False
-                  staging <- if can_uninterp then closedOperandStaging args else pure (Just True)
-                  case staging of
-                    Nothing -> stage4_uninterp fun run_closed
-                    Just _
-                      | can_uninterp -> tryTcDiscardingErrs (stage4_uninterp fun run_closed) run_closed
-                      | otherwise    -> run_closed
+                  staging <- closedOperandStaging args
+                  if isJust staging
+                    then run_closed_or_opaque fun args
+                    else stage4_uninterp fun (run_closed_tree (RunClosedFunction fun) args)
               | otherwise -> do
                   staging <- closedOperandStaging args
                   if isJust staging
-                    then run_closed_tree (RunClosedFunction fun) args
+                    then run_closed_or_opaque fun args
                     else stage4_uninterp fun $
                            if lengthIs args 1 && is_closed_retry_head (varType fun)
                              then run_closed_tree (RunClosedFunction fun) args
@@ -4110,20 +4096,20 @@ tcTermAppInType mode rn_ty exp_kind
           checkExpKind mode rn_ty result result_kind exp_kind
       | otherwise = Nothing
 
-    run_closed_tree = run_closed_tree_or Nothing
-
-    -- See Note [Type results of executable source calls].
-    run_closed_tree_or type_result root args = do
+    run_closed_tree root args = do
       hint <- closedCallResultHint ordinary_call exp_kind
       (kind, value) <- tcPlanClosedTree mode ordinary_call hint root args
-      planned <- liftZonkM (zonkTcType kind)
-      case type_result of
-        Just family | isTypeLikeKind planned -> family
-        _ -> do
-          checkClosedCallExpectedKind rn_ty exp_kind kind
-          observe <- prepareClosedCallResult kind value
-          result <- observe
-          checkExpKind mode rn_ty result kind exp_kind
+      checkClosedCallExpectedKind rn_ty exp_kind kind
+      observe <- prepareClosedCallResult kind value
+      result <- observe
+      checkExpKind mode rn_ty result kind exp_kind
+
+    -- A closed call whose evaluation fails becomes an opaque head.
+    -- See Note [Uninterpreted term applications for TcPlugins].
+    run_closed_or_opaque fun args
+      | ordinary_call = tryTcDiscardingErrs (stage4_uninterp fun run) run
+      | otherwise     = run
+      where run = run_closed_tree (RunClosedFunction fun) args
 
     family_call = do
       mapM_ checkNominalCallback val_args_only
@@ -5683,28 +5669,10 @@ signature.
 
 An imported source family takes a partial call directly. For example,
 (finSucc . Succ) is the unsaturated family application T:. T:finSucc Succ.
-The closed evaluator needs a saturated call, so a partial call skips it. This
-is the path of (Fin . Succ), where the operand Fin already selects the family
-application.
--}
-
-{- Note [Type results of executable source calls]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-An imported source family such as T:. can have an executable owner. Then
-'tcClosedCaseExecutableOwner' sends a call with closed callbacks to the
-closed evaluator. The result kind of the owner can be a type variable, as in
-(.) :: (b -> c) -> (a -> b) -> a -> c. The operands decide it. For example,
-with finSucc :: Nat -> Type, the call
-
-  (finSucc . succN) Zero
-
-has the result kind Type. The closed evaluator cannot return a type, because
-a type has no runtime value. 'tcPlanClosedTree' finds the result kind before
-any code runs. When this kind is a sort, use the family application
-T:. finSucc succN Zero. The solver reduces it with the checked equations of
-T:., as for (Fin . succN) Zero, where the operand Fin already selects the
-family application. Thus the result kind, not the spelling of the operands,
-selects the path.
+The closed evaluator needs a saturated call, so it fails, and GHC keeps the
+family application (see Note [Uninterpreted term applications for TcPlugins]).
+This is the path of (Fin . Succ), where the operand Fin already selects the
+family application.
 -}
 
 {- Note [Source opaque call indices]
@@ -9041,14 +9009,32 @@ reduction, 'getOrCreateUninterpretedTyCon' can intern an equationless closed
 type family @U:<occ>@ (or @U:@<unit>:<mod>:<occ>@ for imported terms) via
 'tcInternSynthClosedFamily'.
 
-When a 'tcPlugin' is active, any eligible term application can elaborate to
-@U:<occ>@ so solver plugins can inspect or discharge nominal equalities over
-that application. When no 'tcPlugin' is active, 'canUseUninterpretedTerm'
-accepts imported functions that export @U:<occ>@ in their interface and safe
-local functions selected by 'isSafeLocalUninterpretedRhs' (see
-Note [Fallback for uncertified local source functions] in
-"GHC.Tc.Gen.SourceTable"). Other unreduced open calls report 'TcRnNoSourceTable'
-or 'TcRnOpenTypeEval'.
+Under DependentTypes, a call in a type that GHC cannot reduce elaborates to
+@U:<occ>@, with or without a 'tcPlugin'. GHC Proposal #378 (section 4.6)
+makes a term in a type a skolem that is "equal only to itself". The
+evaluation of calls in types is an extension of the fork, so a failed
+evaluation must not reject a program that #378 accepts. @U:<occ>@ has no
+equations, so it adds no equalities, and the rule is sound. A 'tcPlugin' can
+still inspect or discharge nominal equalities over the application.
+
+The rule is uniform. GHC tries the certified, open, and closed paths first,
+so a call that can reduce still reduces. Every other call becomes opaque:
+
+  * a function without a certified table, which can be partial, divergent,
+    or a large elimination;
+  * an open call that cannot reduce: a case on a rigid operand, a missing
+    definition, or the step limit;
+  * a closed call whose evaluation fails: it reaches bottom, its result is
+    not a supported value, or the interpreter result does not match.
+
+A failed closed call of an imported source family keeps the family
+application instead, because the family is the opaque head of that
+function. An imported family without equations also stays as it is: it is
+already opaque. A result of kind 'Type' is an ordinary opaque type. For an
+imported function, 'synthImportedUninterpretedTyCon' in "GHC.Iface.Load"
+builds the canonical @M.U:<occ>@ on demand, so all importers share one
+'TyCon'. 'canUseUninterpretedTerm' accepts every function under
+DependentTypes or with an active 'tcPlugin'.
 -}
 
 hasActiveTcPlugins :: TcM Bool
@@ -9056,25 +9042,11 @@ hasActiveTcPlugins = do
   hsc_env <- getTopEnv
   pure (not (null (catMaybes (mapPlugins (hsc_plugins hsc_env) tcPlugin))))
 
+-- | See Note [Uninterpreted term applications for TcPlugins].
 canUseUninterpretedTerm :: Id -> TcM Bool
-canUseUninterpretedTerm fun = do
+canUseUninterpretedTerm _ = do
   active <- hasActiveTcPlugins
-  if active
-    then pure True
-    else do
-      gbl <- getGblEnv
-      let orig_name = idName fun
-          sem_mod   = tcg_semantic_mod gbl
-      case nameModule_maybe orig_name of
-        Just def_mod
-          | def_mod == sem_mod || isInteractiveModule def_mod ->
-              case lookupNameEnv (tcg_local_open_defs gbl) orig_name of
-                Just (owner, rhs) -> do
-                  strict_mode <- xoptM LangExt.Strict
-                  hpc_mode    <- goptM Opt_Hpc
-                  pure (isSafeLocalUninterpretedRhs strict_mode hpc_mode (idName owner) rhs)
-                Nothing -> pure False
-        _ -> hasImportedUninterpretedFamily fun
+  if active then pure True else xoptM LangExt.DependentTypes
 
 hasImportedUninterpretedFamily :: Id -> TcM Bool
 hasImportedUninterpretedFamily fun = do
@@ -9148,7 +9120,6 @@ getOrCreateUninterpretedTyCon fun n_val_args = do
         let (domains, res_kind) = peel_arrows rho
         guard (n_val_args >= length domains
                && not (null domains && (n_val_args > 0 || isTyVarTy res_kind))
-               && not (tcIsLiftedTypeKind res_kind)
                && tcIsLiftedTypeKind (typeKind res_kind)
                && all (tcIsLiftedTypeKind . typeKind) domains)
         z_tvs <- lift (freshAnonArgTyVars domains)

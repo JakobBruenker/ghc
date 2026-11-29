@@ -1,6 +1,16 @@
-NativeClosedSomeVecAmbiguous.hs:7:28: error: [GHC-70565]
-    • Cannot evaluate ‘P.readHidden’ in a type.
-        The constructor literal does not determine a closed operand kind.
-    • In the first argument of ‘Proxy’, namely
-        ‘(P.readHidden ('P.Pack 3))’
+NativeClosedSomeVecAmbiguous.hs:7:8: error: [GHC-83865]
+    • Couldn't match type: NativeClosedIndexFailures.U:readHidden
+                             (P.Pack @n0 3)
+                     with: NativeClosedIndexFailures.U:readHidden (P.Pack @n 3)
+      Expected: Proxy
+                  @{GHC.Internal.Bignum.Natural.Natural}
+                  (NativeClosedIndexFailures.U:readHidden (P.Pack @n 3))
+        Actual: Proxy
+                  @{GHC.Internal.Bignum.Natural.Natural}
+                  (NativeClosedIndexFailures.U:readHidden (P.Pack @n0 3))
+      Note: ‘NativeClosedIndexFailures.U:readHidden’ is a non-injective type family.
+      The type variable ‘n0’ is ambiguous
+    • In the ambiguity check for ‘bad’
+      To defer the ambiguity check to use sites, enable AllowAmbiguousTypes
       In the type signature: bad :: Proxy (P.readHidden ('P.Pack 3))
+

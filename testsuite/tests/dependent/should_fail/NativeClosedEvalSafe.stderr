@@ -1,5 +1,4 @@
-NativeClosedEvalSafe.hs:7:18: error: [GHC-70565]
-    • Cannot evaluate ‘Length.length’ in a type.
-        Safe Haskell disallows executing imported functions in types.
-    • In the first argument of ‘Proxy’, namely ‘(Length.length '[1])’
-      In the type signature: result :: Proxy (Length.length '[1])
+NativeClosedEvalSafe.hs:4:1: error: [GHC-44360]
+    ClosedLengthProducer: Can't be safely imported!
+    The module itself isn't safe.
+

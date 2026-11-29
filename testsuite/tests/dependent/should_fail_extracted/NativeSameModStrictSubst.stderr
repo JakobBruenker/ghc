@@ -1,7 +1,14 @@
-NativeSameModStrictSubst.hs:229:1: error: [GHC-68947]
-    No checked equations are available for ‘substSingle’ in a type.
-    Match a constructor-valued argument with one clause per constructor, using variables or wildcards for its fields.
-    Build the result from constructors, bound variables, or fully applied functions with checked equations.
-    In a recursive call, pass a field of the matched argument directly.
-    Bind any other arguments with variables and pass them unchanged in recursive calls.
+NativeSameModStrictSubst.hs:280:13: error: [GHC-83865]
+    • Couldn't match type: NativeSameModStrictSubst.U:substSingle
+                             (Lam (Var (S Z))) (Lam (Var (S Z)))
+                     with: Lam (Lam (Var (S (S Z))))
+      Expected: Step
+                  (App (Lam (Lam (Var (S Z)))) (Lam (Var (S Z))))
+                  (Lam (Lam (Var (S (S Z)))))
+        Actual: Step
+                  (App (Lam (Lam (Var (S Z)))) (Lam (Var (S Z))))
+                  (NativeSameModStrictSubst.U:substSingle
+                     (Lam (Var (S Z))) (Lam (Var (S Z))))
+    • In the expression: BetaLam VLam
+      In an equation for ‘betaShift’: betaShift = BetaLam VLam
 

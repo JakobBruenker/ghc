@@ -88,7 +88,7 @@ import GHC.Tc.Gen.SourceClosure
   , pruneUnusedIndexedLookups, sourceEarlyClosureTables )
 import {-# SOURCE #-} GHC.Tc.Gen.ClosedEval (checkClosedCallLocalRules)
 import GHC.Tc.Gen.SourceTable (hasExprHole, hasPendingTypedSplice, sourceTableTyCons, sourceCaseTables, sourceMapperType, sourceMapperTable, sourceCharacterTables, sourceRetainedWitnessTables, sourceLocalBooleanCases, checkLocalRetainedWitnessExports, isMonomorphicRetainedWitness,
-                               isStructuralSourceTable, isNominalStructuralSource, isSimpleNominalTable, isLargeElimTable, isLargeElimResultKind, pruneDeadNonRecLets, isSafeLocalUninterpretedRhs, rebuildSourceFamilyWith,
+                               isStructuralSourceTable, isNominalStructuralSource, isSimpleNominalTable, isLargeElimTable, pruneDeadNonRecLets, rebuildSourceFamilyWith,
                                isSourceFilterGuard, sourceTableCallees, sourceTableFamilyUse,
                                sourceRuleOwners, sourceRuleOwnersAt, visibleSourceMethodRules, unloadedSourceRuleHeads,
                                hasSourceMethodRule, hasSourceMethodRuleAt, sourceLiteralWorkers, checkSourceMethodUses,
@@ -2687,20 +2687,6 @@ tcTopSrcTablesCont has_open_demands prev_deriv finish_cont group = do
                    SpecSig _ (L _ n) _ _ -> [n]
                    SpecSigE n _ _ _      -> [n]
                    _                     -> [] ]
-        returns_type_sig seen_arrow ty = case unLoc (ignoreParens ty) of
-          HsForAllTy{hst_body = inner} -> returns_type_sig seen_arrow inner
-          HsFunTy _ _ _ cod            -> returns_type_sig True cod
-          HsStarTy{}                   -> seen_arrow
-          HsTyVar _ _ (L _ (WithUserRdr _ nm)) ->
-            seen_arrow && isLiftedTypeKindTyConName nm
-          _ -> False
-        large_elim_sigs_in grp = mkNameSet
-          [ unLoc lnm
-          | XValBindsLR (HsVBG _ sigs) <- [hs_valds grp]
-          , L _ (TypeSig _ _ ns wc) <- sigs
-          , let L _ HsSig{sig_body = body} = hswc_body wc
-          , returns_type_sig False body
-          , lnm <- ns ]
     case if enabled then splitLocalSourceTables use (tcg_dus env) group else Nothing of
       Nothing -> finish group
       Just (needed, early, rest) -> do
@@ -2716,11 +2702,12 @@ tcTopSrcTablesCont has_open_demands prev_deriv finish_cont group = do
                              | (term, family) <- needed
                              , not (family `elemNameEnv` tcg_type_env env) ]
                            grp_spec = specialised_in group
-                           grp_large = large_elim_sigs_in group
+                           -- A large elimination can also become an opaque
+                           -- U: head. See Note [Uninterpreted term
+                           -- applications for TcPlugins] in GHC.Tc.Gen.HsType.
                            can_demote =
                              not (null unresolved)
                              && not defer_on
-                             && all (\(t, _) -> not (t `elemNameSet` grp_large)) unresolved
                              && (has_tc_plugins
                                  || (not strict_mode
                                      && not hpc_mode
@@ -2767,32 +2754,22 @@ tcTopSrcTablesCont has_open_demands prev_deriv finish_cont group = do
                            (tcg_ev_binds early_env `unionBags` evs) (tcg_binds early_env))
                   else pure (emptyNameEnv, emptyNameEnv)
               let early_spec = specialised_in early
-                  is_large_elim_owner nm = case lookupTypeEnv (tcg_type_env early_env) nm of
-                    Just (AnId fn) ->
-                      let (_, body_ty) = splitForAllTyCoVars (idType fn)
-                          (_, _, res_ty) = splitFunTys body_ty
-                      in isLargeElimResultKind res_ty && not (res_ty `eqType` body_ty)
-                    _ -> False
                   no_pat_error nm = case lookupNameEnv local_def_map nm of
                     Just (_, rhs) ->
                       not (any (`hasKey` patErrorIdKey) (exprSomeFreeVarsList isId (pruneDeadNonRecLets rhs)))
                     Nothing       -> False
                   -- See Note [Fallback for uncertified local source functions]
                   -- in GHC.Tc.Gen.SourceTable.
-                  safe_open_fallback nm =
-                    not (nm `elemNameSet` early_spec)
-                    && case lookupNameEnv local_def_map nm of
-                         Just (_, rhs) -> isSafeLocalUninterpretedRhs strict_mode hpc_mode nm rhs
-                         Nothing       -> False
+                  open_fallback nm =
+                    not (nm `elemNameSet` early_spec) && not strict_mode && not hpc_mode
                   only_closed_in_rest fam = closedSourceFamilyUsesIn rest fam
               for_ needed $ \(term, family) ->
                 when (term `elemNameSet` early_names || family `elemNameSet` used_in_early) $
                   unless (family `elemNameSet` found
                           || (not (family `elemNameSet` used_in_early)
-                              && not (is_large_elim_owner term)
                               && term `elemNameEnv` local_def_map
                               && (has_tc_plugins
-                                  || safe_open_fallback term
+                                  || open_fallback term
                                   || (no_pat_error term && only_closed_in_rest family)))) $
                     setSrcSpan (nameSrcSpan term) (addErr (TcRnNoSourceTable term))
               failIfErrsM
@@ -3332,27 +3309,7 @@ tcLocalOpenGroupWith prev_deriv demands group@HsGroup
   , hs_derivds = standalone, hs_defds = defaults } finish
   = do
       init_env <- getGblEnv
-      let returns_type_sig seen_arrow ty = case unLoc (ignoreParens ty) of
-            HsForAllTy{hst_body = inner} -> returns_type_sig seen_arrow inner
-            HsFunTy _ _ _ cod -> returns_type_sig True cod
-            HsStarTy{} -> seen_arrow
-            HsTyVar _ _ (L _ (WithUserRdr _ nm)) ->
-              seen_arrow && isLiftedTypeKindTyConName nm
-            _ -> False
-          large_elim_owners = mkNameSet
-            [ unLoc lnm
-            | L _ (TypeSig _ _ ns wc) <- sigs
-            , let L _ HsSig{sig_body = body} = hswc_body wc
-            , returns_type_sig False body
-            , lnm <- ns ]
-          hole_owners = mkNameSet
-            [ b
-            | (_, bs) <- binds
-            , L _ fb@FunBind{fun_id = L _ b} <- bs
-            , hasRnExprHole fb ]
-          failed_large_elims =
-            nameSetElemsStable ((mkNameSet (map fst demands) `intersectNameSet` large_elim_owners) `minusNameSet` hole_owners)
-          local_val_by_occ = mkOccEnv
+      let local_val_by_occ = mkOccEnv
             [ (nameOccName v, v) | v <- nameSetElemsStable value_names ]
           demote_local_table nm
             | nameModule_maybe nm == Just (tcg_semantic_mod init_env)
@@ -3366,9 +3323,6 @@ tcLocalOpenGroupWith prev_deriv demands group@HsGroup
             [ v
             | nm <- externalDeclUsesList node
             , Just v <- [if nm `elemNameSet` value_names then Just nm else demote_local_table nm] ]
-      for_ failed_large_elims $ \term ->
-        setSrcSpan (nameSrcSpan term) (addErr (TcRnNoSourceTable term))
-      failIfErrsM
       instances <- traverse (instance_group localValueUses . snd) (early_instancesWith localValueUses)
       for_ (late localValueUses) $ \(_, inst) ->
         when (hasSplice inst) $
@@ -3432,10 +3386,12 @@ tcLocalOpenGroupWith prev_deriv demands group@HsGroup
               | fam_nm <- externalDeclUsesList rest
               , Just term <- [demote_local_table fam_nm]
               , term `elemNameSet` selected ]
+            -- See Note [Fallback for uncertified local source functions]
+            -- in GHC.Tc.Gen.SourceTable.
             demoted_ok (term, fam_nm) = case lookupNameEnv def_map term of
               Just (_, rhs) ->
                 has_tc_plugins
-                || isSafeLocalUninterpretedRhs strict_mode hpc_mode term rhs
+                || (not strict_mode && not hpc_mode)
                 || (not (any (`hasKey` patErrorIdKey) (exprSomeFreeVarsList isId (pruneDeadNonRecLets rhs)))
                     && closedSourceFamilyUsesIn rest fam_nm)
               Nothing -> False

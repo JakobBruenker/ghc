@@ -148,7 +148,7 @@ DepRecompMapRules:
 	  grep -Fq '[GHC-83865]' changed.log && \
 	  sed -e '1s/DependentTypes, ListTuplePuns/DataKinds, NoDependentTypes, TypeOperators/' -e '/^{-# OPTIONS_GHC -fwrite-source-equations #-}/d' ../PreludeMapLengthSize.hs > PreludeMapLengthSize.hs && \
 	  ! $(HC_BASE) -v0 -O1 -fomit-interface-pragmas -fno-code -fwrite-interface --make CountOne.hs > withdrawn.log 2>&1 && \
-	  grep -Eq '\[(GHC-70566|GHC-70565)\]' withdrawn.log && \
+	  grep -Fq '[GHC-83865]' withdrawn.log && \
 	  cp ../PreludeMapLengthSize.hs PreludeMapLengthSize.hs && \
 	  $(HC_BASE) -v0 -O1 -fomit-interface-pragmas -fno-code -fwrite-interface --make CountOne.hs ); \
 	cp NativeOpenInstalledMapProducer.hs PreludeMapSource.hs mp_cons/; \
@@ -521,7 +521,7 @@ DepPluginsPackageDb:
 	grep -Eq '\[GHC-(70565|68947)\]' neg_m1/out.log; \
 	cp plugins_package_db/MutatedProvider.hs plugins_package_db/MutatedClient.hs neg_m2/; \
 	! $(HC_BASE) $$pflags --make -O0 -dynamic -package test-general-plugins -fplugin=TestCoreMutatePlugin -i -ineg_m2 -odir neg_m2/b -hidir neg_m2/b neg_m2/MutatedClient.hs > neg_m2/out.log 2>&1; \
-	grep -Eq '\[GHC-(70565|68947)\]' neg_m2/out.log; \
+	grep -Eq '\[GHC-(70565|68947|05617)\]' neg_m2/out.log; \
 	! $(HC_BASE) $$pflags -O0 -dynamic -c -package test-general-plugins -fplugin=TestLatePlugin -odir neg_late -hidir neg_late plugins_package_db/NativeLate.hs > neg_late/out.log 2>&1; \
 	grep -Fq 'Native dependent Core cannot enter late plugins' neg_late/out.log
 
@@ -555,7 +555,7 @@ DepObsEqPackageDb:
 	$(HC_BASE) $$pflags -O2 -dynamic --make -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_pos2 -hidir obs_pos2 NativeObsEqPlugin.hs -o obs_pos2/prog 2>/dev/null && ./obs_pos2/prog >/dev/null; \
 	$(HC_BASE) $$pflags -O0 -dynamic --make -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i"$(DEPENDENT_OBS_EQ_DIR)/test" -odir obs_pkg -hidir obs_pkg "$(DEPENDENT_OBS_EQ_DIR)/test/Main.hs" -o obs_pkg/prog 2>/dev/null && ./obs_pkg/prog >/dev/null; \
 	cp obs_prov/ObsProvider.* obs_neg/; \
-	! $(HC_BASE) $$pflags -O0 -c -fno-code -package base -package ghc-experimental -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/NoPluginLocal.hs > obs_neg/np1.log 2>&1 && grep -Eq '\[GHC-(70566|68947)\]' obs_neg/np1.log; \
+	$(HC_BASE) $$pflags -O0 -c -fno-code -package base -package ghc-experimental -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/NoPluginLocal.hs; \
 	! $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/NoPluginImported.hs > obs_neg/np2.log 2>&1 && grep -Eq '\[GHC-(83865|70565)\]' obs_neg/np2.log; \
 	! $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -odir obs_neg -hidir obs_neg plugins_package_db/EvenRefuted.hs > obs_neg/er.log 2>&1 && grep -Fq 'Observational equivalence refuted' obs_neg/er.log; \
 	! $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/StrictVsLazy.hs > obs_neg/svl.log 2>&1 && tr '\n' ' ' < obs_neg/svl.log | grep -Eq 'Observational equivalence refuted.*<bottom#'; \

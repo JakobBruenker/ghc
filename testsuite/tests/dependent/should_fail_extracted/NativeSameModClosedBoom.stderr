@@ -1,9 +1,8 @@
-NativeSameModClosedBoom.hs:7:8: error: [GHC-70565]
-    • Cannot evaluate ‘explode’ in a type.
-        same-module boom
-        
-        HasCallStack backtrace:
-          error, called at NativeSameModClosedBoom.hs:6:13 in main:NativeSameModClosedBoom
-    • In the first argument of ‘(:~:)’, namely ‘explode 0’
-      In the type signature: bad :: explode 0 :~: 0
+NativeSameModClosedBoom.hs:8:7: error: [GHC-83865]
+    • Couldn't match type ‘NativeSameModClosedBoom.U:explode 0’
+                     with ‘0’
+      Expected: NativeSameModClosedBoom.U:explode 0 :~: 0
+        Actual: 0 :~: 0
+    • In the expression: Refl
+      In an equation for ‘bad’: bad = Refl
 

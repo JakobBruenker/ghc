@@ -1,7 +1,18 @@
-NativePolyNestedIncompleteBang.hs:7:1: error: [GHC-68947]
-    No checked equations are available for ‘partialSum’ in a type.
-    Match a constructor-valued argument with one clause per constructor, using variables or wildcards for its fields.
-    Build the result from constructors, bound variables, or fully applied functions with checked equations.
-    In a recursive call, pass a field of the matched argument directly.
-    Bind any other arguments with variables and pass them unchanged in recursive calls.
+NativePolyNestedIncompleteBang.hs:18:17: error: [GHC-83865]
+    • Couldn't match type: NativePolyNestedIncompleteBang.U:strictPairR
+                             '(x, y) z
+                     with: '(x, '(y, z))
+      Expected: NativePolyNestedIncompleteBang.U:strictPairR '(x, y) z
+                :~: '(x, '(y, z))
+        Actual: NativePolyNestedIncompleteBang.U:strictPairR '(x, y) z
+                :~: NativePolyNestedIncompleteBang.U:strictPairR '(x, y) z
+    • In the expression: Refl
+      In an equation for ‘badBang’: badBang _ _ _ = Refl
+    • Relevant bindings include
+        badBang :: foreach (x :: a)
+                   -> foreach (y :: b)
+                      -> foreach (z :: c)
+                         -> NativePolyNestedIncompleteBang.U:strictPairR '(x, y) z
+                            :~: '(x, '(y, z))
+          (bound at NativePolyNestedIncompleteBang.hs:18:1)
 

@@ -83,7 +83,6 @@ test('NativeSourceTableWrong',
 test('NativeIndexedListContents',
      extra_files(['IndexedPrefix.hs']),
      multimod_compile_fail, ['NativeIndexedListContents', '-v0'])
-test('NativeSourceTablePartial', normal, compile_fail, [''])
 test('NativeListBoundaryPartial',
      extra_files(['../should_compile/PackedVecLibrary.hs']),
      multimod_compile_fail,
@@ -93,13 +92,7 @@ test('NativeListIndexDiagnostics',
                   'ParameterizedIndexLibrary.hs']),
      multimod_compile_fail,
      ['NativeListIndexDiagnostics', '-v0 -fwrite-source-equations'])
-test('NativeSourceFieldCoverage', normal, compile_fail, [''])
-test('NativeSourceLengthRecursion', normal, compile_fail, [''])
 test('NativeSourcePlusRecursion', normal, compile, [''])
-test('NativeSourceProductRecursion',
-     extra_files(['../should_compile/PackedVecLibrary.hs']),
-     multimod_compile_fail,
-     ['NativeSourceProductRecursion', '-v0 -fomit-interface-pragmas -fno-write-if-simplified-core'])
 test('NativeSourceProductRule',
      extra_files(['../should_compile/PackedVecLibrary.hs']),
      multimod_compile_fail,
@@ -127,8 +120,6 @@ test('NativeOpenRetryQuote', [req_th, retry_chars], multimod_compile_fail,
 test('NativeClosedEvalSafe',
      extra_files(['ClosedLengthProducer.hs']),
      multimod_compile_fail, ['NativeClosedEvalSafe', '-v0'])
-test('NativeClosedCharRigid', normal, compile_fail, [''])
-test('NativeClosedCharResult', normal, compile_fail, [''])
 test('NativeClosedCharWildcard', normal, compile_fail, [''])
 test('NativeClosedCharWrong', [req_interp, req_rts_linker, only_ways(['normal'])],
      compile_fail, [config.ghc_th_way_flags])
@@ -163,45 +154,24 @@ test('NativeClosedNestedMissing',
      [req_interp, req_rts_linker, only_ways(['normal']),
       extra_files(['../should_run/NativeClosedListsLib.hs', '../should_run/NativeClosedSumLib.hs'])],
      multimod_compile_fail, ['NativeClosedNestedMissing', '-v0 ' + config.ghc_th_way_flags])
-for name in ['NativeClosedCompoundListBottom', 'NativeClosedCompoundListUnsupported',
-             'NativeClosedConstructorAmbiguous', 'NativeClosedConstructorEvidence']:
+for name in ['NativeClosedConstructorAmbiguous', 'NativeClosedConstructorEvidence']:
     test(name, [req_interp, req_rts_linker, only_ways(['normal']),
                 extra_files(['../should_run/NativeClosedCompoundListsLib.hs'])],
          multimod_compile_fail, [name, '-v0 ' + config.ghc_th_way_flags])
-for name in ['NativeClosedEnumAbstract', 'NativeClosedEnumPartial', 'NativeClosedEnumField',
-             'NativeClosedEnumOperand', 'NativeClosedExpanding']:
-    test(name, [req_interp, req_rts_linker, only_ways(['normal']),
-                extra_files(['../should_run/NativeClosedEnumA.hs'])],
-         multimod_compile_fail, [name, '-O1 -v0 ' + config.ghc_th_way_flags])
 test('NativeClosedEnumKind',
      [req_interp, req_rts_linker, only_ways(['normal']),
       extra_files(['../should_run/NativeClosedEnumA.hs', '../should_run/NativeClosedEnumB.hs'])],
      multimod_compile_fail, ['NativeClosedEnumKind', '-v0 ' + config.ghc_th_way_flags])
-for name in ['NativeClosedLazyParcelDemand', 'NativeClosedLazyParcelEscape', 'NativeClosedLazyParcelKind']:
+for name in ['NativeClosedLazyParcelKind']:
     test(name, [req_interp, req_rts_linker, only_ways(['normal']),
                 extra_files(['LazyParcel.hs'])],
          multimod_compile_fail, [name, '-v0 ' + config.ghc_th_way_flags])
-for name in ['NativeClosedPresentBottom', 'NativeClosedUnsupportedAlternative', 'NativeClosedOtherEither']:
-    test(name, [req_interp, req_rts_linker, only_ways(['normal']),
-                extra_files(['../should_run/NativeClosedChoiceLib.hs'])],
-         multimod_compile_fail, [name, '-v0 ' + config.ghc_th_way_flags])
-test('NativeClosedIndexedContext',
-     [req_interp, req_rts_linker, only_ways(['normal']),
-      extra_files(['NativeClosedIndexedContextLib.hs'])],
-     multimod_compile_fail, ['NativeClosedIndexedContext', '-v0 ' + config.ghc_th_way_flags])
-for name in ['NativeClosedIndexedVecEmpty', 'NativeClosedIndexHidden', 'NativeClosedIndexFamily',
-             'NativeClosedSomeVecAmbiguous']:
+for name in ['NativeClosedIndexedVecEmpty', 'NativeClosedSomeVecAmbiguous']:
     test(name, [req_interp, req_rts_linker, only_ways(['normal']),
                 extra_files(['NativeClosedIndexFailures.hs',
                              'IndexedVec.hs'])],
          multimod_compile_fail, [name, '-v0 ' + config.ghc_th_way_flags])
-for name in ['NativeClosedSomeVecIndexVisibility', 'NativeClosedWitnessMismatch',
-             'NativeClosedWitnessMissing']:
-    test(name, [req_interp, req_rts_linker, only_ways(['normal']),
-                extra_files(['NativeClosedWitnessFailures.hs'] +
-                            ['IndexedVec.hs', 'ExistentialVec.hs'])],
-         multimod_compile_fail, [name, '-v0 ' + config.ghc_th_way_flags])
-for name in ['NativeClosedIndexedWrongKind', 'NativeClosedIndexedWrongValue', 'NativeClosedIndexedPartial']:
+for name in ['NativeClosedIndexedWrongKind', 'NativeClosedIndexedWrongValue']:
     test(name, [req_interp, req_rts_linker, only_ways(['normal']),
                 extra_files(['IndexedMark.hs'])],
          multimod_compile_fail, [name, '-v0 ' + config.ghc_th_way_flags])
@@ -325,3 +295,4 @@ test('NativeNewtypeRetainedFieldIface',
      multimod_compile_fail, ['NativeNewtypeRetainedFieldIface', '-v0'])
 test('NativeNewtypeRetainedSig', normal, compile_fail, [''])
 test('NativeNewtypeNestedRetained', normal, compile_fail, [''])
+test('NativeOpaqueUncertifiedCallsFail', normal, compile_fail, [''])

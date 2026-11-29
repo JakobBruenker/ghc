@@ -1,9 +1,20 @@
-NativeFunctionIndexStrictIso.hs:6:62: error: [GHC-70565]
-    • Cannot evaluate ‘strictIdentity’ in a type.
-        Each constructor field must be a closed literal. This operand contains an open or unsupported field.
-    • In the first argument of ‘(:~:)’, namely
-        ‘strictIdentity (strictIdentity x)’
-      In the type signature:
-        strict :: foreach (x :: a) ->
-                  strictIdentity (strictIdentity x) :~: x
+NativeFunctionIndexStrictIso.hs:7:12: error: [GHC-83865]
+    • Couldn't match type ‘NativeFunctionIndexIsoIdentity.U:strictIdentity
+                             (NativeFunctionIndexIsoIdentity.U:strictIdentity x)’
+                     with ‘x’
+      Expected: NativeFunctionIndexIsoIdentity.U:strictIdentity
+                  (NativeFunctionIndexIsoIdentity.U:strictIdentity x)
+                :~: x
+        Actual: NativeFunctionIndexIsoIdentity.U:strictIdentity
+                  (NativeFunctionIndexIsoIdentity.U:strictIdentity x)
+                :~: NativeFunctionIndexIsoIdentity.U:strictIdentity
+                      (NativeFunctionIndexIsoIdentity.U:strictIdentity x)
+    • In the expression: Refl
+      In an equation for ‘strict’: strict _ = Refl
+    • Relevant bindings include
+        strict :: foreach (x :: a)
+                  -> NativeFunctionIndexIsoIdentity.U:strictIdentity
+                       (NativeFunctionIndexIsoIdentity.U:strictIdentity x)
+                     :~: x
+          (bound at NativeFunctionIndexStrictIso.hs:7:1)
 

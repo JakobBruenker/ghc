@@ -568,7 +568,6 @@ synthImportedUninterpretedTyCon name
       (p_tvs, rho) <- MaybeT (peel_invis init_subst (varType fun))
       let (domains, res_kind) = peel_arrows rho
       guard (not (null domains && isTyVarTy res_kind)
-             && not (isLiftedTypeKind res_kind)
              && isLiftedTypeKind (typeKind res_kind)
              && all (isLiftedTypeKind . typeKind) domains)
       z_tvs <- lift $ mapM (\dom -> do

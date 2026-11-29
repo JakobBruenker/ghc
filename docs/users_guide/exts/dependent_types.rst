@@ -450,9 +450,7 @@ explicit ``FromNatural`` instance from ``GHC.TypeNats.Experimental`` in
 ``ghc-experimental``.
 
 GHC also evaluates closed ground calls to ordinary functions at compile time
-during type checking (reporting ``GHC-70565`` when a closed call fails or
-exceeds limits, and ``GHC-70566`` when open symbolic evaluation cannot reduce an
-unsupported call)::
+during type checking::
 
     {-# LANGUAGE DependentTypes, ListTuplePuns #-}
     import qualified Data.Char
@@ -471,6 +469,14 @@ unsupported call)::
 exported constraint such as ``(Data.Char.toUpper c ~ uc, KnownChar uc)`` also
 reduces on concrete character arguments in downstream ``Haskell2010`` modules.
 Safe Haskell rejects closed bytecode execution during type checking.
+
+A call that GHC cannot reduce stays an opaque type that is equal only to
+itself (GHC Proposal #378). This applies to a function without checked
+equations, such as a partial or divergent function or a ``SOURCE`` import, to
+a call that fails or exceeds the evaluation limit, and to a call that is stuck
+on a rigid argument. For example, ``Proxy (loop Zero)`` is a valid type for a
+divergent ``loop``. But ``pm Zero :~: Int`` has no proof for a partial ``pm``
+with ``pm Zero = Int``, because the call ``pm Zero`` stays opaque.
 
 When rewrite rules are enabled (:ghc-flag:`-fenable-rewrite-rules`, implied by
 ``-O``), a rule can change the result of a call. GHC then uses the checked
@@ -668,10 +674,9 @@ Standard GHC plugins (:ghc-flag:`-fplugin=⟨module⟩`) work with
 :extension:`DependentTypes`: source, renamer, splice, driver, interface,
 typechecker (``tcPlugin``), defaulting, and hole-fit plugins run normally, and
 ``installCoreToDos`` Core-to-Core passes execute under Dependent Core Lint
-before post-optimization source-equation verification. When at least one
-``TcPlugin`` is active, uncertified open term calls in types elaborate to
-deterministic equationless closed type families (``U:<name>``) instead of
-reporting ``GHC-68947`` immediately (see
+before post-optimization source-equation verification. A term call in a type
+that GHC cannot reduce elaborates to a deterministic equationless closed type
+family (``U:<name>``), so a ``TcPlugin`` can inspect the call (see
 :ref:`type-family-rewriting-with-plugins`). Only active ``latePlugin`` hooks,
 profiling, and JavaScript code generation reject native dependent Core.
 
@@ -745,9 +750,12 @@ Primary diagnostic codes for dependent definitions and term promotion:
   application outside the static subset, unsigned retained function alias, or
   a checked equation or closed call that an active rewrite rule can change.
 - ``GHC-43582``: dependent quantifier used in an unsupported type context.
-- ``GHC-68947`` and ``GHC-64152``: open term or callback in a type lacks
-  published checked source equations (when no ``TcPlugin`` handles it).
-- ``GHC-70565`` and ``GHC-70566``: closed or open compile-time term evaluation
-  failed or remained stuck on an unsupported construct.
+- ``GHC-68947`` and ``GHC-64152``: a term or callback in a type needs checked
+  source equations where an opaque call is not allowed, for example under
+  :extension:`Strict`, with HPC, or with a ``SPECIALISE`` pragma for the
+  function.
+- ``GHC-70565`` and ``GHC-70566``: compile-time term evaluation failed, and
+  the call cannot be an opaque type, for example because its result kind is
+  not lifted.
 - ``GHC-27432``: explicit ``exists ... | ...`` type constructed or matched
   without ``GHC.Exists.Pack``.

@@ -1289,14 +1289,11 @@ lookupTypeOcc position rdr_name
                                  && (from_prev_interactive || not (nameIsLocalOrFrom this_mod name))
                               then imported_head open_operands gre
                               else pure False
+                -- A SOURCE import has no definition, so its calls stay opaque.
+                -- See Note [Uninterpreted term applications for TcPlugins]
+                -- in GHC.Tc.Gen.HsType.
                 ; if imported
-                    then do { unless (from_prev_interactive || any ((== NotBoot) . is_isboot . is_decl) (gre_imp gre)) $
-                                if isQual term_rdr
-                                  then failWithTc (TcRnClosedTypeEval name
-                                    "A SOURCE import does not provide executable code.")
-                                  else failWithTc (TcRnClosedTypeEval name
-                                    "The selected SOURCE import does not provide a definition for type evaluation.")
-                            ; addUsedGRE AllDeprecationWarnings gre
+                    then do { addUsedGRE AllDeprecationWarnings gre
                             ; return gre }
                     else case level of
                       Comp | allow_local_closed || isQual term_rdr || open_operands

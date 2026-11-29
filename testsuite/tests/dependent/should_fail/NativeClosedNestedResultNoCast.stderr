@@ -1,7 +1,10 @@
-NativeClosedNestedResultNoCast.hs:7:29: error: [GHC-70565]
-    • Cannot evaluate ‘P.keepNatural’ in a type.
-        The operand has kind Int, which does not match the declared input type Natural.
-    • In the first argument of ‘Proxy’, namely
+NativeClosedNestedResultNoCast.hs:7:30: error: [GHC-83865]
+    • Expected kind ‘GHC.Internal.Bignum.Natural.Natural’,
+        but ‘Prelude.length '[1, 2, 3]’ has kind ‘Int’
+    • In the first argument of ‘P.keepNatural’, namely
+        ‘(Prelude.length '[1, 2, 3])’
+      In the first argument of ‘Proxy’, namely
         ‘(P.keepNatural (Prelude.length '[1, 2, 3]))’
       In the type signature:
         bad :: Proxy (P.keepNatural (Prelude.length '[1, 2, 3]))
+

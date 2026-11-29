@@ -1,8 +1,21 @@
-NativeRetainedSiblingStrictSize.hs:10:56: error: [GHC-70566]
-    • Cannot reduce the open call to ‘forceLetters’ in a type.
-        Reduction stopped at a case on the rigid argument p. A checked equation can retain this case until the argument's constructor is known.
-    • In the second argument of ‘Vec’, namely ‘(forceLetters p)’
-      In the type signature:
-        strictSizeProof :: foreach (p :: Columns) ->
-                           Vec Char (forceLetters p)
+NativeRetainedSiblingStrictSize.hs:11:36: error: [GHC-05617]
+    • Could not deduce ‘NativeRetainedSiblingStrictSize.U:forceLetters
+                          ('Columns _ xs _1)
+                        ~ _’
+      from the context: p ~ 'Columns _ xs _1
+        bound by a pattern with constructor:
+                   Columns :: foreach (n :: Nat)
+                              -> Vec Char n -> Vec Bool n -> Columns,
+                 in an equation for ‘strictSizeProof’
+        at NativeRetainedSiblingStrictSize.hs:11:1-37
+      Expected: Vec
+                  Char
+                  (NativeRetainedSiblingStrictSize.U:forceLetters ('Columns _ xs _1))
+        Actual: Vec Char _
+    • In the expression: xs
+      In an equation for ‘strictSizeProof’:
+          strictSizeProof (Columns _ xs _) = xs
+    • Relevant bindings include
+        xs :: Vec Char _
+          (bound at NativeRetainedSiblingStrictSize.hs:11:28)
 
