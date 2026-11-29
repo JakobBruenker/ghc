@@ -302,6 +302,21 @@ For example, an imported constructor can require a dictionary. Check the source
 rows after solving the group's constraints. If a candidate has no equations,
 its ordinary term uses still work. Only a retained use needs the certificate.
 
+A requested candidate can call another requested candidate, as in
+
+  add :: Nat -> Nat -> Nat
+  f2 :: Nat -> Nat -> Type
+  f2 x y = Fin (Succ (add x y))
+
+The Type-valued RHS of f2 reads add x y as a type, so the table of add must
+exist before GHC checks f2. So put into the early group only candidates
+that need no other requested candidate. tcSourceValueBinds installs their
+tables and then splits the rest of the group again. Each round checks at
+least one binding, so the rounds end. All rounds use the simple-function
+table of the whole group, so a later round still finds an earlier function
+that has no source table. Before this rule, a term use of f2
+gave GHC-68947 for add, and an unrelated @-use of f2 removed the error.
+
 The early group cannot depend on the rest of the group. An H98 datatype
 with no parameters may refer to itself in a field, as in data Nat = Z | S Nat.
 Require each field type to be a single type constructor. A parameterized
@@ -730,9 +745,12 @@ splitLocalSourceTables use dus group@HsGroup{hs_valds = vals@(XValBindsLR (HsVBG
           let acc' = foldr include acc candidates
           in if isEmptyNameSet (acc' `minusNameSet` acc) then acc else close_needed acc'
         needed = close_needed (wanted_set `unionNameSet` t2t_seeds)
+        cand_deps = mkNameEnv [ (b, deps) | (b, _, _, deps, _, _) <- candidates ]
+        -- See Note [Ordering local source tables].
+        needs_no_peer b = maybe True (not . (`intersectsNameSet` needed)) (lookupNameEnv cand_deps b)
         eligible_wave b = case use of
           TableInType{} -> b `elemNameSet` wave_ready
-          TableInTerm   -> b `elemNameSet` ready
+          TableInTerm   -> b `elemNameSet` ready && needs_no_peer b
         early = [ (b, kinds) | (b, _, kinds, _, _, _) <- candidates
                              , eligible_wave b, b `elemNameSet` needed ]
         early_names = mkNameSet (map fst early)

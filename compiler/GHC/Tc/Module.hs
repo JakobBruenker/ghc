@@ -3912,21 +3912,24 @@ tcSourceValueBinds group = do
     let restore_simple res = do
           _ <- setLocalSimpleFunBinds cur_mod (fromMaybe emptyNameEnv prev_simple)
           pure res
-    res <- case if enabled then splitLocalSourceTables TableInTerm (tcg_dus env) (group { hs_tyclds = [] }) else Nothing of
-      Nothing -> check_group group
-      Just (_, first, rest) -> do
-        (envs@(first_env, _), wanteds) <- captureTopConstraints (check_group first)
-        restoreEnvs envs $ do
-          evs <- withLaterHoleSigIds (hsGroupTopSigs rest) wanteds (simplifyTop wanteds)
-          let names = mkNameSet (collectHsValBinders CollNoDictBinders (hs_valds first))
-          tables <- sourceTablesFor False names first_env
-          let new_tcs = [ tc | (_, tbl) <- tables
-                             , tc <- tbl : [g | g <- fromMaybe [] (sourceTableCallees tbl), isSourceFilterGuard g]
-                             , isNothing (lookupTypeEnv (tcg_type_env first_env) (tyConName tc)) ]
-          addTopEvBinds evs $ do
-            env_tcs <- if null new_tcs then getGblEnv else fst <$> addTyConsToGblEnv new_tcs
-            env' <- setGblEnv env_tcs (installSourceTables tables)
-            setGblEnv env' (check_group rest)
+    -- Keep one simple-function table for all rounds.
+    -- See Note [Ordering local source tables] in GHC.Rename.Module.
+    let check_rounds grp = case if enabled then splitLocalSourceTables TableInTerm (tcg_dus env) (grp { hs_tyclds = [] }) else Nothing of
+          Nothing -> check_group grp
+          Just (_, first, rest) -> do
+            (envs@(first_env, _), wanteds) <- captureTopConstraints (check_group first)
+            restoreEnvs envs $ do
+              evs <- withLaterHoleSigIds (hsGroupTopSigs rest) wanteds (simplifyTop wanteds)
+              let names = mkNameSet (collectHsValBinders CollNoDictBinders (hs_valds first))
+              tables <- sourceTablesFor False names first_env
+              let new_tcs = [ tc | (_, tbl) <- tables
+                                 , tc <- tbl : [g | g <- fromMaybe [] (sourceTableCallees tbl), isSourceFilterGuard g]
+                                 , isNothing (lookupTypeEnv (tcg_type_env first_env) (tyConName tc)) ]
+              addTopEvBinds evs $ do
+                env_tcs <- if null new_tcs then getGblEnv else fst <$> addTyConsToGblEnv new_tcs
+                env' <- setGblEnv env_tcs (installSourceTables tables)
+                setGblEnv env' (check_rounds rest)
+    res <- check_rounds group
     restore_simple res
   where
     check_group :: HsGroup GhcRn -> TcM (TcGblEnv, TcLclEnv)

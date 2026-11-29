@@ -139,3 +139,4 @@ test('NativeRuleFreeIdentity',
      multimod_compile, ['NativeRuleFreeIdentity', '-v0 -O1'])
 test('NativeEtaReducedLargeElim', normal, compile, ['-dcore-lint'])
 test('NativeCaseFieldLargeElim', normal, compile, ['-dcore-lint'])
+test('NativeStagedCalleeTable', normal, compile, ['-dcore-lint'])
