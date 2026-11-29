@@ -333,7 +333,7 @@ DepIfaceBinaryMutate:
 DepInstalledBootIfaceDb:
 	@set -euo pipefail; \
 	libdir="$$('$(TEST_HC)' --print-libdir)"; \
-	'$(PYTHON)' installed_boot_db/clone_boot_iface_db.py "$$libdir" '$(GHC_PKG)' boot_out; \
+	'$(RUNGHC)' installed_boot_db/clone_boot_iface_db.hs "$$libdir" '$(GHC_PKG)' boot_out; \
 	db_flags="-clear-package-db -package-db ../boot_out/db"; \
 	if_dir="../boot_out/interfaces"; \
 	mkdir -p up_exp up_cli; \
