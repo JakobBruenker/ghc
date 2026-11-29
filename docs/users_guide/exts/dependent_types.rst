@@ -712,10 +712,13 @@ A local synonym can also have a lower-case name if it has no parameters, as in
 ``type b = Int`` is an error.
 
 A type-level ``let`` can bind an upper-case name without parameters, as in
-``f :: let F = Int in F -> F``. A binding with parameters, such as
-``let Pr a = ... in``, is a named product pattern, not a parameterised synonym.
-This is a difference from the draft proposal, which reads such a binding as a
-parameterised synonym.
+``f :: let F = Int in F -> F``.
+
+A type-level ``let`` can also match a promoted value against the sole
+constructor of a regular data type and bind its fields. Write this pattern in
+parentheses, as in ``let (Grid rows cols) = g in rows + cols``. The draft
+proposal reserves the text without parentheses for a synonym with
+parameters, which is not implemented yet.
 
 A ``where`` block of type declarations can follow a signature, a type
 synonym, a ``data`` or ``newtype`` declaration with ``=``, and a type

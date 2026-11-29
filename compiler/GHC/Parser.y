@@ -2443,10 +2443,11 @@ typelet_bind :: { LocatedA HsTypeLetBind }
                                                      PsErrUnexpectedQualifiedConstructor (unLoc $1)
                                                ; amsA' (sLL $1 $> (HsTypeLetBind Nothing
                                                    (fmap (`setRdrNameSpace` tcClsName) $1) (epTok $2) $3)) } }
-        | qconid typelet_fields '=' ctype
-                                         {% do { checkTypeLetBinders (NE.toList $2)
-                                               ; amsA' (sLL $1 $> (HsTypeLetProductBind
-                                                   $1 $2 (epTok $3) $4)) } }
+        -- See Note [Parenthesised product patterns in type lets] in GHC.Hs.Type.
+        | '(' qconid typelet_fields ')' '=' ctype
+                                         {% do { checkTypeLetBinders (NE.toList $3)
+                                               ; amsA' (sLL $1 $> (HsTypeLetProductBind (epTok $1, epTok $4)
+                                                   $2 $3 (epTok $5) $6)) } }
 
 typelet_pair :: { Located HsTypeLetPair }
         : '(' typelet_pair_field ',' typelet_pair_field ')'

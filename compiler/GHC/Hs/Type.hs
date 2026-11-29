@@ -607,7 +607,7 @@ data HsTypeLetBind
       (Maybe (LocatedN RdrName, TokDcolon, LHsKind GhcPs, EpToken ";"))
       (LocatedN RdrName) (EpToken "=") (LHsType GhcPs)
   | HsTypeLetPairBind HsTypeLetPair (EpToken "=") (LHsType GhcPs)
-  | HsTypeLetProductBind (LocatedN RdrName) (NonEmpty HsTypeLetPat)
+  | HsTypeLetProductBind (EpToken "(", EpToken ")") (LocatedN RdrName) (NonEmpty HsTypeLetPat)
                         (EpToken "=") (LHsType GhcPs)
 
 -- | One boxed pair in a type let pattern.
@@ -678,7 +678,7 @@ splitHsTypeLet :: NonEmpty (LocatedA HsTypeLetBind) -> LHsType GhcPs
 splitHsTypeLet (first :| binds) body = case unLoc first of
   HsTypeLetBind signature name _ rhs ->
     (name, ascribe signature rhs, rest)
-  HsTypeLetProductBind con fields _ rhs ->
+  HsTypeLetProductBind _ con fields _ rhs ->
     (product_name, checked_rhs, foldr bind rest bindings)
     where
       loc = getLoc rhs
@@ -773,10 +773,31 @@ for example `let F = Int in F -> F`, binds an upper-case synonym. The parser
 gives the binder the tcClsName name space and makes an ordinary HsTypeLetBind.
 Renaming and kind checking then use the rules for a lower-case binder.
 
-A simpletype with parameters, for example `let Pr a = (a, a) in Pr Int`, has
-the same text as a named product pattern (HsTypeLetProductBind). The parser
-keeps the product pattern meaning, so the draft's parameterised form is not
-available.
+A simpletype with parameters, for example `let Pr a = Tuple2 a a in Pr Int`,
+is the draft's parameterised synonym. It is not implemented yet. See
+Note [Parenthesised product patterns in type lets] for the named product
+pattern, which needs parentheses.
+-}
+
+{- Note [Parenthesised product patterns in type lets]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A named product pattern matches the RHS against the sole constructor of a
+regular data type and binds its fields:
+
+  type GridTotal (g :: Grid) = let (Grid rows cols) = g in rows + cols
+
+This form is an extension of this compiler. It is written in parentheses.
+Without the parentheses, `let Grid rows cols = g in ...` has the text of
+`tdecl -> simpletype '=' type` in draft proposal #523 (PR 523, head
+f7861dfa72, section "let in types", item 1), where it defines a synonym
+Grid with parameters rows and cols. The proposal is not accepted and can
+change.
+
+The draft's simpletype is `tycon tyvar1 ... tyvark` and has no parentheses,
+so the parenthesised pattern does not overlap with the draft. It also has
+the shape of a constructor pattern in a term-level let. The parser keeps
+the parentheses for exact printing, and the pretty-printer shows them.
+A pair pattern `(a, b) = ty` is a different form with a comma.
 -}
 
 {- Note [Ordered type let bindings]
@@ -807,8 +828,8 @@ pair constructor. An unknown pair can remain in the type. With two
 wildcards, keep a private projection. It checks the pair kind when
 Template Haskell splices the ordinary LetT binders.
 
-For a named product pattern, keep the constructor and field count on the
-RHS until kind checking. Check the datatype and the scrutinee kind even
+For a named product pattern, written `(Con a b) = ty`, keep the constructor
+and field count on the RHS until kind checking. Check the datatype and the scrutinee kind even
 when all fields are wildcards. Split the scrutinee application from right
 to left with ProductUnapply and the pair selectors. Each partial constructor
 supplies the input and field kinds of one split. Any supplies the kinds of
@@ -1989,8 +2010,8 @@ ppr_mono_ty (XHsType t) = case ghcPass @p of
               ++ [ppr v <+> equals <+> ppr_typelet_rhs rhs]
           binding (L _ (HsTypeLetPairBind pair_pat _ rhs)) =
             [pair pair_pat <+> equals <+> ppr_typelet_rhs rhs]
-          binding (L _ (HsTypeLetProductBind con fields _ rhs)) =
-            [hsep (ppr con : map field (NE.toList fields)) <+> equals <+> ppr_typelet_rhs rhs]
+          binding (L _ (HsTypeLetProductBind _ con fields _ rhs)) =
+            [parens (hsep (ppr con : map field (NE.toList fields))) <+> equals <+> ppr_typelet_rhs rhs]
           pair (HsTypeLetPair _ left right) = parens (pprWithCommas field [left, right])
           field (HsTypeLetPatVar name) = ppr name
           field HsTypeLetPatWild{} = char '_'

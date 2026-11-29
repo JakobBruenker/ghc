@@ -38,20 +38,20 @@ data Grid = Grid Nat Nat
 data Axis = Axis Nat
 data Volume = Volume Nat Bool Nat
 
-type AxisLength (axis :: Axis) = let Axis len = axis in len
-type VolumeRows (volume :: Volume) = let Volume rows _ _ = volume in rows
+type AxisLength (axis :: Axis) = let (Axis len) = axis in len
+type VolumeRows (volume :: Volume) = let (Volume rows _ _) = volume in rows
 type VolumeFields (volume :: Volume) =
-  let Volume rows solid depth = volume
+  let (Volume rows solid depth) = volume
   in '(rows, solid, depth)
 
 type GridTotal (dimensions :: Grid) =
-  let Grid rows cols = dimensions
+  let (Grid rows cols) = dimensions
   in rows + cols
 
 type GridRows (dimensions :: Grid) =
-  let Grid rows _ = dimensions
+  let (Grid rows _) = dimensions
   in rows
 
 type family OpaqueGrid :: Grid
 type family OpaqueColumn :: Nat
-type GridHeld = let Grid _ _ = OpaqueGrid in Bool
+type GridHeld = let (Grid _ _) = OpaqueGrid in Bool

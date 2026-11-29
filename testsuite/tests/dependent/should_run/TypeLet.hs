@@ -33,7 +33,7 @@ data Dimensions = Dimensions TypeNats.Nat TypeNats.Nat TypeNats.Nat
 
 -- | Add rows and columns without reducing the depth.
 type ProductDimensionSum (dimensions :: Dimensions) =
-  let Dimensions rows cols _ = dimensions
+  let (Dimensions rows cols _) = dimensions
   in rows TypeNats.+ cols
 
 -- | Leave the depth unknown when checking the sum.
