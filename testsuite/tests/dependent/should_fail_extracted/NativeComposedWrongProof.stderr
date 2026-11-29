@@ -4,6 +4,9 @@ NativeComposedWrongProof.hs:10:46: error: [GHC-05617]
       from the context: from ~ (g . k)
         bound by the local definition of ‘from’
         at NativeComposedWrongProof.hs:15:5-8
+      or from: to ~ h
+        bound by the local definition of ‘to’
+        at NativeComposedWrongProof.hs:13:5-6
     • In the fifth argument of ‘MkIso’, namely ‘left’
       In the expression: MkIso @a @a to from left right
       In an equation for ‘bad’:
@@ -31,6 +34,9 @@ NativeComposedWrongProof.hs:10:51: error: [GHC-05617]
       from the context: from ~ (g . k)
         bound by the local definition of ‘from’
         at NativeComposedWrongProof.hs:15:5-8
+      or from: to ~ h
+        bound by the local definition of ‘to’
+        at NativeComposedWrongProof.hs:13:5-6
     • In the sixth argument of ‘MkIso’, namely ‘right’
       In the expression: MkIso @a @a to from left right
       In an equation for ‘bad’:

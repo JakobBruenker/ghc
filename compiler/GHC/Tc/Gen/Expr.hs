@@ -2014,6 +2014,24 @@ data LazyBindingRhs
   = LazyValueRhs (LHsExpr GhcTc)
   | LazyUnaryRhs Id (LHsExpr GhcTc) (LHsExpr GhcTc)
 
+{- Note [One-operand local function aliases]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A nonrecursive local function can be an alias of one operand:
+
+  k y = s y          -- s is a retained function
+  k   = succN        -- succN has checked equations
+
+'tcOptionalLetFunctionOperand' reads such a body as a chain with one operand,
+as it reads k y = s (s y) as a chain with two operands. The canonical RHS of
+k is the operand, and the index of k is the index of the operand. The type
+of the operand must be the type of k, because the desugarer applies the
+retained body to the canonical RHS.
+
+A data constructor such as Succ is not an alias here. Its worker has a
+linear arrow, and its Core index is the opaque TermVarTy of the worker, so
+h x = Succ x keeps the ordinary let.
+-}
+
 {- Note [Repacking through a local binding]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Consider this ordinary function with a checked result of type Packed a:

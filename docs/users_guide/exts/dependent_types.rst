@@ -410,7 +410,10 @@ to the call ``f2 Zero Zero``.
 
 Nonrecursive local ``let`` and ``where`` bindings in the static subset unfold
 their definitions in dependent types while keeping lazy runtime sharing. This
-includes checked arithmetic, constructors, and unary function compositions::
+includes checked arithmetic, constructors, and unary function compositions.
+A composition can have one function, as in ``k y = s y`` or ``k = succN``. A
+local function whose body applies a data constructor, such as
+``h x = Succ x``, stays opaque::
 
     prefixed :: foreach (rows :: Nat) (cols :: Nat) -> Vec Bool (1 + rows * cols)
     prefixed rows cols =

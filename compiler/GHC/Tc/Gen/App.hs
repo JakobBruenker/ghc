@@ -5082,7 +5082,7 @@ tcOptionalLetFunctionOperand mb_param expr expected_ty = runMaybeT $ do
       = go_fun (Just param) body expected
       | otherwise = do
           compose <- lookup_compose
-          funs <- collect_compose_chain compose rhs
+          funs <- collect_compose_chain compose rhs <|> pure [rhs]
           compose_chain compose Nothing funs expected
     go_fun (Just param) body expected = do
       compose <- lookup_compose
@@ -5096,10 +5096,7 @@ tcOptionalLetFunctionOperand mb_param expr expected_ty = runMaybeT $ do
       = collect_compose_chain compose fun
       | otherwise = mzero
 
-    collect_app_chain param e = do
-      funs <- go_app e
-      guard (not (null (drop 1 funs)))
-      return funs
+    collect_app_chain param e = go_app e
       where
         go_app expr' = case unLoc (strip_loc expr') of
           HsApp _ fun arg -> case unLoc (strip_loc arg) of
@@ -5158,9 +5155,14 @@ tcOptionalLetFunctionOperand mb_param expr expected_ty = runMaybeT $ do
         forM_ mb_param $ \param ->
           guard (not (param `elemVarSet` exprFreeVars core_f))
         return (f_expr, core_f, heads_f, methods_f)
+      -- See Note [One-operand local function aliases] in GHC.Tc.Gen.Expr.
       case reverse resolved of
         inner : outer : rest -> fold_steps compose expected [] inner outer rest
-        _ -> mzero
+        [(_, core_f, heads_f, methods_f)] -> do
+          f_ty <- liftMaybeT (liftZonkM (zonkTcType (exprType core_f)))
+          guard (f_ty `tcEqType` expected)
+          return ([], (core_f, heads_f, methods_f))
+        [] -> mzero
 
     fold_steps compose expected acc inner outer rest = do
       (step_rhs, canonical, owners, methods, result_ty) <- compose_pair compose outer inner
