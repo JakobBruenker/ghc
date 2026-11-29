@@ -3353,10 +3353,14 @@ tc_modifier_with mode (L _ mod@(HsModifier modPrintsAs ty)) mSuggestKind check_e
   --     (2): Int %m -> Int %(m :: Multiplicity) -> Int
   inf_kind' <- liftZonkM $ zonkTcType inf_kind
   case inf_kind' of
-    -- This checks for a modifier of unknown kind. It doesn't detect poly-kinded
-    -- modifiers. e.g. %Just and %Nothing don't fail here, and possibly they
-    -- should.
+    -- A modifier of unknown kind is an error (#370, item 11).
     TyVarTy _ -> failWithTc $ TcRnUnknownModifierKind mod mSuggestKind
+    -- A modifier of polymorphic kind is an error too (#370, item 11). We
+    -- infer the kind without instantiation, so %Nothing has the kind
+    -- forall a. Maybe a. A kind that only mentions a kind variable in
+    -- scope, such as k -> Type for %f with f :: k -> Type, is not
+    -- polymorphic.
+    ForAllTy {} -> failWithTc $ TcRnPolymorphicModifierKind mod inf_kind'
     _ -> case check_expected_kind inf_kind' of
       Right tag -> return $ Just (tag, inf_ty)
       Left suggestLinear -> do

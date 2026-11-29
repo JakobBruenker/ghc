@@ -2240,6 +2240,9 @@ instance Diagnostic TcRnMessage where
 
     TcRnUnknownModifierKind mod _ -> mkSimpleDecorated $
       text "Modifier" <+> pprHsModifier mod <+> "has unknown kind"
+    TcRnPolymorphicModifierKind mod kind -> mkSimpleDecorated $
+      text "Modifier" <+> pprHsModifier mod <+> "has polymorphic kind"
+        <+> quotes (ppr kind)
 
     TcRnTooManyMatchabilities -> mkSimpleDecorated $
       text "An arrow can have only one matchability modifier."
@@ -2944,6 +2947,8 @@ instance Diagnostic TcRnMessage where
     TcRnUnrecognisedModifier{}
       -> WarningWithFlag Opt_WarnUnrecognisedModifiers
     TcRnUnknownModifierKind{}
+      -> ErrorWithoutFlag
+    TcRnPolymorphicModifierKind{}
       -> ErrorWithoutFlag
     TcRnTooManyMultiplicities{}
       -> ErrorWithoutFlag
@@ -3746,6 +3751,8 @@ instance Diagnostic TcRnMessage where
       -> case (mName, hsTyKindSig ty) of
            (Just name, Nothing) -> [SuggestModifierSignature mod name]
            _ -> noHints
+    TcRnPolymorphicModifierKind{}
+      -> noHints
     TcRnTooManyMultiplicities{}
       -> noHints
     TcRnTooManyMatchabilities{}

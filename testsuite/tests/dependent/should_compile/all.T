@@ -222,3 +222,4 @@ test('NativeUncalledColumn',
 test('NativeRetainedGivenCongruence', normal, compile, ['-dcore-lint'])
 test('NativeUnrecognizedModifiersFlag', normal, compile, ['-Werror -Wno-unrecognized-modifiers'])
 test('NativeNullaryForwardingFamily', normal, compile, [''])
+test('NativeModifierKindVariable', normal, compile, [''])

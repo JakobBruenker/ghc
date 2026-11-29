@@ -4581,6 +4581,15 @@ data TcRnMessage where
   -}
   TcRnUnknownModifierKind :: HsModifier GhcRn -> Maybe Name -> TcRnMessage
 
+  {- | TcRnPolymorphicModifierKind is an error raised when a modifier is used
+       with polymorphic kind.
+
+       Examples:
+
+         foo :: a %Nothing -> b
+  -}
+  TcRnPolymorphicModifierKind :: HsModifier GhcRn -> !Kind -> TcRnMessage
+
   {- | TcRnTooManyMultiplicities is an error raised when more than one
        Multiplicity modifier is used in a place where zero or one are expected.
 

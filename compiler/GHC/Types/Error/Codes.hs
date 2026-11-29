@@ -740,6 +740,7 @@ type family GhcDiagnosticCode c = n | n -> c where
   GhcDiagnosticCode "TcRnEscapingPrimFamilyBinder"              = 95274
   GhcDiagnosticCode "TcRnUnrecognisedModifier"                      = 49969
   GhcDiagnosticCode "TcRnUnknownModifierKind"                       = 38026
+  GhcDiagnosticCode "TcRnPolymorphicModifierKind"                   = 10545
   GhcDiagnosticCode "TcRnTooManyMatchabilities"                     = 64627
   GhcDiagnosticCode "TcRnTooManyMultiplicities"                     = 65505
 

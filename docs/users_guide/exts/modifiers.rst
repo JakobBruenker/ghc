@@ -106,8 +106,6 @@ and limitations.
 * In some cases, the warning caused by ``-Wunrecognised-modifiers`` is emitted
   twice.
 
-* Modifiers of polymorphic kind (e.g. ``%Nothing``) do not produce an error.
-
 * Modifiers in some positions aren't typechecked, which means that e.g.
   ``%[Maybe]; class A`` produces a warning while ``f :: Int %[Maybe] -> Int``
   correctly throws an error.
