@@ -356,16 +356,22 @@ shared-type binder groups, and dot or bar delimiters:
   ``exists {k} (x :: k). Proxy x`` open and pack existential packages implicitly
   through subsumption, preserving lazy evaluation of the payload.
 - ``exists (m n :: Nat) | Pair2 (Vec a m) (Vec a n)`` uses explicit ``Pack``
-  construction and pattern matching from ``GHC.Exists`` (reporting ``GHC-27432``
-  when ``Pack`` is omitted on a bar-delimited existential).
+  construction and pattern matching from ``GHC.Exists``. A value without
+  ``Pack`` at a bar-delimited existential is an ordinary type mismatch
+  (``GHC-83865``). An invalid use of ``Pack``, for example without an explicit
+  existential type, reports ``GHC-27432``.
 - ``Pack @w payload`` supplies or binds an explicit witness type ``w`` in
   expressions and patterns (including ``Pack @_ payload``) for both the bar
   form and the dot form::
 
-      showPacked :: (exists a | (a, a -> String)) -> String
+      {-# LANGUAGE DependentTypes #-}
+      import GHC.Exists
+      import GHC.Tuple (Tuple2)
+
+      showPacked :: (exists a | Tuple2 a (a -> String)) -> String
       showPacked (Pack @a (x, render)) = render (x :: a)
 
-      packedInt :: exists a | (a, a -> String)
+      packedInt :: exists a | Tuple2 a (a -> String)
       packedInt = Pack @Int (42, show)
 
 - ``GHC.Exists`` (`GHC Proposal #473`_) exports ``Exists``
@@ -382,7 +388,9 @@ shared-type binder groups, and dot or bar delimiters:
 - With :extension:`OverloadedRecordDot` (`GHC Proposal #282`), dot projection
   ``r.field`` resolves dependent record selectors and ``GHC.Sigma`` projections
   (``pkg.first`` and ``pkg.second``) by substituting ``r`` into dependent field
-  result types. ``r`` must be a retained index, such as a variable: a nested
+  result types. As for a record field, the projection needs its function in
+  scope: import ``first`` and ``second`` from ``GHC.Sigma`` to write
+  ``pkg.first`` and ``pkg.second``. ``r`` must be a retained index, such as a variable: a nested
   projection ``b.inner.letters`` of a dependent field is not supported yet,
   because ``b.inner`` is an ordinary selector call. Write
   ``let i = b.inner in i.letters`` instead. Dependent record update checks
@@ -581,8 +589,9 @@ type lambdas::
     module SurfaceGuide (PairUp, Payload, ByType, WithError, Result) where
     import Data.Kind (Type)
     import GHC.Matchability (U)
+    import GHC.Tuple (Tuple2)
 
-    type PairUp a = let b = Maybe a in (b, b)
+    type PairUp a = let b = Maybe a in Tuple2 b b
 
     type Payload b = case b of
       True  -> Int
@@ -832,5 +841,6 @@ Primary diagnostic codes for dependent definitions and term promotion:
 - ``GHC-70565`` and ``GHC-70566``: compile-time term evaluation failed, and
   the call cannot be an opaque type, for example because its result kind is
   not lifted.
-- ``GHC-27432``: explicit ``exists ... | ...`` type constructed or matched
-  without ``GHC.Exists.Pack``.
+- ``GHC-27432``: invalid use of ``GHC.Exists.Pack``, such as ``Pack`` without
+  an explicit existential type, with the wrong arguments, or without
+  :extension:`ExistentialTypes`.
