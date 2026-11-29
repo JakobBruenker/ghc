@@ -579,6 +579,9 @@ data SourceCheckState = SourceCheckState
     -- ^ Deferred source dependencies: evidence, proof, term owners,
     -- rule heads with known type arguments, and table Names.
     -- See Note [Optional source dependencies] in GHC.Tc.Gen.SourceTable.
+  , scs_closed_reach   :: ![(SrcSpan, NameSet)]
+    -- ^ Each closed call in a type and the functions that its code reaches.
+    -- See Note [Rewrite rules and closed calls] in GHC.Tc.Gen.ClosedEval.
   }
 
 -- | Initial empty 'SourceCheckState'.
@@ -589,6 +592,7 @@ emptySourceCheckState = SourceCheckState
   , scs_rule_uses      = emptySourceRuleUses
   , scs_home_rule_deps = M.empty
   , scs_optional_uses  = []
+  , scs_closed_reach   = []
   }
 
 -- | 'TcGblEnv' describes the top-level of the module at the

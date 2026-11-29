@@ -472,6 +472,16 @@ that function. Otherwise it reports ``GHC-83605``. A function of type
 ``forall a. a -> a`` with no rules, such as ``Prelude.id``, gives the same
 result at every optimisation level.
 
+A rewrite rule can make the optimised program compute a different value than
+the closed call. So with :ghc-flag:`-fenable-rewrite-rules` (implied by
+:ghc-flag:`-O`), GHC rejects a closed call with ``GHC-83605`` when a function
+that the call or its unfoldings reach has an active ``RULES`` pragma. GHC
+ignores built-in rules, rules that GHC generates (for example from
+``SPECIALISE`` pragmas), rules that are never active, and rules from the
+libraries that come with GHC, such as ``base``, ``containers`` and ``text``.
+A rule that GHC cannot see in the module that makes the closed call, such
+as an orphan rule that only an importer imports, is not checked.
+
 Type-level ``let``, ``case``, lambdas, and the ``data`` herald
 --------------------------------------------------------------
 
@@ -712,7 +722,8 @@ retained binder visibilities, runtime index references, and opaque call indices.
 Primary diagnostic codes for dependent definitions and term promotion:
 
 - ``GHC-83605``: invalid dependent binder domain, unsupported retained pattern or
-  application outside the static subset, or unsigned retained function alias.
+  application outside the static subset, unsigned retained function alias, or
+  a checked equation or closed call that an active rewrite rule can change.
 - ``GHC-43582``: dependent quantifier used in an unsupported type context.
 - ``GHC-68947`` and ``GHC-64152``: open term or callback in a type lacks
   published checked source equations (when no ``TcPlugin`` handles it).

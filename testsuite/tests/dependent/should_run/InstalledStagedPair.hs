@@ -1,5 +1,7 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, TypeApplications, TypeOperators #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
+-- The staged rules below can rewrite fst and snd.
+-- So GHC refuses both closed calls under -fenable-rewrite-rules.
 module InstalledStagedPair where
 
 import Data.Type.Equality ((:~:)(Refl))

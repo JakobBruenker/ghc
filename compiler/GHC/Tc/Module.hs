@@ -86,6 +86,7 @@ import GHC.Data.OrdList (fromOL)
 import GHC.Tc.Gen.SourceClosure
   ( checkLocalIndexedLookupExports, earlyClosureCandidateType, earlyIndexedLookups
   , pruneUnusedIndexedLookups, sourceEarlyClosureTables )
+import {-# SOURCE #-} GHC.Tc.Gen.ClosedEval (checkClosedCallLocalRules)
 import GHC.Tc.Gen.SourceTable (hasExprHole, hasPendingTypedSplice, sourceTableTyCons, sourceCaseTables, sourceMapperType, sourceMapperTable, sourceCharacterTables, sourceRetainedWitnessTables, sourceLocalBooleanCases, checkLocalRetainedWitnessExports, isMonomorphicRetainedWitness,
                                isStructuralSourceTable, isNominalStructuralSource, isSimpleNominalTable, isLargeElimTable, isLargeElimResultKind, pruneDeadNonRecLets, isSafeLocalUninterpretedRhs, rebuildSourceFamilyWith,
                                isSourceFilterGuard, sourceTableCallees, sourceTableFamilyUse,
@@ -712,6 +713,7 @@ tcRnSrcDecls explicit_mod_hdr export_ies decls
         -- The interface also carries the equations of eligible source functions.
         -- See Note [Certifying source equations from Core] in GHC.Tc.Gen.SourceTable.
       ; tcg_env' <- setGblEnv tcg_env' $ do
+          checkClosedCallLocalRules tcg_env'
           checkSourceMethodUses tcg_env'
           checkAndInstallSourceProofs tcg_env'
       ; failIfErrsM

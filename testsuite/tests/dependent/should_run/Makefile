@@ -386,7 +386,8 @@ DepInstalledBootIfaceDb:
 	  diff -u ../NativeOpenInstalledPair.stdout actual.out ); \
 	cp InstalledStagedPair.hs WrongPairRule.hs pair_staged/; \
 	( cd pair_staged && \
-	  $(HC_BASE) $(ghcThWayFlags) -v0 -O0 -fno-omit-interface-pragmas -fenable-rewrite-rules -c InstalledStagedPair.hs && \
+	  ! $(HC_BASE) $(ghcThWayFlags) -v0 -O0 -fno-omit-interface-pragmas -fenable-rewrite-rules -c InstalledStagedPair.hs > staged.log 2>&1 && \
+	  test "$$(grep -Fc '[GHC-83605]' staged.log)" = 2 && \
 	  ! $(HC_BASE) $(ghcThWayFlags) -v0 -O0 -i -i. "-i$$if_dir" -fno-ignore-interface-pragmas -fenable-rewrite-rules -c WrongPairRule.hs > wr.log 2>&1 && \
 	  grep -Fq '[GHC-83605]' wr.log )
 

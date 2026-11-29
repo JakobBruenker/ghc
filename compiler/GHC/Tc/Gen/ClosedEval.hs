@@ -19,6 +19,7 @@ module GHC.Tc.Gen.ClosedEval
   , rewriteSameModuleClosedExpr
   , desugarStagedExpr
   , tcTopSpliceExprWith
+  , checkClosedCallLocalRules
   ) where
 
 import GHC.Prelude
@@ -37,7 +38,9 @@ import GHC.Hs
 import GHC.Tc.Errors.Types
 import GHC.Tc.Gen.Expr (tcCheckMonoExpr)
 import GHC.Tc.Gen.OpenTypeEval (readOpenDefinition, readOpenMethodWorker)
-import GHC.Tc.Gen.SourceTable (captureSourceMethodProof, closedSourceProofArgs)
+import GHC.Tc.Gen.SourceTable
+  ( captureSourceMethodProof, closedSourceProofArgs, sourceRuleOwners
+  , unloadedSourceRuleHeads, visibleSourceMethodRules )
 import GHC.Tc.Solver (simplifyTopNoDefaulting)
 import GHC.Tc.Types.Constraint (WantedConstraints)
 import GHC.Tc.Types.Evidence (EvBind, TcEvBinds(..))
@@ -59,6 +62,7 @@ import GHC.Core.Make
   ( mkCharExpr, mkConsExpr, mkCoreApp, mkCoreApps, mkCoreConWrapApps
   , mkListExpr, mkNaturalExpr )
 import GHC.Core.Predicate (getClassPredTys_maybe)
+import GHC.Core.Rules (getRules)
 import GHC.Core.TyCo.Rep as TyCoRep
 import GHC.Core.TyCon
 import GHC.Core.Type as Type
@@ -82,9 +86,12 @@ import GHC.Unit.Module (Module, isInteractiveModule, moduleUnit)
 import GHC.Unit.Module.Deps (dep_trusted_pkgs, imp_mods)
 import GHC.Unit.Module.Imported (imv_is_safe, importedByUser)
 import GHC.Unit.Module.ModIface (ModIface, mi_deps, mi_hsc_src, mi_trust, mi_trust_pkg)
-import GHC.Unit.State (isUnitIdTrusted, isUnitTrusted)
+import GHC.Unit.Info (unitPackageNameString)
+import GHC.Unit.State (UnitState, isUnitIdTrusted, isUnitTrusted, lookupUnitId)
+import GHC.Unit.Types (ghcInternalUnitId, moduleUnitId)
 
 import GHC.Types.Error (errorsOrFatalWarningsFound, emptyMessages)
+import GHC.Types.InlinePragma (isNeverActive)
 import GHC.Types.Id
 import GHC.Types.Name
 import GHC.Types.Name.Env
@@ -872,6 +879,7 @@ tcPrepareClosedResult name result_kind = do
     failIfErrsM
     unless (exprType call `tcEqType` result_kind) $
       bad "The runtime expression does not have the checked result type."
+    checkClosedCallRules loc call
     let response = render call
     unless (exprType response `tcEqType` stringTy) $
       bad "Unexpected type for the interpreter response."
@@ -913,6 +921,129 @@ tcPrepareClosedResult name result_kind = do
   where
     bad :: String -> TcM a
     bad = failWithTc . TcRnClosedTypeEval name
+
+{- Note [Rewrite rules and closed calls]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A closed call in a type runs the compiled code of its functions. The type
+then contains the value of that run. With -fenable-rewrite-rules, the
+simplifier can rewrite the same call in a term of this module. A user rule
+can give a different value. For example, a rule
+"polyId (rname x) = Zero" makes the term `polyId (rname One)` evaluate to
+Zero, while the closed call gives One. The type and the run-time value
+then disagree.
+
+So when rewrite rules are enabled, GHC refuses a closed call (GHC-83605)
+if a function that the call reaches has an active rule that GHC does not
+trust. The call reaches the functions that occur in the call, and the
+functions that occur in the unfoldings and local definitions that it
+reaches. The simplifier can inline only these unfoldings, so a rule can
+rewrite only a call to one of these functions.
+
+The check sees only the rules that are visible in this module. An
+importer can see an orphan rule that this module does not see, and can
+then compute a different value for the same term. To close this gap, the
+interface must record the reached functions, so that each importer can
+check them against its own rules.
+
+GHC trusts these rules:
+  * built-in rules;
+  * rules that GHC makes, for example from SPECIALISE pragmas;
+  * rules that are never active;
+  * rules from the GHC boot libraries, that is the libraries that Hadrian
+    builds in Stage 1 (stagedPackages in hadrian/src/Settings/Default.hs),
+    for example base, containers and text. Keep bootRulePackages in step
+    with that list.
+A rule head from an interface without its rules is not trusted.
+
+The rules of the current module are not known when GHC checks a type
+signature, because GHC checks RULES after the value bindings. So each
+closed call records the functions that it reaches in 'scs_closed_reach'.
+checkClosedCallLocalRules compares them with the checked rules of the
+module before the interface is written.
+
+The source-proof path (recordSourceProofUse and checkAndInstallSourceProofs
+in GHC.Tc.Gen.SourceTable) defers a similar check. Its rule test does not
+trust boot-package rules, so it would refuse most calls that reach list
+functions. That is why the closed-call check has its own state and its
+own trust test.
+
+Cost: each closed call under -fenable-rewrite-rules computes the visible
+rule base and reads the rule heads of every loaded interface
+(unloadedSourceRuleHeads). The reached set follows every exposed
+unfolding, including those of the boot packages.
+-}
+
+-- | Refuse a closed call when an untrusted rewrite rule can change its result.
+-- See Note [Rewrite rules and closed calls].
+checkClosedCallRules :: SrcSpan -> Core.CoreExpr -> TcM ()
+checkClosedCallRules loc call = do
+  rewriting <- goptM Opt_EnableRewriteRules
+  when rewriting $ do
+    env <- getGblEnv
+    hsc_env <- getTopEnv
+    visible <- visibleSourceMethodRules env
+    unloaded <- unloadedSourceRuleHeads env
+    let reached = closedCallReach (tcg_local_open_defs env) call
+        local = sourceRuleOwners (tcg_rules env)
+        untrusted = not . trustedClosedRule (hsc_units hsc_env)
+        changes v = idName v `elemNameSet` local || idName v `elemNameSet` unloaded
+                    || any untrusted (getRules visible (globaliseId v))
+    forM_ (find changes reached) $ \v ->
+      failWithTc (TcRnRetainedQuantificationError (RetainedSourceRule (idName v)))
+    -- TODO: See Note [Rewrite rules and closed calls]. Importers do not
+    -- check the reached functions against their own rules yet.
+    updTcRef (tcg_source_check env) $ \s ->
+      s { scs_closed_reach = (loc, mkNameSet (map idName reached)) : scs_closed_reach s }
+
+-- | Check the closed calls of the module against its own rewrite rules.
+-- See Note [Rewrite rules and closed calls].
+checkClosedCallLocalRules :: TcGblEnv -> TcM ()
+checkClosedCallLocalRules env = do
+  rewriting <- goptM Opt_EnableRewriteRules
+  calls <- scs_closed_reach <$> readTcRef (tcg_source_check env)
+  let local = sourceRuleOwners (tcg_rules env)
+  when (rewriting && not (isEmptyNameSet local)) $
+    forM_ (reverse calls) $ \(loc, reached) ->
+      forM_ (nameSetElemsStable (reached `intersectNameSet` local)) $ \name ->
+        setSrcSpan loc (addErr (TcRnRetainedQuantificationError (RetainedSourceRule name)))
+
+-- | The functions that the code of a closed call can reach, in a stable order.
+-- See Note [Rewrite rules and closed calls].
+closedCallReach :: NameEnv (Id, Core.CoreExpr) -> Core.CoreExpr -> [Id]
+closedCallReach local_defs call = go emptyVarSet (free call)
+  where
+    free = exprSomeFreeVarsList isId
+    go _ [] = []
+    go seen (v : vs)
+      | v `elemVarSet` seen = go seen vs
+      | otherwise = v : go (extendVarSet seen v) (definition v ++ vs)
+    definition v
+      | Just (_, rhs) <- lookupNameEnv local_defs (idName v) = free rhs
+      | Just template <- Core.maybeUnfoldingTemplate (realIdUnfolding v) = free template
+      | otherwise = []
+
+-- | A rule that cannot make a closed call disagree with its run-time value.
+-- See Note [Rewrite rules and closed calls].
+trustedClosedRule :: UnitState -> Core.CoreRule -> Bool
+trustedClosedRule _ Core.BuiltinRule{} = True
+trustedClosedRule units rule =
+  Core.isAutoRule rule || isNeverActive (Core.ruleActivation rule) || boot (moduleUnitId (Core.ru_origin rule))
+  where
+    boot uid = uid == ghcInternalUnitId ||
+      maybe False ((`elem` bootRulePackages) . unitPackageNameString) (lookupUnitId units uid)
+
+-- | The GHC boot libraries, whose rewrite rules a closed call trusts.
+-- See Note [Rewrite rules and closed calls].
+bootRulePackages :: [String]
+bootRulePackages =
+  [ "array", "base", "binary", "bytestring", "Cabal", "Cabal-syntax", "containers"
+  , "deepseq", "directory", "exceptions", "file-io", "filepath", "ghc", "ghc-bignum"
+  , "ghc-boot", "ghc-boot-th", "ghc-compact", "ghc-experimental", "ghc-heap"
+  , "ghc-internal", "ghc-platform", "ghc-prim", "ghc-toolchain", "ghci"
+  , "haddock-api", "haddock-library", "haskeline", "hpc", "integer-gmp", "mtl"
+  , "os-string", "parsec", "pretty", "process", "semaphore-compat", "stm"
+  , "template-haskell", "template-haskell-lift", "template-haskell-quasiquoter"
+  , "terminfo", "text", "time", "transformers", "unix", "Win32", "xhtml" ]
 
 -- | Build the renderer before any nested operand executes.
 closedCallRenderer :: Name -> ClosedCodec -> TcM (Core.CoreExpr -> Core.CoreExpr)

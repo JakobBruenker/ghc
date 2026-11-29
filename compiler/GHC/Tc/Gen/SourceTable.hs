@@ -193,6 +193,8 @@ GHC Proposal #242; Kiss et al., ICFP 2019) function arrows:
      active `RULES` pragma preserves call-by-need definedness in the presence of
      `seq` (Gill, Launchbury, and Peyton Jones, FPCA 1993; Johann and
      Voigtländer, Fundam. Inform. 2006; Schmidt-Schauß et al., LMCS 2015).
+     Closed calls in types have their own rule check.
+     See Note [Rewrite rules and closed calls] in GHC.Tc.Gen.ClosedEval.
 -}
 
 {- Note [Cold ghc-internal interface lookups]
