@@ -55,7 +55,6 @@ import {-# SOURCE #-} GHC.Rename.Splice( rnSpliceType, rnSpliceTypeWith,
 import GHC.Core.TyCo.FVs ( tyCoVarsOfTypeList )
 import GHC.Core.TyCo.Rep ( Type, DepFunTyFlag (DepFunInvisible) )
 import GHC.Core.TyCon    ( isKindName )
-import GHC.Driver.DynFlags ( baseUnitId, getDynFlags )
 import GHC.Driver.Flags
 import GHC.Data.List.SetOps (findDupsEq)
 import GHC.Iface.Env     ( lookupOrig, newGlobalBinder )
@@ -78,6 +77,7 @@ import GHC.Tc.Errors.Ppr ( pprHsDocContext )
 import GHC.Types.Error ( mkPlainError )
 import GHC.Tc.Utils.Monad
 
+import GHC.Tc.Utils.Env ( experimentalUnitId )
 import GHC.Types.Name.Reader
 import GHC.Types.Hint ( UntickedPromotedThing(..) )
 import GHC.Types.Name
@@ -1348,8 +1348,11 @@ rnHsTyKi env (XHsType (HsTypeSome _ binder domain body)) = do
     _ -> failWithTc (TcRnRetainedQuantificationError RetainedSumContext)
   where
     lower_some = do
-      dflags <- getDynFlags
-      let sigma_mod = mkModule (RealUnit (Definite (baseUnitId dflags))) (mkModuleName "GHC.Sigma")
+      sigma_unit <- experimentalUnitId >>= \case
+        Just unit -> pure unit
+        Nothing -> failWithTc (mkTcRnUnknownMessage (mkPlainError []
+          (text "Dependent sum syntax needs the package ghc-experimental, which defines GHC.Sigma.")))
+      let sigma_mod = mkModule (RealUnit (Definite sigma_unit)) (mkModuleName "GHC.Sigma")
       sigma_name <- lookupOrig sigma_mod (mkTcOcc "Sigma")
       (domain', dom_fvs) <- rnLHsTyKi env domain
       let rdr = unLoc binder

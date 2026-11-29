@@ -22,9 +22,6 @@ module GHC.Exists (
 ) where
 
 import GHC.Internal.Types (Constraint, Matchability, Type)
-#if __GLASGOW_HASKELL__ >= 1001
-import qualified GHC.Essentials as Rebindable
-#endif
 
 -- | An erased existential package parameterized by its witness predicate.
 type Exists :: forall {k} {m :: Matchability}. (k %m -> Type) -> Type

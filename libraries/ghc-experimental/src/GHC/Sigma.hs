@@ -1,4 +1,5 @@
 {-# LANGUAGE CPP #-}
+{-# LANGUAGE NoImplicitPrelude #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE Modifiers #-}
@@ -10,9 +11,6 @@
 module GHC.Sigma (Sigma(..), first (..), second, withSigma) where
 
 import GHC.Internal.Types (Type, U)
-#if __GLASGOW_HASKELL__ >= 1001
-import qualified GHC.Essentials as Rebindable
-#endif
 
 -- | A runtime witness paired with a payload at that witness.
 data Sigma (a :: Type) (p :: a %U -> Type) where

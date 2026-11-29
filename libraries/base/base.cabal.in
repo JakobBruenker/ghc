@@ -179,7 +179,6 @@ Library
         , GHC.Exception
         , GHC.Exception.Type
         , GHC.ExecutionStack
-        , GHC.Exists
         , GHC.Exts
         , GHC.Fingerprint
         , GHC.Fingerprint.Type
@@ -244,8 +243,6 @@ Library
         , GHC.StaticPtr
         , GHC.STRef
         , GHC.Show
-        , GHC.Sigma
-        , GHC.Sigma.Projection
         , GHC.Stable
         , GHC.StableName
         , GHC.Stack

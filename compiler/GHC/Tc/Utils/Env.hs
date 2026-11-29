@@ -19,7 +19,7 @@ module GHC.Tc.Utils.Env(
         tcLookupLocatedGlobal, tcLookupGlobal, tcLookupGlobalOnly,
         tcLookupTyCon, tcLookupClass,
         tcLookupDataCon, tcLookupPatSyn, tcLookupConLike,
-        isExistsPackName, isQualifiedPairTyCon,
+        isExistsPackName, isQualifiedPairTyCon, experimentalUnitId,
         tcLookupRecSelParent,
         tcLookupLocatedGlobalId, tcLookupLocatedTyCon,
         tcLookupLocatedClass, tcLookupAxiom,
@@ -117,6 +117,8 @@ import GHC.Unit.Home
 import GHC.Unit.Home.Graph
 import GHC.Unit.Home.ModInfo
 import GHC.Unit.External
+import GHC.Unit.Info ( PackageName(..) )
+import GHC.Unit.State ( lookupPackageName )
 
 import GHC.Utils.Outputable
 import GHC.Utils.Panic
@@ -343,15 +345,27 @@ isExistsPackName = isGhcExistsName (mkDataOcc "Pack")
 isQualifiedPairTyCon :: TyCon -> TcM Bool
 isQualifiedPairTyCon tc = isGhcExistsName (mkTcOcc "/\\") (tyConName tc)
 
--- | Recognize a name that module GHC.Exists of the configured base unit defines.
+-- | Recognize a name that module GHC.Exists of ghc-experimental defines.
 isGhcExistsName :: OccName -> Name -> TcM Bool
 isGhcExistsName occ name
   | nameOccName name == occ
   , Just mod <- nameModule_maybe name
   , moduleName mod == mkModuleName "GHC.Exists"
-  = do { dflags <- getDynFlags
-       ; return (toUnitId (moduleUnit mod) == baseUnitId dflags) }
+  = do { experimental <- experimentalUnitId
+       ; return (Just (toUnitId (moduleUnit mod)) == experimental) }
   | otherwise = return False
+
+-- | The unit of the package ghc-experimental, which defines GHC.Sigma and
+-- GHC.Exists for the syntax of dependent sums and existential types. The
+-- package base does not use -XDependentTypes, so these modules are not in
+-- base. 'Nothing' when ghc-experimental is not available.
+experimentalUnitId :: TcRnIf gbl lcl (Maybe UnitId)
+experimentalUnitId = do
+  hsc_env <- getTopEnv
+  let dflags = hsc_dflags hsc_env
+  pure $ if thisPackageName dflags == Just "ghc-experimental"
+    then Just (homeUnitId_ dflags)
+    else lookupPackageName (hsc_units hsc_env) (PackageName (fsLit "ghc-experimental"))
 
 tcLookupRecSelParent :: HsRecUpdParent GhcRn -> TcM RecSelParent
 tcLookupRecSelParent (RnRecUpdParent { rnRecUpdCons = cons })
