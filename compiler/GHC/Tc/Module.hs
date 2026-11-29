@@ -5574,6 +5574,7 @@ ppr_types debug type_env
       | otherwise = hasTopUserName id
                     && case idDetails id of
                          VanillaId              -> True
+                         WithheldBodyId         -> True
                          SourceTableId {}       -> True
                          WorkerLikeId {}        -> True
                          RecSelId {}            -> True

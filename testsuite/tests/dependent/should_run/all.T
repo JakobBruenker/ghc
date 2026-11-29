@@ -420,3 +420,8 @@ test('NativeLocalLowerTypeSynonym', normal, compile_and_run, [''])
 test('NativeExistsInferredResult', normal, compile_and_run, [''])
 test('NativeWhereTypeDecls', normal, compile_and_run, [''])
 test('NativeTypeLetParamSynonym', normal, compile_and_run, [''])
+
+# See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
+test('NativeBodyExportClosed',
+     [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['NativeBodyExportClosedProv.hs'])],
+     multimod_compile_and_run, ['NativeBodyExportClosed', config.ghc_th_way_flags])

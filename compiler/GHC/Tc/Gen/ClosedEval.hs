@@ -39,7 +39,7 @@ import GHC.Tc.Errors.Types
 import GHC.Tc.Gen.Expr (tcCheckMonoExpr)
 import GHC.Tc.Gen.OpenTypeEval (readOpenDefinition, readOpenMethodWorker)
 import GHC.Tc.Gen.SourceTable
-  ( captureSourceMethodProof, closedSourceProofArgs, sourceRuleOwners
+  ( captureSourceMethodProof, closedSourceProofArgs, isImportedTableWithoutEquations, sourceRuleOwners
   , unloadedSourceRuleHeads, visibleSourceMethodRules )
 import GHC.Tc.Solver (simplifyTopNoDefaulting)
 import GHC.Tc.Types.Constraint (WantedConstraints)
@@ -102,6 +102,7 @@ import GHC.Types.SrcLoc
 import GHC.Types.Unique.DFM (emptyUDFM, plusUDFM)
 import GHC.Types.Unique.Supply (getUniquesM)
 import GHC.Types.Var
+import GHC.Types.Id.Info (IdDetails(WithheldBodyId))
 import GHC.Types.Var.Env (emptyInScopeSet, emptyVarEnv, extendVarEnv, lookupVarEnv)
 import GHC.Types.Var.Set
 
@@ -1589,6 +1590,16 @@ tcPreflightClosedCall name = do
   _ <- checkClosedTypeEvalStage hsc_env name
   return ()
 
+-- | True for an imported function whose body its defining module does not
+-- export. See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
+withheldImportedBody :: Module -> Name -> TcM Bool
+withheldImportedBody this_mod name = do
+  mb_fun <- tcLookupIdMaybe name
+  pure $ case mb_fun of
+    Just fun | WithheldBodyId <- idDetails fun -> True
+             | Just table <- sourceTableId_maybe fun -> isImportedTableWithoutEquations this_mod table
+    _ -> False
+
 -- | Check the execution context before loading code for a type.
 checkClosedTypeEvalStage :: HscEnv -> Name -> TcM Interp
 checkClosedTypeEvalStage hsc_env name = do
@@ -1607,6 +1618,10 @@ checkClosedTypeEvalStage hsc_env name = do
       iface <- loadInterfaceForName (text "closed call in a type") name
       when (isHsBootOrSig (mi_hsc_src iface)) $
         reject "The defining interface is a boot file or a module signature and provides no executable definition."
+      -- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable
+      withheld <- withheldImportedBody (tcg_semantic_mod gbl_env) name
+      when withheld $
+        reject "The defining module exports this function without its body. Export it as an item f (..) to evaluate it in a type."
       case nameModule_maybe name of
         Just m
           | let user_imps = importedByUser (Map.findWithDefault [] m (imp_mods (tcg_imports gbl_env)))

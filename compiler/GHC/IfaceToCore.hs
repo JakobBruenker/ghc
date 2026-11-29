@@ -3102,6 +3102,7 @@ tcIfaceSourceProofRules = traverse $ \((owner, first, mapper), args) ->
 
 tcIdDetails :: Name -> Type -> IfaceIdDetails -> IfL IdDetails
 tcIdDetails _ _  IfVanillaId           = return VanillaId
+tcIdDetails _ _  IfWithheldBodyId      = return WithheldBodyId
 tcIdDetails owner ty (IfSourceTableId table_name origin) = do
     table <- tcIfaceSourceTable owner ty table_name
     return (SourceTableId owner table origin)

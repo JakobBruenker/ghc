@@ -121,7 +121,7 @@ import GHC.Types.Id
   , idUnfolding, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isJoinId, isPrimOpId_maybe
   , mkLocalId, mkSysLocal, mkSysLocalM, mkVanillaGlobal, realIdUnfolding, setIdExported, setIdInfo, setIdType, setSourceMethodIds
   , sourceLiteralCons_maybe, sourceMethodAliases, sourceMethodDFunClass, sourceMethodTarget_maybe, sourceTableId_maybe )
-import GHC.Types.Id.Info (IdDetails(CheckedClosureSourceTableId, DFunId, SourceTableId, VanillaId), SourceDFun(..), setSourceProofRuleInfo)
+import GHC.Types.Id.Info (IdDetails(CheckedClosureSourceTableId, DFunId, SourceTableId, VanillaId, WithheldBodyId), SourceDFun(..), setSourceProofRuleInfo)
 import GHC.Types.InlinePragma (ActivationX(ActiveAfter, ActiveBefore), PhaseNum, isDefaultInlinePragma, isNeverActive, isOpaquePragma)
 import GHC.Types.Name
   ( Name, OccName, SourceProofArg(..), SourceProofArgs, SourceProofRule, isExternalName, isFieldOcc, isVarOcc
@@ -390,18 +390,28 @@ GHC implements the rule as follows.
   Principle of #378: a module that does not opt in is not affected. So the
   tables of ghc-internal stay available.
 
-* A function without a source table has no body to withhold. A closed call
-  of such a function still runs its compiled code. This is a known gap: a
-  plain export should also stop reduction by execution.
+* A function without a source table can still reduce in a type: a closed
+  call runs its compiled code (GHC.Tc.Gen.ClosedEval), and an open call can
+  read its unfolding (GHC.Tc.Gen.OpenTypeEval). Both reveal the body. So
+  `withholdSourceBodies` gives such a function `WithheldBodyId` in the
+  interface. An importer keeps a call of it opaque (`dispatch_term_head` in
+  GHC.Tc.Gen.HsType), and `checkClosedTypeEvalStage` refuses to run its code,
+  also inside a larger closed call. A function with a withheld table gets
+  the same refusal.
 -}
 
 -- | Give an empty equation list to the source table of each function in
--- the set. The table keeps its name, binders, kind and owner.
+-- the set. The table keeps its name, binders, kind and owner. A function
+-- in the set without a source table gets 'WithheldBodyId'.
 -- See Note [Exporting function bodies].
 withholdSourceBodies :: NameSet -> TypeEnv -> TypeEnv
 withholdSourceBodies withheld type_env
   | isEmptyNameSet withheld = type_env
-  | otherwise = extendTypeEnvList type_env [ATyCon (without_equations t) | t <- tables]
+  | otherwise = extendTypeEnvList type_env $
+      [ATyCon (without_equations t) | t <- tables] ++
+      [ AnId (setIdDetails v WithheldBodyId) | AnId v <- typeEnvElts type_env
+                                             , idName v `elemNameSet` withheld
+                                             , VanillaId <- [idDetails v] ]
   where
     tables = [ t | AnId v <- typeEnvElts type_env
                  , idName v `elemNameSet` withheld

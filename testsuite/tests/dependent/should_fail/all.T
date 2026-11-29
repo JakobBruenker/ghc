@@ -337,3 +337,6 @@ test('NativeUnsaturatedFamilyNoExt', normal, compile_fail, [''])
 test('NativeRetainedNestedListFail', normal, compile_fail, [''])
 test('NativeExistsPatSynSpineFail', normal, compile_fail, [''])
 test('NativeExistsQualifiedPackFail', normal, compile_fail, [''])
+test('NativeBodyExportClosedFail',
+     [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['../should_run/NativeBodyExportClosedProv.hs'])],
+     multimod_compile_fail, ['NativeBodyExportClosedFail', '-v0 ' + config.ghc_th_way_flags])

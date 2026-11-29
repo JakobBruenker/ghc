@@ -688,8 +688,9 @@ importer are the same type. Inside ``Prev``, ``half`` reduces as usual.
   ``f (..)``, but it cannot remove a body that the defining module exports.
 - A function that the module does not export keeps its body. An exported
   body that calls it can reduce in importers.
-- The rule applies to the certified equations of a function. A closed call of
-  a function without certified equations still runs its compiled code.
+- The rule also applies to a function without certified equations. An
+  importer does not run the code of such a function in a type, and does not
+  read its unfolding, unless the defining module exports it with ``(..)``.
 
 Type-level ``let``, ``case``, lambdas, and the ``data`` herald
 --------------------------------------------------------------

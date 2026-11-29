@@ -236,6 +236,11 @@ data IdDetails
   -- See Note [Certifying a checked source closure] in GHC.Tc.Gen.SourceClosure.
   | CheckedClosureSourceTableId Name TyCon [Name]
 
+  -- | A function without a source table that its defining module exports
+  -- without its body. An importer does not evaluate it in a type.
+  -- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
+  | WithheldBodyId
+
 data RecSelInfo
   = RSI { rsi_def   :: [ConLike]   -- Record selector defined for these
         , rsi_undef :: [ConLike]   -- Record selector not defined for these
@@ -469,6 +474,7 @@ pprIdDetails other     = brackets (pp other)
              FinalCoreSourceTable -> "FinalCoreSourceTable"
    pp (CheckedClosureSourceTableId _ table helpers) =
      text "CheckedClosureSourceTable" <+> ppr table <+> ppr helpers
+   pp WithheldBodyId          = text "WithheldBody"
    pp (WorkerLikeId dmds)     = text "StrictWorker" <> parens (ppr dmds)
    pp (DataConWorkId _)       = text "DataCon"
    pp (DataConWrapId _)       = text "DataConWrapper"

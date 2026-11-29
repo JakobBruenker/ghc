@@ -639,6 +639,8 @@ data IfaceIdDetails
   -- Rule heads can name private bindings. Their defining module and
   -- occurrence identify a RULE without requiring an Id declaration.
   | IfCheckedClosureSourceTableId IfExtName [IfExtName]
+  -- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable
+  | IfWithheldBodyId
 
 -- | A source proof identifies a rule head by its module and occurrence.
 type IfaceSourceProofRule = (IfaceSourceProofHead, [SourceProofArg IfaceRuleName])
@@ -2116,6 +2118,7 @@ instance Outputable IfaceConAlt where
 ------------------
 instance Outputable IfaceIdDetails where
   ppr IfVanillaId       = Outputable.empty
+  ppr IfWithheldBodyId  = text "WithheldBody"
   ppr (IfCheckedClosureSourceTableId table helpers) =
     text "CheckedClosureSourceTable" <+> ppr table <+> ppr helpers
   ppr (IfSourceTableId table origin) = text label <+> ppr table
@@ -2251,6 +2254,7 @@ freeNamesIfIdDetails (IfRecSelId tc first_con _ fl table) =
   unitFN (flSelector fl) &&&
   maybe emptyNameSet unitFN table
 freeNamesIfIdDetails IfVanillaId         = emptyNameSet
+freeNamesIfIdDetails IfWithheldBodyId    = emptyNameSet
 freeNamesIfIdDetails (IfSourceTableId table _) = unitFN table
 freeNamesIfIdDetails (IfCheckedClosureSourceTableId table helpers) = mkNameSet (table : helpers)
 freeNamesIfIdDetails (IfWorkerLikeId {}) = emptyNameSet
@@ -3199,6 +3203,7 @@ instance Binary IfaceIdDetails where
       putByte bh 6 >> put_ bh methods >> put_ bh literal
     put_ bh (IfCheckedClosureSourceTableId table helpers) =
       putByte bh 11 >> put_ bh table >> put_ bh helpers
+    put_ bh IfWithheldBodyId      = putByte bh 12
     get bh = do
         h <- getByte bh
         case h of
@@ -3218,6 +3223,7 @@ instance Binary IfaceIdDetails where
             8 -> flip IfSourceTableId FinalCoreSourceTable <$> get bh
             10 -> IfRecSelId <$> get bh <*> get bh <*> get bh <*> get bh <*> (Just <$> get bh)
             11 -> IfCheckedClosureSourceTableId <$> get bh <*> get bh
+            12 -> return IfWithheldBodyId
             _ -> panic "Binary IfaceIdDetails: unknown tag"
 
 instance Binary IfaceInfoItem where
@@ -3709,6 +3715,7 @@ instance NFData IfaceBang where
 instance NFData IfaceIdDetails where
   rnf = \case
     IfVanillaId -> ()
+    IfWithheldBodyId -> ()
     IfSourceTableId table origin -> rnf table `seq` origin `seq` ()
     IfCheckedClosureSourceTableId table helpers -> rnf table `seq` rnf helpers
     IfWorkerLikeId dmds -> rnf dmds `seq` ()

@@ -176,7 +176,7 @@ import GHC.Builtin.WiredIn.Prim
 
 import GHC.Types.Literal (litValue, mkLitIntWrap, mkLitWordWrap)
 import GHC.Types.Id ( idName, isClassOpId_maybe, isRecordSelector, mkLocalId, mkSysLocalM, setInlinePragma, sourceTableId_maybe, sourceTableKeepsExecutable )
-import GHC.Types.Id.Info ( IdDetails(SourceTableId) )
+import GHC.Types.Id.Info ( IdDetails(SourceTableId, WithheldBodyId) )
 import GHC.Types.InlinePragma ( InlineSpec(NoInline), neverInlinePragma, setInlinePragmaSpec )
 import GHC.Types.Name.Env
 import GHC.Types.Name.Reader
@@ -3976,6 +3976,8 @@ tcTermAppInType mode rn_ty exp_kind
               , Just table <- sourceTableId_maybe fun
               , isImportedTableWithoutEquations (tcg_semantic_mod env) table
               -> if ordinary_call then use_source_table table else unsupported name
+              | not is_local, WithheldBodyId <- idDetails fun
+              -> stage4_uninterp fun (unsupported name)
             (Just fun, Nothing)
               | Just table <- partial_source_callback fun val_args_only
               -> checked_callback table
