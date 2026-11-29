@@ -275,7 +275,7 @@ test('NativeLargeElimCatchAllStuck', normal, compile_fail, [''])
 test('NativeClosedFusedRule', [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['NativeClosedFusedRuleLib.hs'])], multi_compile_fail, [None, [('NativeClosedFusedRuleLib.hs', '')], '-O1 -fenable-rewrite-rules -fno-omit-interface-pragmas -fno-ignore-interface-pragmas -fno-worker-wrapper -fno-write-if-simplified-core ' + config.ghc_th_way_flags])
 test('NativeOpenPairLinkable', [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['../should_run/NativeOpenPairLinkableAux.hs', '../should_run/NativeOpenPairLinkableWorker.hs', 'NativeOpenPairLinkableMixed.hs'])], multimod_compile_fail, ['NativeOpenPairLinkable', '-v0 -fenable-rewrite-rules -fno-omit-interface-pragmas -fno-write-if-simplified-core ' + config.ghc_th_way_flags])
 closed_rule_files = ['NativeClosedRuleNat.hs', 'NativeClosedRuleId.hs', 'NativeClosedRuleName.hs',
-                     'NativeClosedRuleOrphan.hs', 'NativeClosedRuleWrap.hs']
+                     'NativeClosedRuleOrphan.hs', 'NativeClosedRuleWrap.hs', 'NativeClosedRuleHelper.hs']
 test('NativeClosedCallRule',
      [req_interp, req_rts_linker, only_ways(['normal']), extra_files(closed_rule_files)],
      multimod_compile_fail, ['NativeClosedCallRule', '-v0 -O1 ' + config.ghc_th_way_flags])
@@ -299,6 +299,12 @@ test('NativeNewtypeRetainedSig', normal, compile_fail, [''])
 test('NativeNewtypeNestedRetained', normal, compile_fail, [''])
 test('NativeOpaqueUncertifiedCallsFail', normal, compile_fail, [''])
 test('NativeOpenTypeOperandsStuck', normal, compile_fail, [''])
+test('NativeClosedCallRuleOperand',
+     [req_interp, req_rts_linker, only_ways(['normal']), extra_files(closed_rule_files)],
+     multimod_compile_fail, ['NativeClosedCallRuleOperand', '-v0 -O1 ' + config.ghc_th_way_flags])
+test('NativeClosedCallRuleCallback',
+     [req_interp, req_rts_linker, only_ways(['normal']), extra_files(closed_rule_files)],
+     multimod_compile_fail, ['NativeClosedCallRuleCallback', '-v0 -O1 ' + config.ghc_th_way_flags])
 test('NativeClosedCallRuleImporter',
      [req_interp, req_rts_linker, only_ways(['normal']),
       extra_files(closed_rule_files + ['NativeClosedRuleProof.hs'])],

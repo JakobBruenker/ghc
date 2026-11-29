@@ -229,3 +229,8 @@ test('NativePolyNestedHiddenCon', normal, compile, [''])
 test('NativeSameModHideLookupCon', normal, compile, [''])
 test('NativeSameModHideTermCon', normal, compile, [''])
 test('NativeSameModHideUCtxCon', normal, compile, [''])
+test('NativeClosedCallRuleControl',
+     [req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['../should_fail/NativeClosedRuleNat.hs', '../should_fail/NativeClosedRuleId.hs',
+                   '../should_fail/NativeClosedRuleName.hs'])],
+     multimod_compile, ['NativeClosedCallRuleControl', '-v0 -O1 ' + config.ghc_th_way_flags])
