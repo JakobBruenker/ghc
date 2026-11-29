@@ -7,9 +7,9 @@ HC_BASE = '$(TEST_HC)' $(TEST_HC_OPTS) -package-env -
 DEPENDENT_BASE_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-base) $(abspath $(TOP)/../../../dependent-base) $(abspath $(TOP)/../../../../dependent-base) $(abspath $(TOP)/../../../../../dependent-base) $(abspath $(TOP)/../../../../../../dependent-base)))
 DEPENDENT_OBS_EQ_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-obs-eq) $(abspath $(TOP)/../../../dependent-obs-eq) $(abspath $(TOP)/../../../../dependent-obs-eq) $(abspath $(TOP)/../../../../../dependent-obs-eq) $(abspath $(TOP)/../../../../../../dependent-obs-eq)))
 
-# A no-change rebuild compiles a closed-call dependency again, because
-# GHC keeps its byte code in memory only ([Missing bytecode]). The checks
-# of no-change rebuilds below allow these lines only. See
+# Under -fno-code, GHC writes no byte code for a closed-call dependency,
+# so a no-change rebuild compiles it again ([Missing bytecode]). Only the
+# -fno-code no-change rebuild check allows these lines. See
 # Note [Code for closed calls in types] in GHC.Driver.Downsweep.
 
 .PHONY: DepRecompHomeRules DepRecompScopedDictionary DepRecompTypeLambda \
@@ -35,12 +35,14 @@ DepRecompHomeRules:
 	    if [ "$$mode" = nocode ]; then flags="-fno-code -fwrite-interface"; fi; \
 	    $(HC_BASE) -O2 -v1 --make $$flags RuleProof.hs SafeConsumer.hs > initial.log 2>&1; \
 	    $(HC_BASE) -O2 -v1 --make $$flags RuleProof.hs SafeConsumer.hs > noop.log 2>&1; \
+	    if [ "$$mode" = code ] && grep -Fq 'Compiling ' noop.log; then cat noop.log; exit 1; fi; \
 	    if grep 'Compiling ' noop.log | grep -vFq '[Missing bytecode]'; then cat noop.log; exit 1; fi; \
 	    cp SafeConsumer.hi safe-before.hi; \
 	    sed 's/NOINLINE private/INLINE private/' RuleHelper.hs > RuleHelper.tmp && mv RuleHelper.tmp RuleHelper.hs; \
 	    $(HC_BASE) -O2 -v1 --make $$flags RuleProof.hs SafeConsumer.hs > changed.log 2>&1; \
 	    grep -Eq 'Compiling RuleHelper .*Source file changed' changed.log; \
 	    grep -Eq 'Compiling RuleProof .*RuleHelper changed \(raw\)' changed.log; \
+	    if [ "$$mode" = code ] && grep -Eq 'Compiling (RuleBridge|SafeConsumer|FoldProvider)' changed.log; then cat changed.log; exit 1; fi; \
 	    if grep -E 'Compiling (RuleBridge|SafeConsumer|FoldProvider)' changed.log | grep -vFq '[Missing bytecode]'; then cat changed.log; exit 1; fi; \
 	    cmp -s safe-before.hi SafeConsumer.hi; \
 	    if [ "$$mode" = code ]; then \
@@ -91,7 +93,7 @@ DepRecompTypeLambda:
 	( cd tl_recomp && \
 	  $(HC_BASE) -v0 -fomit-interface-pragmas --make -no-link Ordinary.hs && \
 	  $(HC_BASE) -v1 -fomit-interface-pragmas --make -no-link Ordinary.hs > warm.log 2>&1 && \
-	  ! grep 'Compiling ' warm.log | grep -vFq '[Missing bytecode]' && \
+	  ! grep -Fq 'Compiling ' warm.log && \
 	  sed 's/ -> Either a b)/ -> Either b a)/' ../TypeLambda.hs > TypeLambda.hs && \
 	  ! $(HC_BASE) -v1 -fomit-interface-pragmas --make -no-link Ordinary.hs > changed.log 2>&1 && \
 	  grep -Fq 'Compiling Ordinary' changed.log && \
@@ -366,7 +368,7 @@ DepIfaceGadtFieldsMutate:
 	( cd gf_warm && \
 	  $(HC_BASE) -v1 -O2 --make -no-link WarmClientMethod.hs WarmClientStep.hs > init.log 2>&1 && \
 	  $(HC_BASE) -v1 -O2 --make -no-link WarmClientMethod.hs WarmClientStep.hs > noop.log 2>&1 && \
-	  ! grep 'Compiling ' noop.log | grep -vFq '[Missing bytecode]' && \
+	  ! grep -Fq 'Compiling ' noop.log && \
 	  cp ../iface_binary_mutate/WarmRules2.hs WarmRules.hs && \
 	  ! $(HC_BASE) -v1 -O2 --make -no-link WarmClientMethod.hs > rej1.log 2>&1 && \
 	  grep -Fq '[GHC-83605]' rej1.log && \
@@ -590,4 +592,8 @@ NativeClosedCallNoCodeObjects:
 	$(HC_BASE) -v0 --make -fno-code -fwrite-interface -outputdir nc_wif NativeClosedCallDependencyCode.hs; \
 	test -z "$$(find . -name '*.o' -o -name '*.dyn_o' -o -name '*.dyn_hi' -o -name '*.gbc')"; \
 	test -f nc_wif/NativeClosedCallDependencyCodeProv.hi; \
-	test -f nc_wif/Main.hi
+	test -f nc_wif/Main.hi; \
+	$(HC_BASE) -v0 -O0 --make -no-link -outputdir nc_obj NativeClosedCallDependencyCode.hs; \
+	$(HC_BASE) -v1 -O0 --make -no-link -outputdir nc_obj NativeClosedCallDependencyCode.hs > nc_obj.log 2>&1; \
+	if grep -Fq 'Compiling ' nc_obj.log; then cat nc_obj.log; exit 1; fi; \
+	test -z "$$(find . -maxdepth 1 -name '*.gbc')"

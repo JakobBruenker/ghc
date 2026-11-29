@@ -1492,9 +1492,15 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
          -- we only get to this case if the default backend is already generating object files, but we need dynamic
          -- objects
          | bytecode_and_enable enable_spec ms -> do
-               let ms' = ms
-                     { ms_hspp_opts = gopt_set (ms_hspp_opts ms) Opt_ByteCodeAndObjectCode
-                     }
+               let both_dflags = gopt_set (ms_hspp_opts ms) Opt_ByteCodeAndObjectCode
+               ms' <-
+                 -- Write the byte code of a closed-call dependency, as
+                 -- -fbyte-code-and-object-code does.
+                 -- See Note [Code for closed calls in types].
+                 if needs_closed_call_code ms && backendWritesFiles (backend both_dflags)
+                   then write_closed_call_bytecode
+                          ms { ms_hspp_opts = gopt_set both_dflags Opt_WriteByteCode }
+                   else return ms { ms_hspp_opts = both_dflags }
                -- Recursive call to catch the other cases
                enable_code_gen_ms ms'
          | dynamic_too_enable enable_spec ms -> do
@@ -1518,6 +1524,18 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
          | otherwise -> return ms
 
     enable_code_gen_ms ms = return ms
+
+    -- Without -gbcdir, the .gbc file of a closed-call dependency goes next
+    -- to its object file, not next to its source file.
+    -- See Note [Code for closed calls in types].
+    write_closed_call_bytecode ms@(ModSummary { ms_location = loc, ms_hspp_opts = dflags })
+      | isJust (bytecodeDir dflags) = return ms
+      | otherwise = do
+          let bc_file = unsafeEncodeUtf $
+                unsafeDecodeUtf (ml_obj_file_ospath loc) -<.> bytecodeSuf dflags
+          bc_date <- modificationTimeIfExists bc_file
+          return ms { ms_location = loc { ml_bytecode_file_ospath = bc_file }
+                    , ms_bytecode_date = bc_date }
 
     nocode_enable ms@(ModSummary { ms_hspp_opts = dflags }) =
       not (backendGeneratesCode (backend dflags)) &&
@@ -1590,6 +1608,10 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
       let !deps = queryReachable need_bc_set
       in \k -> deps (expectJust $ lookup_node k)
 
+    !query_closed =
+      let !deps = queryReachable need_closed_set
+      in \k -> deps (expectJust $ lookup_node k)
+
     -- The direct dependencies of modules which require object code
     need_obj_set =
 
@@ -1611,6 +1633,17 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
         , gopt Opt_UseBytecodeRatherThanObjects (ms_hspp_opts ms)
             || xopt LangExt.DependentTypes (ms_hspp_opts ms)
         ]
+
+    -- The direct dependencies of modules which make closed calls in types
+    need_closed_set =
+        [ (mkNodeKey m, RunStage)
+        | m@(ModuleNode _deps (ModuleNodeCompile ms)) <- nodes
+        , needsImportCodeNonBoot ms
+        , xopt LangExt.DependentTypes (ms_hspp_opts ms)
+        ]
+
+    needs_closed_call_code :: ModSummary -> Bool
+    needs_closed_call_code ms = query_closed (NodeKey_Module (msKey ms), CompileStage)
 
     needs_obj_set, needs_bc_set :: ModNodeKeyWithUid -> Bool
     needs_obj_set k = query_obj (NodeKey_Module k, CompileStage)
@@ -1669,19 +1702,31 @@ Closed evaluation loads with Opt_UseBytecodeRatherThanObjects (see
 GHC.Tc.Gen.ClosedEval). The loader otherwise takes the object linkable
 first and looks for a .dyn_o file, which can be left from an older build.
 
-GHC keeps this byte code in memory only, as for Template Haskell with
--fprefer-byte-code. So a new `ghc --make` session compiles these
-dependencies again, also when nothing changed ("Missing bytecode").
+Template Haskell with -fprefer-byte-code keeps this byte code in memory
+only. Then a new `ghc --make` session compiles the dependencies again,
+also when nothing changed ("Missing bytecode"). So when the backend writes
+files, a dependency of a closed call also gets -fwrite-byte-code, as the
+flag -fbyte-code-and-object-code implies, and the next session reads its
+.gbc file (need_closed_set). Under -fno-code, the backend writes no files,
+so GHC writes no .gbc file. It compiles the dependencies again in each
+session, as it did with temporary objects.
+
+NOTE: upstream -outputdir does not set -gbcdir. Without -gbcdir, GHC
+writes a .gbc file next to the source file. So write_closed_call_bytecode
+puts the .gbc file of a closed-call dependency next to its object file,
+and reads the date of that file again for the recompilation check. Other
+modules keep the upstream location.
 
 Cost, measured on dependent-base (22 DependentTypes modules) as the CPU
 time of the whole build, the minimum of three runs on a loaded machine,
 compared with the compiler that built no code for closed calls:
   * A clean build costs +7% at -O0, +21% at -O1 and +39% under -fno-code.
     Objects with -dynamic-too cost +1%, +43% and +67%.
-  * A rebuild with no change compiles 19 of the 22 modules again. It
-    takes 19 s at -O0, 31 s at -O1 and 25 s under -fno-code, against less
-    than 1 s before. With objects, only -fno-code compiled them again,
-    because its objects are temporary.
+  * A rebuild with no change compiles nothing at -O0 and -O1, because
+    GHC reads the .gbc files. Without them it compiled 19 of the 22
+    modules again (19 s at -O0 and 31 s at -O1). Under -fno-code it still
+    compiles those 19 modules again (25 s against less than 1 s before),
+    as it did with temporary objects.
 
 The trigger is the extension, as for Template Haskell: every non-boot
 module with DependentTypes, also when it makes no closed call. Only the

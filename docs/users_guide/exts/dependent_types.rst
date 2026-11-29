@@ -626,10 +626,12 @@ with ``pm Zero = Int``, because the call ``pm Zero`` stays opaque.
 A closed call runs the code of the module that defines the function. So in
 ``ghc --make``, GHC builds byte code for the home modules that a module with
 :extension:`DependentTypes` imports before it checks that module, as it does
-for :extension:`TemplateHaskell` with :ghc-flag:`-fprefer-byte-code`. GHC
-keeps this byte code in memory, so each ``ghc --make`` run compiles those
-modules again. Under :ghc-flag:`-fno-code`, GHC writes no object files for
-them.
+for :extension:`TemplateHaskell` with :ghc-flag:`-fprefer-byte-code`. When
+GHC writes object files, it also writes the byte code of those modules to
+``.gbc`` files next to their object files (or in :ghc-flag:`-gbcdir ⟨dir⟩`),
+as with :ghc-flag:`-fbyte-code-and-object-code`, so a later build does not
+compile them again. Under :ghc-flag:`-fno-code`, GHC writes no object or
+byte-code files for them.
 
 When rewrite rules are enabled (:ghc-flag:`-fenable-rewrite-rules`, implied by
 ``-O``), a rule can change the result of a call. GHC then uses the checked
