@@ -2443,6 +2443,13 @@ typelet_bind :: { LocatedA HsTypeLetBind }
                                                      PsErrUnexpectedQualifiedConstructor (unLoc $1)
                                                ; amsA' (sLL $1 $> (HsTypeLetBind Nothing
                                                    (fmap (`setRdrNameSpace` tcClsName) $1) (epTok $2) $3)) } }
+        -- See Note [Upper-case type let binders] in GHC.Hs.Type.
+        | qconid type_lambda_binders '=' ctype
+                                         {% do { unless (isUnqual (unLoc $1)) $
+                                                   addError $ mkPlainErrorMsgEnvelope (getLocA $1) $
+                                                     PsErrUnexpectedQualifiedConstructor (unLoc $1)
+                                               ; amsA' (sLL $1 $> (HsTypeLetSynBind
+                                                   (fmap (`setRdrNameSpace` tcClsName) $1) $2 (epTok $3) $4)) } }
         -- See Note [Parenthesised product patterns in type lets] in GHC.Hs.Type.
         | '(' qconid typelet_fields ')' '=' ctype
                                          {% do { checkTypeLetBinders (NE.toList $3)

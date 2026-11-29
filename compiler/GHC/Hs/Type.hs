@@ -607,6 +607,8 @@ data HsTypeLetBind
       (Maybe (LocatedN RdrName, TokDcolon, LHsKind GhcPs, EpToken ";"))
       (LocatedN RdrName) (EpToken "=") (LHsType GhcPs)
   | HsTypeLetPairBind HsTypeLetPair (EpToken "=") (LHsType GhcPs)
+  | HsTypeLetSynBind (LocatedN RdrName) [LHsTyVarBndr () GhcPs] (EpToken "=") (LHsType GhcPs)
+    -- ^ A synonym with parameters. See Note [Upper-case type let binders].
   | HsTypeLetProductBind (EpToken "(", EpToken ")") (LocatedN RdrName) (NonEmpty HsTypeLetPat)
                         (EpToken "=") (LHsType GhcPs)
 
@@ -655,6 +657,7 @@ typeLetSource source@(HsTypeLet (let_kw, _) _ Nothing binds _)
   where
     is_pattern (L _ HsTypeLetPairBind{}) = True
     is_pattern (L _ HsTypeLetProductBind{}) = True
+    is_pattern (L _ HsTypeLetSynBind{}) = True
     is_pattern _ = False
 typeLetSource _ = Nothing
 
@@ -678,6 +681,8 @@ splitHsTypeLet :: NonEmpty (LocatedA HsTypeLetBind) -> LHsType GhcPs
 splitHsTypeLet (first :| binds) body = case unLoc first of
   HsTypeLetBind signature name _ rhs ->
     (name, ascribe signature rhs, rest)
+  HsTypeLetSynBind name params _ rhs ->
+    (name, L (getLoc rhs) (XHsType (HsTypeLambda noAnn params rhs)), rest)
   HsTypeLetProductBind _ con fields _ rhs ->
     (product_name, checked_rhs, foldr bind rest bindings)
     where
@@ -774,9 +779,13 @@ gives the binder the tcClsName name space and makes an ordinary HsTypeLetBind.
 Renaming and kind checking then use the rules for a lower-case binder.
 
 A simpletype with parameters, for example `let Pr a = Tuple2 a a in Pr Int`,
-is the draft's parameterised synonym. It is not implemented yet. See
-Note [Parenthesised product patterns in type lets] for the named product
-pattern, which needs parentheses.
+is the draft's parameterised synonym (HsTypeLetSynBind). splitHsTypeLet
+lowers it to a nullary binding of a type lambda, `let Pr = \a -> Tuple2 a a`.
+Its uses then follow the rules of type lambdas and reduce on application.
+Unlike a top-level synonym, a use with fewer arguments is accepted where the
+kind of a type lambda (an unmatchable arrow) is expected. The written form is
+kept for display. See Note [Parenthesised product patterns in type lets] for
+the named product pattern, which needs parentheses.
 -}
 
 {- Note [Parenthesised product patterns in type lets]
@@ -2010,6 +2019,8 @@ ppr_mono_ty (XHsType t) = case ghcPass @p of
               ++ [ppr v <+> equals <+> ppr_typelet_rhs rhs]
           binding (L _ (HsTypeLetPairBind pair_pat _ rhs)) =
             [pair pair_pat <+> equals <+> ppr_typelet_rhs rhs]
+          binding (L _ (HsTypeLetSynBind name params _ rhs)) =
+            [hsep (ppr name : map ppr params) <+> equals <+> ppr_typelet_rhs rhs]
           binding (L _ (HsTypeLetProductBind _ con fields _ rhs)) =
             [parens (hsep (ppr con : map field (NE.toList fields))) <+> equals <+> ppr_typelet_rhs rhs]
           pair (HsTypeLetPair _ left right) = parens (pprWithCommas field [left, right])

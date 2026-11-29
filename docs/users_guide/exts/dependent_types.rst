@@ -711,14 +711,17 @@ A local synonym can also have a lower-case name if it has no parameters, as in
 ``b`` refers to the synonym and does not quantify ``b``. A top-level
 ``type b = Int`` is an error.
 
-A type-level ``let`` can bind an upper-case name without parameters, as in
-``f :: let F = Int in F -> F``.
+A type-level ``let`` can bind an upper-case synonym, with or without
+parameters, as in ``f :: let F = Int in F -> F`` and
+``g :: let Pr a = Tuple2 a a in Pr Int -> Int``. A synonym with parameters is a
+type lambda (``let Pr = \a -> Tuple2 a a``), so it follows the rules of type
+lambdas.
 
 A type-level ``let`` can also match a promoted value against the sole
 constructor of a regular data type and bind its fields. Write this pattern in
-parentheses, as in ``let (Grid rows cols) = g in rows + cols``. The draft
-proposal reserves the text without parentheses for a synonym with
-parameters, which is not implemented yet.
+parentheses, as in ``let (Grid rows cols) = g in rows + cols``. Without the
+parentheses, the same text defines a synonym with parameters, as the draft
+proposal specifies.
 
 A ``where`` block of type declarations can follow a signature, a type
 synonym, a ``data`` or ``newtype`` declaration with ``=``, and a type

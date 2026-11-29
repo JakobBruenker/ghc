@@ -4330,6 +4330,9 @@ instance ExactPrint HsTypeLetBind where
         (,,,) <$> markAnnotated name <*> markEpUniToken colon <*> markAnnotated kind <*> markEpToken semi
   exact (HsTypeLetPairBind pair eq rhs) =
     HsTypeLetPairBind <$> markAnnotated pair <*> markEpToken eq <*> markAnnotated rhs
+  exact (HsTypeLetSynBind name params eq rhs) =
+    HsTypeLetSynBind <$> markAnnotated name <*> mapM markAnnotated params
+                     <*> markEpToken eq <*> markAnnotated rhs
   exact (HsTypeLetProductBind (open, close) con fields eq rhs) = do
     open' <- markEpToken open
     con' <- markAnnotated con
