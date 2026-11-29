@@ -662,7 +662,9 @@ partitionPhiCts = partitionWith to_either . toList
 -- | Adds new type-level constraints by calling out to the type-checker via
 -- 'tyOracle'.
 addTyCts :: Nabla -> Bag PredType -> MaybeT DsM Nabla
-addTyCts nabla0 new_ty_cs0 = do
+addTyCts nabla0 new_ty_cs0
+  | isEmptyBag new_ty_cs0 = pure nabla0
+  | otherwise = do
   (nabla@MkNabla{ nabla_ty_st = ty_st }, new_ty_cs) <- lift (prepareRetainedTyCts nabla0 new_ty_cs0)
   ty_st' <- MaybeT (tyOracle ty_st new_ty_cs)
   pure nabla{ nabla_ty_st = ty_st' }
@@ -2368,6 +2370,7 @@ generateInhabitingPatterns mode (x:xs) n nabla
 generateForScrutinee :: GenerateInhabitingPatternsMode -> Id -> [Id] -> Int -> Nabla -> DsM [Nabla]
 generateForScrutinee mode x xs n nabla = do
   tracePm "generateInhabitingPatterns" (ppr mode <+> ppr n <+> ppr (x:xs) $$ ppr nabla)
+  dependent <- xopt LangExt.DependentTypes <$> getDynFlags
   let VI{ vi_pos = pos, vi_neg = neg } = lookupVarInfo (nabla_tm_st nabla) x
   case pos of
     _:_ -> do
@@ -2391,7 +2394,7 @@ generateForScrutinee mode x xs n nabla = do
       -- Also split a retained Id that a later equality argument mentions.
       -- See Note [Retained equalities in uncovered patterns].
       | not (isEmptyPmAltConSet neg) || mode == CaseSplitTopLevel
-        || (any (mentioned_by_evidence . idType) xs && isRetainedId x)
+        || (dependent && any (mentioned_by_evidence . idType) xs && isRetainedId x)
       -> try_instantiate x xs n nabla
       -- Else don't do a case split on this var, just print a wildcard.
       -- But try splitting for the remaining vars, of course
