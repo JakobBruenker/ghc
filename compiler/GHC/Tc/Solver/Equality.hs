@@ -3946,7 +3946,10 @@ A match on Refl can give an equality between two rigid runtime indices.
 They cannot be canonical substitution keys. The equality stays inert.
 Use its evidence to prove a Wanted involving a closed family. If both
 sides have the same head, prove every argument equal. This is forward
-congruence, even for a non-injective family.
+congruence, even for a non-injective family. It also holds for the
+family of a source table, such as `T:isZ x ~ T:isZ c` with a Given
+`c ~ x`. The lifting step in the next paragraph still applies only to
+ordinary closed families.
 
 A Given can also fix an argument to a promoted constructor. Lift that
 Given through the family, then reduce the family axioms. Exclude targets
@@ -3969,7 +3972,7 @@ tryRetainedFamilyEquality
   -> TcS (Maybe (Coercion, [(TyCon, [TcType])], [(Name, [SourceProofRule])]))
 tryRetainedFamilyEquality ev lhs rhs
   | isWanted ev
-  , isJust left || isJust right || hasOpaqueIndex lhs || hasOpaqueIndex rhs
+  , isJust (congruent lhs) || isJust (congruent rhs) || hasOpaqueIndex lhs || hasOpaqueIndex rhs
   = do { binders <- getNativeBinderScope
        ; mode <- getTcSMode
        ; if not (isEmptyVarSet binders) || tcsmGivenOnly mode
@@ -4005,9 +4008,16 @@ tryRetainedFamilyEquality ev lhs rhs
       | isGenerativeTyCon tc Nominal = any hasOpaqueIndex args
     hasOpaqueIndex _ = False
 
+    -- Forward congruence also holds for a source table.
+    -- See Note [Nominal Givens for retained family arguments].
+    congruent ty = family ty <|> sourceHead ty
+    sourceHead (TyConApp tc args)
+      | saturatedSourceHead tc args, any isOpaqueTermIndex args = Just (tc, args)
+    sourceHead _ = Nothing
+
     sameFamily irreds = do
-      (tc, args) <- left
-      (other, targets) <- right
+      (tc, args) <- congruent lhs
+      (other, targets) <- congruent rhs
       guard (tc == other)
       results <- zipWithM (endpointProof irreds) args targets
       let (proofs, uses) = unzip results
