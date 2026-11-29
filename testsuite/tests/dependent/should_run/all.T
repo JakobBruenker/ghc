@@ -378,3 +378,5 @@ test('NativeClosedCallPartialTable',
      [req_interp, req_rts_linker, only_ways(['normal']),
       extra_files(['NativeClosedCallPartialTableProv.hs'])],
      multimod_compile_and_run, ['NativeClosedCallPartialTable', ''])
+test('NativeLargeElimPartialExport', extra_files(['NativeLargeElimPartialExportProv.hs']),
+     multimod_compile_and_run, ['NativeLargeElimPartialExport', ''])

@@ -408,6 +408,12 @@ evaluation, and the result applies them. For example, with
 ``applyN Succ Zero`` reduces to ``Succ Zero``, and ``flip f2 Zero Zero`` reduces
 to the call ``f2 Zero Zero``.
 
+The export list of a large elimination decides whether importers can reduce
+it. When a module exports ``valPred``, importers reduce ``valPred`` calls, also
+when the module exports ``Val`` without its constructors, or when an equation
+names a type that the module does not export. An equation that calls another
+local large elimination needs that function in the export list too.
+
 Nonrecursive local ``let`` and ``where`` bindings in the static subset unfold
 their definitions in dependent types while keeping lazy runtime sharing. This
 includes checked arithmetic, constructors, and unary function compositions.

@@ -3863,8 +3863,9 @@ checkLocalRetainedWitnessExports env owners = do
         | SourceTableId _ _ NominalSourceTable <- idDetails owner, isLargeElimTable table
         , let name = idName owner; exposed = table `elementOfUniqSet` exported_tycons
         , name `elemNameSet` exported || exposed ->
-            case unexportedLargeElimTypes env exported table of
-              pair : _ -> emit name name Nothing (detailFor pair)
+            -- See Note [Export lists and large-elimination tables].
+            case unexportedLargeElimCallees env exported table of
+              callee : _ -> emit name name Nothing ("Export " ++ occNameString (nameOccName callee))
               [] | exposed, not (name `elemNameSet` exported) -> emit name name Nothing ("Export " ++ occNameString (nameOccName name))
               [] -> pure ()
         | SourceTableId _ _ NominalSourceTable <- idDetails owner, not (isLargeElimTable table)
@@ -3947,29 +3948,38 @@ isLargeElimTable :: TyCon -> Bool
 isLargeElimTable table =
   hasSourceTableAxiom False (const True) table && isLargeElimResultKind (tyConResKind table)
 
-unexportedLargeElimTypes :: TcGblEnv -> NameSet -> TyCon -> [(Name, Bool)]
-unexportedLargeElimTypes env exported table =
-    map (, True) (sortBy stableNameCmp hidden_domains) ++ map (, False) (sortBy stableNameCmp hidden_rhs_types)
+{- Note [Export lists and large-elimination tables]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An exported large elimination publishes its table, also when its domain
+type exports only some constructors, or none, and also when an equation
+names a type that the module does not export. Eisenberg's thesis (section
+4.4.6, "Import and export lists") lets the export list of a function decide
+whether its body is visible. In Agda, `private` changes only the scope of
+a name. GHC Proposal #378 does not cover this case. So an importer reduces
+`tf MkT` when the provider exports `T (MkT)` and hides `Hidden`. A hidden
+constructor can then appear in a normal form or an error message.
+
+A callee table is different. The interface contains the table of an
+exported function only, so a published equation must not call the table
+of a function that the module does not export. unexportedLargeElimCallees
+lists these callees.
+-}
+
+-- | The functions whose tables a large elimination calls, but which the
+-- module does not export.
+-- See Note [Export lists and large-elimination tables].
+unexportedLargeElimCallees :: TcGblEnv -> NameSet -> TyCon -> [Name]
+unexportedLargeElimCallees env exported table = sortBy stableNameCmp hidden_callees
   where
     tables = sourceTableWithCallees table
     is_local name = nameModule_maybe name == Just (tcg_semantic_mod env)
-    lhs_tys t = tyConKind t : [ty | ax <- maybeToList (closedFamilyTyConCoAxiom_maybe t)
-                                  , br <- fromBranches (coAxiomBranches ax)
-                                  , ty <- coAxBranchLHS br ++ map tyVarKind (coAxBranchTyVars br)]
-    domain_tcs = [parent | tc <- nonDetEltsUniqSet (tyConsOfTypes (concatMap lhs_tys tables)) ++ tablePromotedParents False tables
-                         , let parent = maybe tc dataConTyCon (isPromotedDataCon_maybe tc), isAlgTyCon parent]
-    hidden_domains = [tyConName tc | tc <- nonDetEltsUniqSet (mkUniqSet domain_tcs)
-                                   , is_local (tyConName tc), not (publicCaseType env exported (const False) tc)]
     all_rhs_tys = [coAxBranchRHS br | t <- tables, ax <- maybeToList (closedFamilyTyConCoAxiom_maybe t), br <- fromBranches (coAxiomBranches ax)]
     raw_rhs_tcs = [tc | tc <- nonDetEltsUniqSet (tyConsOfTypes all_rhs_tys), isNothing (isPromotedDataCon_maybe tc), tc `notElem` tables]
-    rhs_tcs = [tc | tc <- raw_rhs_tcs, isNothing (sourceTableTermOcc (nameOccName (tyConName tc)))]
     callee_owners = [ mkVarOcc (occNameString o)
                     | c <- drop 1 tables ++ raw_rhs_tcs
                     , is_local (tyConName c), Just o <- [sourceTableTermOcc (nameOccName (tyConName c))] ]
     hidden_callees = [idName v | v <- typeEnvIds (tcg_type_env env), is_local (idName v)
                                , nameOccName (idName v) `elem` callee_owners, not (idName v `elemNameSet` exported)]
-    hidden_rhs_types = [tyConName tc | tc <- nonDetEltsUniqSet (mkUniqSet rhs_tcs)
-                                     , is_local (tyConName tc), not (tyConName tc `elemNameSet` exported)] ++ hidden_callees
 
 exportedLargeElimInterfaceTypes :: NameSet -> TypeEnv -> [Type]
 exportedLargeElimInterfaceTypes exported = concatMap entity_types . typeEnvElts
@@ -4265,7 +4275,8 @@ certifyEmbSpec strict final_exports env lookup_callee emb_callees (EmbSpec fun a
                 Nothing ->
                   makeSourceFamily (varName fun) fam_binders res_kind real_brs
               let exported = availsToNameSet (tcg_exports env)
-              if final_exports && (not (idName fun `elemNameSet` exported) || not (null (unexportedLargeElimTypes env exported table)))
+              -- See Note [Export lists and large-elimination tables].
+              if final_exports && (not (idName fun `elemNameSet` exported) || not (null (unexportedLargeElimCallees env exported table)))
                 then pure Nothing else pure (Just (setIdType fun ty, table))
             _ -> pure Nothing
   where

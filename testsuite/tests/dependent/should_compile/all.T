@@ -183,8 +183,6 @@ test('NativeClosedBatchNestedField', [req_interp, req_rts_linker, only_ways(['no
 test('NativeClosedBatchUnsupportedField', [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['../should_run/ExistentialVec.hs', '../should_run/IndexedVec.hs', '../should_run/WitnessedBatch.hs', '../should_run/RectangularTable.hs', '../should_fail_extracted/NativeClosedBatchWrongWitnessLib.hs'])], multimod_compile, ['NativeClosedBatchUnsupportedField', '-v0 ' + config.ghc_th_way_flags])
 test('NativeClosedComputedPairRepeatPartial', [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['../should_run/ComputedPair.hs'])], multimod_compile, ['NativeClosedComputedPairRepeatPartial', '-v0 -fomit-interface-pragmas -fno-write-if-simplified-core -fenable-rewrite-rules -Wno-inline-rule-shadowing ' + config.ghc_th_way_flags])
 test('NativeGadtImplicitSourcePartialFail', normal, compile, [''])
-test('NativeLargeElimHiddenConsCli', extra_files(['../should_fail_extracted/NativeLargeElimHiddenConsCli_Prov.hs']), multimod_compile, ['NativeLargeElimHiddenConsCli', '-v0'])
-test('NativeLargeElimHiddenRhsCli', extra_files(['../should_fail_extracted/NativeLargeElimHiddenRhsCli_Prov.hs']), multimod_compile, ['NativeLargeElimHiddenRhsCli', '-v0'])
 test('NativeLocalBooleanResultStagingFail', normal, compile, [''])
 test('NativeLocalOpenStrict', normal, compile, [''])
 test('NativeLocalOpenTermCycle', normal, compile, [''])
@@ -202,3 +200,12 @@ test('NativeOpaqueUncertifiedCalls', normal, compile, ['-O2 -dcore-lint'])
 test('NativeOpenTypeOperands', normal, compile, ['-dcore-lint'])
 test('NativeClosedCallBootRule', [req_interp, only_ways(['normal'])],
      compile, ['-O1 -package containers ' + config.ghc_th_way_flags])
+# An exported large elimination publishes its table, whatever the export
+# list says about its types. See Note [Export lists and large-elimination tables].
+test('NativeLargeElimHiddenConsRec', normal, compile, [''])
+test('NativeLargeElimHiddenConsCli', extra_files(['NativeLargeElimHiddenConsCli_Prov.hs']), multimod_compile, ['NativeLargeElimHiddenConsCli', '-v0'])
+test('NativeLargeElimSameModHiddenCons', normal, compile, [''])
+test('NativeLargeElimHiddenRhsCli', extra_files(['NativeLargeElimHiddenRhsCli_Prov.hs']), multimod_compile, ['NativeLargeElimHiddenRhsCli', '-v0'])
+test('NativeLargeElimHiddenClosRec', normal, compile, [''])
+test('NativeMutualLargeElimUnexportedRhs', normal, compile, [''])
+test('NativeLargeElimHiddenRhsRec', req_th, compile, [''])
