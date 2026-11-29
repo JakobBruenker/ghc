@@ -173,8 +173,7 @@ Scope-indexed functions outside inline-closure chains share `compileIndexedCore`
      and so on. The tree is finite, so a chain in which each call makes a
      scrutinised parameter smaller is finite. This is a lexicographic order
      along the decision tree; compare the size-change argument in
-     Note [Size-change termination for nominal source tables] in
-     GHC.Tc.Gen.SourceTable.
+     Note [Size-change termination] in GHC.Tc.Gen.SizeChange.
 -}
 
 type BindEnv = VarEnv CoreExpr
