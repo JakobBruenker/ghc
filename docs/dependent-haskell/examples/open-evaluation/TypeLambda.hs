@@ -3,9 +3,9 @@
 -- | Apply a type lambda to a list of type constructors.
 module TypeLambda
   ( L, Captured, Shadowed, WithError, Prefixes, ScopedRow, Mixed, Held, CaseShadow, Rebuild
-  , Fields(..), CheckedRow(..), Map, Columns, Optional, withErrors, IndexedTag(..), IndexedCase, IndexedCaseInferred
-  , withScopedErrors, taggedCell, RankedReader, rankedReader, rankedReaderAt
-  , roadmap, partial, optionalColumns, sameColumnReader, prefixes, mixed, indexedFields
+  , Fields(..), CheckedRow(..), Map, Columns, Optional, withErrors (..), IndexedTag(..), IndexedCase, IndexedCaseInferred
+  , withScopedErrors (..), taggedCell (..), RankedReader, rankedReader (..), rankedReaderAt (..)
+  , roadmap (..), partial (..), optionalColumns (..), sameColumnReader (..), prefixes (..), mixed (..), indexedFields (..)
   ) where
 
 import Data.Kind (Type)

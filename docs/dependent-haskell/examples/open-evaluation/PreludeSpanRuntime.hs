@@ -1,6 +1,6 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, TypeApplications #-}
 {-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
-module PreludeSpanRuntime (showSpan) where
+module PreludeSpanRuntime (showSpan (..)) where
 
 import Data.Proxy (Proxy(..))
 import PreludeFilterAppendRuntime (decisionsForNot)

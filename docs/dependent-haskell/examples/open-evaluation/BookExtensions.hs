@@ -6,37 +6,37 @@
 -- dependent OverloadedRecordDot, T2T operator sections, GHC.Exists combinators,
 -- linear foreach binders, absurd foreach branch refutation, and local type synonyms.
 module BookExtensions
-  ( inlConsVec
+  ( inlConsVec (..)
   , IsAsciiA
   , FstUnboxed
   , SwapUnboxed
-  , primCharRefl
-  , unboxedSwapRefl
-  , fibClosed
-  , sameModuleFibProof
+  , primCharRefl (..)
+  , unboxedSwapRefl (..)
+  , fibClosed (..)
+  , sameModuleFibProof (..)
   , HasItem
   , ItemOf
-  , standaloneItemProof
+  , standaloneItemProof (..)
   , Gate (..)
   , SubGate (..)
   , GateTag (..)
-  , tagGate
-  , subGateTag
-  , observeSubGate
-  , describeType
-  , readCellsViaDot
-  , checkDependentDot
+  , tagGate (..)
+  , subGateTag (..)
+  , observeSubGate (..)
+  , describeType (..)
+  , readCellsViaDot (..)
+  , checkDependentDot (..)
   , (+.)
-  , congAt
-  , congRightPlus
-  , congRightCons
-  , upperExistsVec
+  , congAt (..)
+  , congRightPlus (..)
+  , congRightCons (..)
+  , upperExistsVec (..)
   , SingBool (..)
-  , linearSingBool
-  , dupInTypeLinear
-  , zipEqualVec
-  , checkLinearAndRefute
-  , localTypeSynCheck
+  , linearSingBool (..)
+  , dupInTypeLinear (..)
+  , zipEqualVec (..)
+  , checkLinearAndRefute (..)
+  , localTypeSynCheck (..)
   ) where
 
 import Data.Char (toUpper)

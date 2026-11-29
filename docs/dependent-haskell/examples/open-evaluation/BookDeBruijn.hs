@@ -4,7 +4,7 @@
 -- | Typed terms and substitution from the PLFH DeBruijn chapter.
 -- Adapted from PLFA / PLFH under CC BY 4.0.
 module BookDeBruijn (Ty(..), Ctx(..), Lookup(..), Term(..), Value(..),
-                     ext, rename, weakenLookup, exts, subst, substSingle, substDouble) where
+                     ext (..), rename (..), weakenLookup (..), exts (..), subst (..), substSingle (..), substDouble (..)) where
 
 import Data.Kind (Type)
 

@@ -1,7 +1,7 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, TypeOperators, UndecidableInstances #-}
 
 -- | Partition a vector and preserve its total length.
-module ConservedPartition (Split, partitionVec, Branch, branchContents) where
+module ConservedPartition (Split, partitionVec (..), Branch, branchContents (..)) where
 
 import Data.Type.Equality ((:~:)(Refl))
 import GHC.Sigma (Sigma(Pair))

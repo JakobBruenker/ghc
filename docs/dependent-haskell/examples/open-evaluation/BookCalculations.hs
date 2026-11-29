@@ -1,7 +1,7 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns #-}
 
 -- | Two computations from the Lists and Denotational chapters of PLFA.
-module BookCalculations (downFrom, lengthDownFrom, Value(..), dom, domJoin) where
+module BookCalculations (downFrom (..), lengthDownFrom (..), Value(..), dom (..), domJoin (..)) where
 
 import Data.List.Dependent (size)
 import Data.Nat.Dependent (Nat(..))

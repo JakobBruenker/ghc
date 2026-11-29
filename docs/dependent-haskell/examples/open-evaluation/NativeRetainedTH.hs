@@ -1,7 +1,7 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, TemplateHaskell #-}
 -- | Select a result type with a retained signature from a quote.
 module NativeRetainedTH
-  (Select, quoted, quotedCase, render, renderCase, renderMaybeCase, renderMaybeField, renderNestedMaybe) where
+  (Select, quoted (..), quotedCase (..), render (..), renderCase (..), renderMaybeCase (..), renderMaybeField (..), renderNestedMaybe (..)) where
 
 import Data.Proxy (Proxy(..))
 

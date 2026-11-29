@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
 -- | The fixed-point reduction from the PLFH Lambda chapter.
-module BookLambdaUnfold (Term(..), substTerm, Step(..), unwrapVariable) where
+module BookLambdaUnfold (Term(..), substTerm (..), Step(..), unwrapVariable (..)) where
 
 import Data.Nat.Dependent (Nat(..))
 

@@ -1,5 +1,5 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, TypeFamilies, TypeOperators #-}
-module PackageEquality (sameRetained) where
+module PackageEquality (sameRetained (..)) where
 
 import Data.Type.Equality ((:~:)(Refl))
 import ForgetWitness (Flag, Retained)

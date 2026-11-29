@@ -5,31 +5,31 @@
 -- and dependent-base list/foldr/matchability laws.
 module BookProposal378
   ( SumTwo
-  , peanoToInt
-  , plusAssocProd
-  , sumTwoFirst
-  , infixForEachArg
+  , peanoToInt (..)
+  , plusAssocProd (..)
+  , sumTwoFirst (..)
+  , infixForEachArg (..)
   , LeibnizU
-  , leibnizUSym
-  , leibnizUToEq
+  , leibnizUSym (..)
+  , leibnizUToEq (..)
   , Fin (..)
   , UTerm (..)
   , UCtx (..)
-  , plug
-  , extU
-  , renameU
-  , extsU
-  , substU
-  , substSingleU
-  , sameModulePlugBeta
-  , plugCong
-  , inlineHoleCong
+  , plug (..)
+  , extU (..)
+  , renameU (..)
+  , extsU (..)
+  , substU (..)
+  , substSingleU (..)
+  , sameModulePlugBeta (..)
+  , plugCong (..)
+  , inlineHoleCong (..)
   , Val (..)
-  , valPred
-  , applyValPred
-  , addUnder
-  , zipMapLaw
-  , checkFoldrAndMatchability
+  , valPred (..)
+  , applyValPred (..)
+  , addUnder (..)
+  , zipMapLaw (..)
+  , checkFoldrAndMatchability (..)
   ) where
 
 import Data.Kind (Type)

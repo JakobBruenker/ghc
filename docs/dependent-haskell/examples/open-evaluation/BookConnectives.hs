@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, GADTs, TypeOperators #-}
 -- | Isomorphisms for commutativity of sums and products in PLFH.
-module BookConnectives (sumComm, prodComm) where
+module BookConnectives (sumComm (..), prodComm (..)) where
 
 import BookIsomorphism (Iso(..))
 import Data.Type.Equality ((:~:)(Refl))

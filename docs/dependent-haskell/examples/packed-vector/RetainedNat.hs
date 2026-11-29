@@ -1,6 +1,6 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, RankNTypes #-}
 -- | Eliminate a package at its stored natural index.
-module RetainedNat (Retained(..), withRetained, constantPackage) where
+module RetainedNat (Retained(..), withRetained (..), constantPackage (..)) where
 
 import Data.Functor.Const (Const(..))
 import Data.Kind (Type)

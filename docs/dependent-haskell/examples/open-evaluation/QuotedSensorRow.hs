@@ -1,7 +1,7 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, TemplateHaskell, TypeFamilies #-}
 
 -- | A named sensor has an integer reading. A missing sensor has no reading.
-module QuotedSensorRow (readings) where
+module QuotedSensorRow (readings (..)) where
 
 import GHC.TypeLits (Symbol)
 import TypeLambda (Fields(..), Map)

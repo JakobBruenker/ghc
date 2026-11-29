@@ -1,5 +1,5 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, KindSignatures, ScopedTypeVariables #-}
-module OpenSource (x, y, z, implicitlyBound, explicitlyBound, first, second, repeated, routedFirst, routedSecond, tupleFirst, tupleSecond, workerFirst, ignoresRigidPair) where
+module OpenSource (x (..), y (..), z (..), implicitlyBound (..), explicitlyBound (..), first (..), second (..), repeated (..), routedFirst (..), routedSecond (..), tupleFirst (..), tupleSecond (..), workerFirst (..), ignoresRigidPair (..)) where
 
 import Data.Kind (Type)
 import Data.Proxy (Proxy(..))

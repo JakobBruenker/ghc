@@ -3,8 +3,8 @@
 -- | Bind an intermediate result in a type synonym.
 module TypeLet (F, Shadow, Reuse, Outer, Nested, CaptureBeforeShadow, CaseResult, Frame,
                 DimensionSum, Dimensions(..), ProductDimensionSum, UnknownDepth,
-                DimensionWithOverride, defaultWidth,
-                frameRow, frameToList, frameValues, roadmap) where
+                DimensionWithOverride, defaultWidth (..),
+                frameRow (..), frameToList (..), frameValues (..), roadmap (..)) where
 import Data.Proxy (Proxy(..))
 import Data.Type.Equality ((:~:)(Refl))
 import qualified GHC.TypeNats as TypeNats

@@ -8,16 +8,16 @@
 -- | Source package with an actual runtime function field.
 module FunctionPackageLibrary (
     FunctionPack (..),
-    buildPack,
-    lazyPack,
-    repackFunction,
-    ignoreFunction,
-    inputLength,
-    inspectFunction,
-    payloadOnly,
-    headOnly,
-    pairPayloads,
-    guardedIgnore,
+    buildPack (..),
+    lazyPack (..),
+    repackFunction (..),
+    ignoreFunction (..),
+    inputLength (..),
+    inspectFunction (..),
+    payloadOnly (..),
+    headOnly (..),
+    pairPayloads (..),
+    guardedIgnore (..),
 ) where
 
 import PackedVecLibrary

@@ -1,6 +1,6 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, ScopedTypeVariables #-}
 {-# LANGUAGE TypeFamilies, TypeOperators, UndecidableInstances #-}
-module TypeLambdaSchema (forwardRowSchema, forwardSchemaTransformer) where
+module TypeLambdaSchema (forwardRowSchema (..), forwardSchemaTransformer (..)) where
 
 import Data.Kind (Type)
 import Data.Proxy (Proxy)

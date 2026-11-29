@@ -1,6 +1,6 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, TypeOperators #-}
 -- | An isomorphism whose two functions appear in its proof fields.
-module BookIsomorphism (Iso(..), Bit(..), sample) where
+module BookIsomorphism (Iso(..), Bit(..), sample (..)) where
 
 import Data.Type.Equality ((:~:)(Refl))
 

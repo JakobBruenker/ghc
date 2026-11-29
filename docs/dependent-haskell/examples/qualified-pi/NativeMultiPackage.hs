@@ -8,14 +8,14 @@
 module NativeMultiPackage (
     Availability (..),
     ReverseAvailability (..),
-    makeAvailable,
-    makeReverse,
-    lazyAvailable,
-    cyclicAvailable,
-    toPacked,
-    toPackedReverse,
-    guardedRows,
-    firstAvailable,
+    makeAvailable (..),
+    makeReverse (..),
+    lazyAvailable (..),
+    cyclicAvailable (..),
+    toPacked (..),
+    toPackedReverse (..),
+    guardedRows (..),
+    firstAvailable (..),
 ) where
 
 import PackedVecLibrary

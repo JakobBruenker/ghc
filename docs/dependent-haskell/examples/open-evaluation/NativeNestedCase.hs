@@ -5,14 +5,14 @@ module NativeNestedCase
   , PickFlipped, DiscardConstant, CaptureFlipped, WrittenFirst
   , AliasFirst, MixedAlias, ArrowDomain, ArrowResult
   , LinearArrowDomain, MultiplicityArrowDomain
-  , CaseFlag(..), ForallResult, ForallRepResult, forallResult
+  , CaseFlag(..), ForallResult, ForallRepResult, forallResult (..)
   , FamilyGate(..), FamilyGatePick, WrittenGatePick, HiddenGatePick, ApartGatePick
   , DependentFieldGate(..), DependentFieldPick
   , IndexedFieldBox(..), IndexedFieldPayload(..), IndexedFieldPick, IndexedFieldOrder
   , RefinedGate(..), RefinedLeaf(..), RefinedBranchPick
   , PlainCaseField(..), CaseField(..), ShadowedCaseField(..)
   , RankedCaseField(..), OrderedRankedCaseField(..), CapturedKindCaseField(..)
-  , RetainedCaseField(..), retainedCaseField, NegatedCaseField(..), negatedCaseField
+  , RetainedCaseField(..), retainedCaseField (..), NegatedCaseField(..), negatedCaseField (..)
   , OpenCaseGate(..), OpenCaseIndex, OpenIndexPick, OpenIndexAtOrdering
   , ScopedOpenIndex
   ) where

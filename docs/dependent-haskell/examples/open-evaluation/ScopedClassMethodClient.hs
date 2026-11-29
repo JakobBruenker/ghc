@@ -1,5 +1,5 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, ScopedTypeVariables #-}
-module ScopedClassMethodClient (twoDictionaries, ordinaryChoices) where
+module ScopedClassMethodClient (twoDictionaries (..), ordinaryChoices (..)) where
 
 import ScopedClassMethod
 import OrdinaryScopedChoice (readChoice)

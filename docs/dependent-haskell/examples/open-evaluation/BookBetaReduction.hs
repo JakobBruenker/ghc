@@ -1,9 +1,9 @@
 {-# LANGUAGE AllowAmbiguousTypes, DataKinds, DependentTypes, ListTuplePuns, EmptyCase, GADTs, PolyKinds #-}
 {-# LANGUAGE Modifiers, RankNTypes, StandaloneKindSignatures, TypeAbstractions, TypeApplications, TypeOperators #-}
 -- | Progress and capture-avoiding beta reduction for the PLFH DeBruijn terms.
-module BookBetaReduction (Step(..), Progress(..), progress, progressExamples,
-                          captureAvoided, freeIndexAfterBeta, replacementOrder,
-                          weakenUnderLambda, substUnderLambda, weakenSubstUnderLambda) where
+module BookBetaReduction (Step(..), Progress(..), progress (..), progressExamples (..),
+                          captureAvoided (..), freeIndexAfterBeta (..), replacementOrder (..),
+                          weakenUnderLambda (..), substUnderLambda (..), weakenSubstUnderLambda (..)) where
 
 import BookDeBruijn
 import Data.Kind (Type)

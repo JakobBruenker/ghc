@@ -2,7 +2,7 @@
 {-# LANGUAGE ScopedTypeVariables, TypeApplications, TypeOperators #-}
 {-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
 module PreludeTakeWhile
-    ( Prefix, Enabled, PrefixStep(..), RuntimePrefix(..), observePrefix, prefixObservation ) where
+    ( Prefix, Enabled, PrefixStep(..), RuntimePrefix(..), observePrefix (..), prefixObservation (..) ) where
 
 import Data.Type.Equality ((:~:)(Refl))
 import GHC.Exts (U)

@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, GADTs, PolyKinds, RankNTypes #-}
 -- | Store a witness and a payload indexed by that witness.
-module DependentPair (DPair(..), Consumer, first, withPair) where
+module DependentPair (DPair(..), Consumer, first (..), withPair (..)) where
 
 import Data.Kind (Type)
 

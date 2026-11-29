@@ -1,16 +1,16 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, ExplicitForAll, PolyKinds, RankNTypes, TypeFamilies #-}
 -- | Select a type from the constructor of a type-level scrutinee.
 module NativeCase
-  ( F, ByType, ElementOrSelf, Field, Same, Capture, Braces, roadmap
+  ( F, ByType, ElementOrSelf, Field, Same, Capture, Braces, roadmap (..)
   , PayloadKind, Fixed, Captured, Retain, PatternShadow, ScrutineeShadow, NestedScope
   , Paired, InferredCapture, ContextKind, SeparateKinds
   , NestedLetCase, NestedLetShadow, NestedLetKind
   , TupleKindLet, AliasTupleKindLet, NestedTupleKindLet, PolyNestedTupleKindLet
   , AscribedCaseKind, SignedCaseRhs
   , CaseRhsAliasKind, CaseBodyAliasKind
-  , caseIdentity, nestedCaseIdentity, retainedPick, renderRetainedPick, retainedKeep
-  , retainedMaybePick, retainedMaybeField, retainedNestedMaybe, retainedDoubleNot, renderRetainedDoubleNot
-  , retainedPermission
+  , caseIdentity (..), nestedCaseIdentity (..), retainedPick (..), renderRetainedPick (..), retainedKeep (..)
+  , retainedMaybePick (..), retainedMaybeField (..), retainedNestedMaybe (..), retainedDoubleNot (..), renderRetainedDoubleNot (..)
+  , retainedPermission (..)
   ) where
 
 import Data.Kind (Type)

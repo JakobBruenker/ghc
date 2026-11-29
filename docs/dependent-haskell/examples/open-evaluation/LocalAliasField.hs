@@ -1,5 +1,5 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, LambdaCase #-}
-module LocalAliasField (AliasField(..), aliasField) where
+module LocalAliasField (AliasField(..), aliasField (..)) where
 
 type WorkerArgument a = a
 

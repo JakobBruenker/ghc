@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, StandaloneKindSignatures, TypeFamilies #-}
-module IndependentFamily (Payload, result) where
+module IndependentFamily (Payload, result (..)) where
 
 import Data.Kind (Type)
 

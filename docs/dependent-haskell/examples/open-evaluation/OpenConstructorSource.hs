@@ -1,7 +1,7 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns #-}
 {-# LANGUAGE DataKinds #-}
 
-module OpenConstructorSource (left, right, nested) where
+module OpenConstructorSource (left (..), right (..), nested (..)) where
 
 import qualified OpenConstructorWorker as W
 

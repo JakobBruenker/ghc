@@ -1,7 +1,7 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, ExplicitForAll, GADTs, ScopedTypeVariables, TypeFamilies, UndecidableInstances #-}
 
 -- | Store vectors of different lengths behind one record type.
-module StoredVector (ListVector, VectorResult, Batch(..), singleton, cells, Wrapped(..), wrapVector, wrappedContents, gadtLength, nestedObservation, viewSelection) where
+module StoredVector (ListVector, VectorResult, Batch(..), singleton (..), cells (..), Wrapped(..), wrapVector (..), wrappedContents (..), gadtLength (..), nestedObservation (..), viewSelection (..)) where
 
 import GHC.Sigma (Sigma(Pair))
 import GHC.Sigma.Projection (second)

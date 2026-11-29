@@ -1,5 +1,5 @@
 {-# LANGUAGE DataKinds, GADTs, DependentTypes, ListTuplePuns, TypeOperators #-}
-module RetainedFamilyTuple (readPair, RefinedInput, readRefinement) where
+module RetainedFamilyTuple (readPair (..), RefinedInput, readRefinement (..)) where
 
 import Data.Type.Equality ((:~:)(Refl))
 import FamilyTuple (Tuple(Tup2), C(Refines))

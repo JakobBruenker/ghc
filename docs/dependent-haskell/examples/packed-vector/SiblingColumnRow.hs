@@ -1,6 +1,6 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, TypeFamilies #-}
 
-module SiblingColumnRow (packRow) where
+module SiblingColumnRow (packRow (..)) where
 
 import PackedVecLibrary (Vec)
 import SiblingColumns (Columns, flags, letters, size)

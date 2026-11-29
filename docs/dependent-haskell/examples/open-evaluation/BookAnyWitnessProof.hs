@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
-module BookAnyWitnessProof (Evidence(..), packHeadPreservesProof, decodeThere, membershipRoundTrip) where
+module BookAnyWitnessProof (Evidence(..), packHeadPreservesProof (..), decodeThere (..), membershipRoundTrip (..)) where
 
 import Data.Type.Equality.Dependent ((:~:)(Refl), rewrite)
 import GHC.Types (List)

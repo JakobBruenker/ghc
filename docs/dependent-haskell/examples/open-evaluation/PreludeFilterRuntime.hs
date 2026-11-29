@@ -1,10 +1,10 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, Modifiers #-}
 {-# LANGUAGE RankNTypes, RequiredTypeArguments, ScopedTypeVariables, TypeApplications #-}
 module PreludeFilterRuntime
-    ( BooleanResult(..), booleanResult, decideBy, negationResult
-    , RuntimeFilterBound(..), runtimeFilterBound, runtimeFilterBoundWith
-    , runtimeFilterBoundFor, filterBoundBy, filterReport, packRuntimeBound
-    , showRuntimeBound ) where
+    ( BooleanResult(..), booleanResult (..), decideBy (..), negationResult (..)
+    , RuntimeFilterBound(..), runtimeFilterBound (..), runtimeFilterBoundWith (..)
+    , runtimeFilterBoundFor (..), filterBoundBy (..), filterReport (..), packRuntimeBound (..)
+    , showRuntimeBound (..) ) where
 
 import Data.Kind (Type)
 import GHC.Exts (U)

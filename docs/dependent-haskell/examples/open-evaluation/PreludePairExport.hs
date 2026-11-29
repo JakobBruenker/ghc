@@ -1,8 +1,8 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, FlexibleContexts, KindSignatures #-}
 {-# LANGUAGE PolyKinds, TypeFamilies, TypeOperators #-}
 module PreludePairExport
-  (first, second, swapped, nestedFirst, nestedSecond,
-   abstractFirst, abstractSecond, get, swapIndex, secondIndex, duplicateFirst) where
+  (first (..), second (..), swapped (..), nestedFirst (..), nestedSecond (..),
+   abstractFirst (..), abstractSecond (..), get (..), swapIndex (..), secondIndex (..), duplicateFirst (..)) where
 
 import Data.Proxy (Proxy(..))
 import qualified Data.Tuple

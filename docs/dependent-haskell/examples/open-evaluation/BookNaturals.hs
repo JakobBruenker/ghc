@@ -1,8 +1,8 @@
 {-# LANGUAGE DependentTypes #-}
 
 -- | Natural number operations used by the PLFH Induction chapter.
-module BookNaturals (monus, times, pow, threePowFour, threeMonusTwo, twoMonusThree,
-                     Bin(..), inc) where
+module BookNaturals (monus (..), times (..), pow (..), threePowFour (..), threeMonusTwo (..), twoMonusThree (..),
+                     Bin(..), inc (..)) where
 
 import Data.Nat.Dependent (Nat(..), plus)
 import Data.Type.Equality ((:~:)(Refl))

@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns #-}
 
-module PackageRules (Hidden, hide, open, roundTrip, applyHidden) where
+module PackageRules (Hidden, hide (..), open (..), roundTrip (..), applyHidden (..)) where
 
 import Data.Kind (Type)
 

@@ -3,8 +3,8 @@
 
 -- | Observe payloads whose type witness is erased.
 module ErasedPackage
-  ( observation, EncodedCount, encodeCount, MixedNumber, packNumber, readMixedNumber, readNumber
-  , readLabelledNumber, Filtered, filterVec, cells, filterObservation
+  ( observation (..), EncodedCount, encodeCount (..), MixedNumber, packNumber (..), readMixedNumber (..), readNumber (..)
+  , readLabelledNumber (..), Filtered, filterVec (..), cells (..), filterObservation (..)
   ) where
 
 import Data.Kind (Type)

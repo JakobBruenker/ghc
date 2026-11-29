@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, GADTs, PolyKinds #-}
-module DependentProjection (second) where
+module DependentProjection (second (..)) where
 
 import DependentPair (DPair(..), first)
 

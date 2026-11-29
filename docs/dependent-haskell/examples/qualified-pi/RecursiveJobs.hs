@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns #-}
-module RecursiveJobs (totalJobs) where
+module RecursiveJobs (totalJobs (..)) where
 
 import Data.Kind (Type)
 

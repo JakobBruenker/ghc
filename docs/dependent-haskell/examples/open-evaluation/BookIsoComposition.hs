@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
 -- | Symmetry and transitivity from the PLFH Isomorphism chapter.
-module BookIsoComposition (isoSym, isoTrans, isoTransWhere) where
+module BookIsoComposition (isoSym (..), isoTrans (..), isoTransWhere (..)) where
 
 import BookIsomorphism (Iso(..))
 import Data.Type.Equality ((:~:), trans)

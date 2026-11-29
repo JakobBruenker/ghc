@@ -2,7 +2,7 @@
 
 -- | Read a bounded element from a column with a runtime type witness.
 module RuntimeTypeColumn
-    (Column(..), ColumnChoice(..), lookupColumn, lookupColumnInferred, lookupColumnWhen) where
+    (Column(..), ColumnChoice(..), lookupColumn (..), lookupColumnInferred (..), lookupColumnWhen (..)) where
 
 import Data.Kind (Type)
 import ParameterizedIndexLibrary (indexGeneric, mkFinGeneric)

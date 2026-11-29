@@ -5,7 +5,7 @@
 {-# LANGUAGE TemplateHaskell #-}
 {-# LANGUAGE TypeOperators #-}
 
-module TypeLambdaQuote (checkedColumns, labelledColumn, checkedCountCode) where
+module TypeLambdaQuote (checkedColumns (..), labelledColumn (..), checkedCountCode (..)) where
 
 import Data.Kind (Type)
 import Data.Type.Equality ((:~:)(Refl))

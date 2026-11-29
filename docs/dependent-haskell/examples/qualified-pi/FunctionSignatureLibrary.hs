@@ -9,9 +9,9 @@
 {-# LANGUAGE TypeOperators #-}
 
 -- | Export workers with actual retained function binders.
-module FunctionSignatureLibrary (idCall, numericCall, specializedCall, allocatedCall,
-    transportCall, shadowedCall, forceCall, forcePartialCall,
-    selectCall, forceExplicitCall, forceNestedCall) where
+module FunctionSignatureLibrary (idCall (..), numericCall (..), specializedCall (..), allocatedCall (..),
+    transportCall (..), shadowedCall (..), forceCall (..), forcePartialCall (..),
+    selectCall (..), forceExplicitCall (..), forceNestedCall (..)) where
 
 import PackedVecLibrary
 

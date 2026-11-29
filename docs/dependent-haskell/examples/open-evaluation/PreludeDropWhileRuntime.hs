@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns #-}
 {-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
-module PreludeDropWhileRuntime (showPrefixAndSuffix) where
+module PreludeDropWhileRuntime (showPrefixAndSuffix (..)) where
 
 import PreludeDropWhileProof (prefixAndSuffix)
 import PreludeFilterAppendRuntime (decisionsForNot)

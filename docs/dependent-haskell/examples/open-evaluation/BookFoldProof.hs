@@ -1,7 +1,7 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns #-}
 {-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
 -- | The additive right-fold law from the PLFH Lists chapter.
-module BookFoldProof (foldrPlusAppend, checkedSum) where
+module BookFoldProof (foldrPlusAppend (..), checkedSum (..)) where
 
 import BookCongruence (plusAssoc)
 import Data.Nat.Dependent (Nat(..), plus)

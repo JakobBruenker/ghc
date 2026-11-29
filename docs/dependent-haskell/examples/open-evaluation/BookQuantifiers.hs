@@ -5,24 +5,24 @@
 -- explicit data heralds, polymorphic nested source domains, and dependent-base interop.
 module BookQuantifiers
   ( Peano (..)
-  , plusPeano
-  , autoNumPlus
-  , replicateInvis
-  , theValue
-  , classifyLen
-  , fallbackVec
+  , plusPeano (..)
+  , autoNumPlus (..)
+  , replicateInvis (..)
+  , theValue (..)
+  , classifyLen (..)
+  , fallbackVec (..)
   , ShowBox (..)
-  , renderShowBox
-  , showAtPack
-  , packSample
+  , renderShowBox (..)
+  , showAtPack (..)
+  , packSample (..)
   , Tag (..)
-  , proxyDataTag
-  , invisDataTag
-  , useDataHeraldTag
-  , assocProdTo
-  , assocProdFrom
-  , assocProdRoundTrip
-  , dependentBaseSecondLookup
+  , proxyDataTag (..)
+  , invisDataTag (..)
+  , useDataHeraldTag (..)
+  , assocProdTo (..)
+  , assocProdFrom (..)
+  , assocProdRoundTrip (..)
+  , dependentBaseSecondLookup (..)
   ) where
 
 import Control.Exception (ArithException (Underflow), throw)

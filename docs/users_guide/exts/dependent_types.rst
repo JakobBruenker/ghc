@@ -382,7 +382,8 @@ shared-type binder groups, and dot or bar delimiters:
 - ``some (m n :: Nat) | Pair2 (Vec a m) (Vec a n)`` and
   ``some (m n :: Nat). Pair2 (Vec a m) (Vec a n)`` desugar right-associatively
   to nested ``GHC.Sigma.Sigma`` pairs in any type position.
-- ``GHC.Sigma`` exports ``Sigma(Pair)``, ``first :: Sigma a p -> a``,
+- ``GHC.Sigma`` exports ``Sigma(Pair)``, ``first :: Sigma a p -> a`` with its
+  body (``first (..)``),
   ``second :: foreach (p :: Sigma a b) -> b (first p)``, and
   ``withSigma :: Sigma a p -> (foreach (x :: a) -> p x -> r) -> r``.
 - With :extension:`OverloadedRecordDot` (`GHC Proposal #282`), dot projection
@@ -578,6 +579,44 @@ reach. A module that uses the function checks them against its own rules, so
 an orphan rule that only an importer sees also makes GHC reject the use. GHC
 does not record functions of the libraries that come with GHC, so an
 importer's orphan rule on such a function is not checked.
+
+Exporting function bodies
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An export list controls which function bodies other modules can use in types
+(Eisenberg's thesis, section 4.4.6). An item ``f`` exports the name and the
+type of ``f``. An item ``f (..)`` also exports the body of ``f``::
+
+    {-# LANGUAGE DependentTypes #-}
+    module Prev (Nat (..), prev (..), half) where
+
+    data Nat = Zero | Succ Nat
+
+    prev :: Nat -> Nat
+    prev Zero     = Zero
+    prev (Succ n) = n
+
+    half :: Nat -> Nat
+    half Zero            = Zero
+    half (Succ Zero)     = Zero
+    half (Succ (Succ n)) = Succ (half n)
+
+An importer of ``Prev`` reduces ``prev (Succ n)`` to ``n``. A call of ``half``
+in a type of an importer does not reduce. It is equal only to itself, so
+``half n`` in the types of ``Prev`` and ``half n`` in the types of the
+importer are the same type. Inside ``Prev``, ``half`` reduces as usual.
+
+- A module without an export list exports all bodies. The item ``module M``
+  for the current module ``M`` also exports the bodies of its functions.
+- Only a module that enables :extension:`DependentTypes` can write
+  ``f (..)`` for a function. In other modules, the export list does not
+  control function bodies.
+- The defining module decides. An import list or a re-export accepts
+  ``f (..)``, but it cannot remove a body that the defining module exports.
+- A function that the module does not export keeps its body. An exported
+  body that calls it can reduce in importers.
+- The rule applies to the certified equations of a function. A closed call of
+  a function without certified equations still runs its compiled code.
 
 Type-level ``let``, ``case``, lambdas, and the ``data`` herald
 --------------------------------------------------------------

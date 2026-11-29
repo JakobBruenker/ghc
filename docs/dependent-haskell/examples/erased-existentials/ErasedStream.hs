@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, ScopedTypeVariables #-}
-module ErasedStream (Stream, fromList, oddThrough, toList, mapToList) where
+module ErasedStream (Stream, fromList (..), oddThrough (..), toList (..), mapToList (..)) where
 
 import Data.Kind (Type)
 import qualified GHC.Base as Base

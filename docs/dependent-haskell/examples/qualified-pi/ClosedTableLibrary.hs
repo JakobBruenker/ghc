@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns #-}
 
-module ClosedTableLibrary (flipBit, Lamp(..), Signal(..), signal) where
+module ClosedTableLibrary (flipBit (..), Lamp(..), Signal(..), signal (..)) where
 
 -- | Invert a Boolean by matching its two constructors.
 flipBit :: Bool -> Bool

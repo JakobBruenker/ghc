@@ -1,8 +1,8 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, LinearTypes, RankNTypes, ScopedTypeVariables #-}
 
 module RetainedPackageFormat
-    ( OpenValue, chooseValue, relay
-    , Printable, Formatter, formatValue, formattedText
+    ( OpenValue, chooseValue (..), relay (..)
+    , Printable, Formatter, formatValue (..), formattedText (..)
     ) where
 
 type OpenValue a = exists state. (state, state %1 -> a)

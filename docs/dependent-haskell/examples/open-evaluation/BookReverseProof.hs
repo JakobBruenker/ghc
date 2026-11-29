@@ -1,7 +1,7 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns #-}
 {-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
 -- | Correctness of list reversal with an accumulator.
-module BookReverseProof (shunt, shuntReverse, checkShuntReverse) where
+module BookReverseProof (shunt (..), shuntReverse (..), checkShuntReverse (..)) where
 
 import Data.List.Dependent.Properties (appendAssoc)
 import Data.Type.Equality ((:~:)(Refl))

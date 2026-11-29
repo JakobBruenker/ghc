@@ -1,7 +1,7 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, Modifiers #-}
 {-# LANGUAGE PolyKinds, ScopedTypeVariables, TypeApplications, TypeOperators #-}
 {-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
-module PreludeFoldrProof (foldNil, foldCons, foldAppend, foldMap, example, showFoldMap) where
+module PreludeFoldrProof (foldNil (..), foldCons (..), foldAppend (..), foldMap (..), example (..), showFoldMap (..)) where
 
 import Data.Proxy (Proxy(..))
 import Data.Type.Equality ((:~:)(Refl))

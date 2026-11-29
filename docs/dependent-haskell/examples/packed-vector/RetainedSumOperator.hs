@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, TypeOperators #-}
-module RetainedSumOperator (appendByMethod, sumIndex, successorIndex) where
+module RetainedSumOperator (appendByMethod (..), sumIndex (..), successorIndex (..)) where
 
 import PackedVecLibrary (Nat, Vec, appendNative, replicateNative)
 import Prelude (Bool(True), (+))

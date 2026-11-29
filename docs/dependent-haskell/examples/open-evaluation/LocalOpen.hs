@@ -2,7 +2,7 @@
 {-# LANGUAGE RequiredTypeArguments #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 
-module LocalOpen (Selected, keepFirst, LastOf, lastOf, LazyFirst, lazyFirst, Routed, route, routeLabel) where
+module LocalOpen (Selected, keepFirst (..), LastOf, lastOf (..), LazyFirst, lazyFirst (..), Routed, route (..), routeLabel (..)) where
 
 import Data.Kind (Type)
 

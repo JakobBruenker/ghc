@@ -2,7 +2,7 @@
 {-# LANGUAGE RequiredTypeArguments, ScopedTypeVariables, TypeFamilies #-}
 module PreludeFilterDecider
     ( FilterDecider(..), SomeFilterDecider(..), DecidedFilterBound(..)
-    , Always, negationDecider, alwaysDecider, packDecidedBound, showDecidedBound ) where
+    , Always, negationDecider (..), alwaysDecider (..), packDecidedBound (..), showDecidedBound (..) ) where
 
 import GHC.Exts (U)
 import PreludeFilterLengthProof (AtMost)

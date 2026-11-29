@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
 -- | Congruence with a required type argument from the PLFH Induction chapter.
-module BookCongruence (plusAssoc, plusComm, addUnder, underInc, powerAddZero) where
+module BookCongruence (plusAssoc (..), plusComm (..), addUnder (..), underInc (..), powerAddZero (..)) where
 
 import BookNaturals (Bin, inc, pow)
 import Data.Nat.Dependent (Nat(..), plus)

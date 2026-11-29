@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, InstanceSigs, RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables, StandaloneKindSignatures #-}
-module LocalInstance (Input, passValue) where
+module LocalInstance (Input, passValue (..)) where
 
 import Data.Kind (Type)
 

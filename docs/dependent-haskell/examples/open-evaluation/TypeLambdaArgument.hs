@@ -1,7 +1,7 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, Modifiers #-}
 {-# LANGUAGE ScopedTypeVariables, TypeApplications #-}
 
-module TypeLambdaArgument (messageCells, rowFor) where
+module TypeLambdaArgument (messageCells (..), rowFor (..)) where
 
 import Data.Kind (Type)
 import Data.Proxy (Proxy(..))

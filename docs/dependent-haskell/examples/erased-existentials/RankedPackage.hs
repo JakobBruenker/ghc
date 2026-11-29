@@ -1,11 +1,11 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, ImpredicativeTypes, RankNTypes, RequiredTypeArguments, ScopedTypeVariables, TypeApplications #-}
 
 module RankedPackage
-    ( runCallback, runPair, runBuilder, CallbackPair, pairFor
-    , Callback(..), GuardedBuilder, atTwoTypes, consumeIdentity, observeGuarded
-    , PolyId, withWitness, TwoWitnessBuilder, fromLeft, fromRight, observeTwo
-    , InputAt, RankedInput, observeRankedInput
-    , Hidden, PolyMaybe, observeCallback
+    ( runCallback (..), runPair (..), runBuilder (..), CallbackPair, pairFor (..)
+    , Callback(..), GuardedBuilder, atTwoTypes (..), consumeIdentity (..), observeGuarded (..)
+    , PolyId, withWitness (..), TwoWitnessBuilder, fromLeft (..), fromRight (..), observeTwo (..)
+    , InputAt, RankedInput, observeRankedInput (..)
+    , Hidden, PolyMaybe, observeCallback (..)
     ) where
 
 import Data.Kind (Type)

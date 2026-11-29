@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, TypeFamilies, UndecidableInstances #-}
 {-# OPTIONS_GHC -fwrite-source-equations #-}
-module PreludeMapLengthSize (Nat(..), Size, plus, size, minSize, eqSize) where
+module PreludeMapLengthSize (Nat(..), Size, plus (..), size (..), minSize (..), eqSize (..)) where
 
 import Control.Exception (ArithException(Underflow), throw)
 import qualified GHC.TypeNats as TN

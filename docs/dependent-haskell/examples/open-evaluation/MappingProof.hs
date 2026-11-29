@@ -1,5 +1,5 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, Modifiers, PolyKinds, TypeOperators #-}
-module MappingProof (mapNothing, mapJust, example) where
+module MappingProof (mapNothing (..), mapJust (..), example (..)) where
 
 import Data.Proxy (Proxy(..))
 import Data.Type.Equality ((:~:)(Refl))

@@ -2,7 +2,7 @@
 {-# OPTIONS_GHC -fwrite-source-equations #-}
 -- | Environment lookup from the PLFH BigStep chapter. Adapted under CC BY 4.0.
 module BookEnvironment (Env(..), Clos(..), EnvLookup(..), EvalBig(..),
-                        lookupEnv, secondIdentity, evalSecondIdentity) where
+                        lookupEnv (..), secondIdentity (..), evalSecondIdentity (..)) where
 
 import BookParallel (Fin(..), UTerm(..))
 import Data.Kind (Type)

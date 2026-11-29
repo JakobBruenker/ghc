@@ -3,7 +3,7 @@
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# LANGUAGE TypeOperators #-}
 
-module OpenBuildSource (Make, exact, uncurried, nested, rigid, pair, swapped, Swap) where
+module OpenBuildSource (Make, exact (..), uncurried (..), nested (..), rigid (..), pair (..), swapped (..), Swap) where
 
 import Data.Kind (Type)
 import Data.Proxy (Proxy)

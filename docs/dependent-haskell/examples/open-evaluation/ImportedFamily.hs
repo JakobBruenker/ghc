@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, MonoLocalBinds, ScopedTypeVariables, TypeFamilies #-}
-module ImportedFamily (importedFamilyResults) where
+module ImportedFamily (importedFamilyResults (..)) where
 import Data.Proxy (Proxy(..))
 import ImportedFamilyProvider (Payload, importedFirst)
 

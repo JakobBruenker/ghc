@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, GADTs, RequiredTypeArguments, TypeApplications #-}
-module PreludeFilterCutoff (CutoffBound(..), decideRow, packCutoff, showCutoffBound) where
+module PreludeFilterCutoff (CutoffBound(..), decideRow (..), packCutoff (..), showCutoffBound (..)) where
 
 import PreludeFilterLengthProof (AtMost)
 import PreludeFilterRuntime (BooleanResult, decideBy, filterBoundBy)

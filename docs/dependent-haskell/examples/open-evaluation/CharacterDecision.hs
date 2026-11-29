@@ -1,5 +1,5 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, Modifiers #-}
-module CharacterDecision (Decision(..), Space, spaceDecision) where
+module CharacterDecision (Decision(..), Space, spaceDecision (..)) where
 
 import qualified Data.Char as Char
 import GHC.Matchability (U)

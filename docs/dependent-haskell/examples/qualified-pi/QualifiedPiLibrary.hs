@@ -12,7 +12,7 @@
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE TypeOperators #-}
 
-module QualifiedPiLibrary (QPi, LiftQ, exposeQ, beneathQ, withQ, ignoreQ, Demand (..), DPi, exposeDemand, ignoreProofQ, TupleQ, tupleTransport, makeTuple, keepTupleTransformer, headTuple, duplicateQ, keepDuplicate, Box (..), unwrapBox, fixedQ, DataBox (..), ignoreBoxFixed, ignoreDataFixed, keepBoxFunction, keepDataFunction, PlainPi, plainFunction, transportRefl) where
+module QualifiedPiLibrary (QPi, LiftQ, exposeQ (..), beneathQ (..), withQ (..), ignoreQ (..), Demand (..), DPi, exposeDemand (..), ignoreProofQ (..), TupleQ, tupleTransport (..), makeTuple (..), keepTupleTransformer (..), headTuple (..), duplicateQ (..), keepDuplicate (..), Box (..), unwrapBox (..), fixedQ (..), DataBox (..), ignoreBoxFixed (..), ignoreDataFixed (..), keepBoxFunction (..), keepDataFunction (..), PlainPi, plainFunction (..), transportRefl (..)) where
 
 import Data.Type.Equality ((:~:) (Refl))
 import PackedVecLibrary

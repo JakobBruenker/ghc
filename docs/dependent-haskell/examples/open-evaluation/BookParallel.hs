@@ -2,8 +2,8 @@
 {-# OPTIONS_GHC -fwrite-source-equations #-}
 -- | Untyped terms, substitution and congruence of parallel reduction in PLFH Confluence.
 -- Adapted from PLFA / PLFH under CC BY 4.0.
-module BookParallel (Fin(..), UTerm(..), Par(..), parRefl,
-                     extU, renameU, extsU, substU, substSingleU) where
+module BookParallel (Fin(..), UTerm(..), Par(..), parRefl (..),
+                     extU (..), renameU (..), extsU (..), substU (..), substSingleU (..)) where
 
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat(..))

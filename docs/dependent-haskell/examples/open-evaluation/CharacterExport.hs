@@ -1,6 +1,6 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications, TypeFamilies #-}
-module CharacterExport (p3, Flag) where
+module CharacterExport (p3 (..), Flag) where
 
 import CharacterCase (Flag)
 import qualified CharacterCase

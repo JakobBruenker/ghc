@@ -2,7 +2,7 @@
 {-# LANGUAGE StandaloneKindSignatures, TypeAbstractions, TypeApplications, TypeFamilies #-}
 module InvisibleFamily
   (Test, Observed, Inferred, PickVisible, ObservedVisible, IndexedVisible,
-   ReadAt, ReadFlag, ReadType, Required, RequiredPair, requiredArguments, wrappedValues) where
+   ReadAt, ReadFlag, ReadType, Required, RequiredPair, requiredArguments (..), wrappedValues (..)) where
 
 import Data.Kind (Type)
 import GHC.Exts (M, U)

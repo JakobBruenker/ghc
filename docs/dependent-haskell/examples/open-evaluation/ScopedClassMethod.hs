@@ -1,5 +1,5 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, ScopedTypeVariables #-}
-module ScopedClassMethod (Choose(..), Tagged(..), chooseTagged, describeChoice, tagAt) where
+module ScopedClassMethod (Choose(..), Tagged(..), chooseTagged (..), describeChoice (..), tagAt (..)) where
 
 import Numeric.Natural (Natural)
 import RetainedNaturals (Reading, rememberNatural)

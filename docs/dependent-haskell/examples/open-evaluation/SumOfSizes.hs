@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
-module SumOfSizes (plusExists) where
+module SumOfSizes (plusExists (..)) where
 
 import Data.Nat.Dependent (Nat, plus)
 import Data.Type.Equality ((:~:)(Refl))

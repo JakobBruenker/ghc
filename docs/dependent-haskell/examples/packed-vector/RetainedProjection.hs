@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, GADTs #-}
-module RetainedProjection (project) where
+module RetainedProjection (project (..)) where
 
 import RetainedNat (Retained(..))
 import qualified RetainedWitness

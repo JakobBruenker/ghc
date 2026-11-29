@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, PolyKinds #-}
 
-module TypeLambdaClient (forwardErrors) where
+module TypeLambdaClient (forwardErrors (..)) where
 
 import Data.Proxy (Proxy)
 import TypeLambda (Fields, Map, withErrors)

@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns, RoleAnnotations, TypeFamilies #-}
-module MixedFamily (Envelope, Stored(..), mixedResult) where
+module MixedFamily (Envelope, Stored(..), mixedResult (..)) where
 
 import ImportedFamilyProvider (Payload)
 
