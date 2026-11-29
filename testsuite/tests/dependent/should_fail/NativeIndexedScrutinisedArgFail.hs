@@ -20,5 +20,5 @@ grow (S m) Var = m
 grow (S m) (Arr _ b) = grow (S m) b
 grow (S m) (All b) = grow (S (S m)) b
 
-useGrow :: forall (t :: Ty (S Z)). grow Z (All t :: Ty Z) :~: grow (S Z) t
-useGrow = Refl
+useGrow :: foreach (t :: Ty (S Z)) -> grow Z (All t :: Ty Z) :~: grow (S Z) t
+useGrow _ = Refl
