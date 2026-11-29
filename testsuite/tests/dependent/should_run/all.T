@@ -267,11 +267,15 @@ test('DepRecompClosedEval',
 
 test('DepIfaceBinaryMutate',
      [req_process, req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
-      extra_files(['iface_binary_mutate', 'NativeDepFunCoProvider.hs', 'NativeDepFunCoMutate.hs',
-                   'NativeDepFunCoClient.hs', 'NativeDepFunCoWire.hs', 'PackedVecLibrary.hs',
-                   'NativeIndexedGadtFieldsProvider.hs', 'NativeNonuniformGadtFieldsProvider.hs',
-                   'NativeLegacyGadtFieldsMutate.hs', 'NativeIndexedGadtFields.hs'])],
+      extra_files(['NativeDepFunCoProvider.hs', 'NativeDepFunCoMutate.hs',
+                   'NativeDepFunCoClient.hs', 'NativeDepFunCoWire.hs'])],
      makefile_test, ['DepIfaceBinaryMutate'])
+
+test('DepIfaceGadtFieldsMutate',
+     [req_process, req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['iface_binary_mutate', 'PackedVecLibrary.hs',
+                   'NativeNonuniformGadtFieldsProvider.hs', 'NativeLegacyGadtFieldsMutate.hs'])],
+     makefile_test, ['DepIfaceGadtFieldsMutate'])
 
 test('DepInstalledBootIfaceDb',
      [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),

@@ -8,7 +8,8 @@ DEPENDENT_BASE_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-ba
 DEPENDENT_OBS_EQ_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-obs-eq) $(abspath $(TOP)/../../../dependent-obs-eq) $(abspath $(TOP)/../../../../dependent-obs-eq) $(abspath $(TOP)/../../../../../dependent-obs-eq) $(abspath $(TOP)/../../../../../../dependent-obs-eq)))
 
 .PHONY: DepRecompHomeRules DepRecompSourceUpgrade DepRecompClosedEval \
-        DepIfaceBinaryMutate DepInstalledBootIfaceDb DepPackageFacadeDb \
+        DepIfaceBinaryMutate DepIfaceGadtFieldsMutate \
+        DepInstalledBootIfaceDb DepPackageFacadeDb \
         DepPluginsPackageDb DepObsEqPackageDb
 
 # 1. Home-rule interface-hash invalidation, scoped dictionary Core reload,
@@ -277,7 +278,7 @@ DepRecompClosedEval:
 	  cp ../recomp_closed_eval/SameModStale2.hs StaleMod.hs && \
 	  $(HC_BASE) $(ghcThWayFlags) -v0 -O0 -fno-code StaleMod.hs )
 
-# 4. Binary interface mutation and warm closed-family rule invalidation.
+# 4a. Binary interface mutation of a dependent function coercion.
 DepIfaceBinaryMutate:
 	@set -euo pipefail; \
 	libdir="$$('$(TEST_HC)' --print-libdir)"; \
@@ -304,6 +305,10 @@ DepIfaceBinaryMutate:
 	    ! $(HC_BASE) -v0 -O1 -i -i. -fomit-interface-pragmas -fno-write-if-simplified-core -c NativeDepFunCoClient.hs > err.log 2>&1 && \
 	    if [ "$$mut" = role ]; then grep -Fq 'Expected nominal evidence.' err.log; else grep -Fq 'Iface id out of scope:' err.log; fi ); \
 	done
+
+# 4b. Binary interface mutation of legacy GADT fields and warm closed-family
+#     rule invalidation.
+DepIfaceGadtFieldsMutate:
 	@set -euo pipefail; \
 	libdir="$$('$(TEST_HC)' --print-libdir)"; \
 	mkdir -p gf_prov gf_leg gf_read gf_warm; \
