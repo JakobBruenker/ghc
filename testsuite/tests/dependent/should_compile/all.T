@@ -262,3 +262,14 @@ test('NativeBodyExportWarnNone', normal, compile, [''])
 test('NativeBodyExportWarnNoList', [extra_files(['NativeBodyExportWarnProv.hs'])],
      multimod_compile, ['NativeBodyExportWarnNoList', '-v0'])
 test('NativeBodyExportWarnH2010', normal, compile, [''])
+test('NativeBodyImportWarn', [extra_files(['NativeBodyExportProv.hs'])],
+     multimod_compile, ['NativeBodyImportWarn', '-v0'])
+test('NativeBodyImportWarnClosed',
+     [req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['../should_run/NativeBodyExportClosedProv.hs'])],
+     multimod_compile, ['NativeBodyImportWarnClosed', '-v0 ' + config.ghc_th_way_flags])
+test('NativeBodyImportWarnNone', [extra_files(['NativeBodyImportWarnProv.hs'])],
+     multimod_compile, ['NativeBodyImportWarnNone', '-v0'])
+test('NativeBodyImportMinimal',
+     [extra_files(['NativeBodyExportProv.hs', 'NativeBodyImportWarn.hs'])],
+     makefile_test, ['NativeBodyImportMinimal'])

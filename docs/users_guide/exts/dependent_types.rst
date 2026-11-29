@@ -689,8 +689,10 @@ importer are the same type. Inside ``Prev``, ``half`` reduces as usual.
   This deviates from the import side of the thesis rule. One interface
   serves all importers, and Idris 2 (``export`` and ``public export``) and
   Lean 4 (``@[expose]``) also control bodies only where a function is
-  defined. ``docs/dependent-haskell/AMBIGUITIES.md`` (entries B1 to B5) in
-  the GHC source tree gives the reasons for these rules.
+  defined. Instead, :ghc-flag:`-Wmissing-body-imports` warns when a module
+  uses the body of a function that it imports without ``(..)``.
+  ``docs/dependent-haskell/AMBIGUITIES.md`` (entries B1 to B5) in the GHC
+  source tree gives the reasons for these rules.
 - A function that the module does not export keeps its body. An exported
   body that calls it can reduce in importers.
 - The rule also applies to a function without certified equations. An
@@ -716,6 +718,24 @@ importer are the same type. Inside ``Prev``, ``half`` reduces as usual.
     call of ``f`` past the call of ``g``. Export ``g (..)`` to export its
     body. Use ``-Werror=exported-body-uses-withheld`` to reject such
     definitions, as Idris 2 does.
+
+.. ghc-flag:: -Wmissing-body-imports
+    :shortdesc: warn when a module uses the body of a function that it imports without ``(..)``
+    :type: dynamic
+    :reverse: -Wno-missing-body-imports
+    :category: warnings
+
+    :default: on
+    :since: 10.2
+
+    In a module that enables :extension:`DependentTypes`, warn when the module
+    imports ``f`` by an import item without ``(..)``, and a type that the
+    module writes uses the body of ``f``: a call of ``f`` reduces by the
+    equations of ``f``, or a closed call runs the code of ``f``. The body is
+    available all the same. Import ``f (..)`` to say that the module uses it.
+    A use of ``f`` inside the reduction of another function does not count.
+    Use ``-Werror=missing-body-imports`` to get the import rule of Eisenberg's
+    thesis.
 
 Type-level ``let``, ``case``, lambdas, and the ``data`` herald
 --------------------------------------------------------------

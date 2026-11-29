@@ -135,7 +135,7 @@ import GHC.Parser.Errors.Types
 import GHC.Parser
 import GHC.Parser.Lexer as Lexer
 
-import GHC.Tc.Errors.Types (TcRnMessage(TcRnNoSourceTable))
+import GHC.Tc.Errors.Types (TcRnMessage(TcRnNoSourceTable, TcRnMissingBodyImport))
 import GHC.Tc.Module
 import GHC.Tc.Utils.Monad
 
@@ -166,6 +166,7 @@ import GHC.Types.Id.Info (IdDetails(DFunId, VanillaId))
 import GHC.Types.Var (setIdDetails)
 import GHC.Types.Name.Cache (NameCache)
 import GHC.Types.Name.Env (elemNameEnv, filterNameEnv, lookupNameEnv, mapNameEnv, mkNameEnv)
+import GHC.Types.Name.Reader (ImpItemSpec(..), ImportSpec(..), gre_imp, lookupGRE_Name)
 import GHC.Types.Name.Set (NameSet, emptyNameSet, mkNameSet, elemNameSet, extendNameSet, extendNameSetList, isEmptyNameSet, nameSetElemsStable, unionNameSet)
 import GHC.Types.IPE
 import GHC.Types.Name
@@ -188,7 +189,7 @@ import GHC.Tc.Gen.SourceClosure
   , validateEarlyIndexedLookups )
 import GHC.Tc.Gen.SourceTable (finalCoreMappers, verifyFinalCoreMapper, failedFinalListTables,
                                finalCoreSourceFamilies, sourceRuleOwners, sourceTableCallees, publishListFoldMethods,
-                               keepCheckedMapWorkers, publishCheckedMapMethods)
+                               keepCheckedMapWorkers, publishCheckedMapMethods, coreFamilyReductions)
 import GHC.Utils.Panic
 import GHC.Utils.Error
 import GHC.Utils.Outputable
@@ -533,13 +534,60 @@ hscDesugar' :: ModLocation -> TcGblEnv -> Hsc ModGuts
 hscDesugar' mod_location tc_result = do
     let !tcm_plugins_ref = tcg_plugins tc_result
     hsc_env <- getHscEnv
-    ioMsgMaybe $ hoistDsMessage $
+    guts <- ioMsgMaybe $ hoistDsMessage $
       ({-# SCC "deSugar" #-}
        deSugar hsc_env mod_location tc_result)
         `finally` shutdownTcMPluginsIO tcm_plugins_ref
           -- See Note [Stop TcM plugins after desugaring]
           -- Using 'finally' ensures we stop the plugins even when
           -- an exception is thrown.
+    liftIO (missingBodyImports hsc_env tc_result (mg_binds guts)) >>= logDiagnostics
+    return guts
+
+-- | -Wmissing-body-imports: an import item @f@ without @(..)@ whose body a
+-- type of this module uses. The use is a reduction by the equations of @f@
+-- in the desugared coercions, or a closed call of @f@. Only a call that
+-- the module writes counts, so a reduction of @f@ inside the reduction of
+-- another function does not.
+-- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
+missingBodyImports :: HscEnv -> TcGblEnv -> CoreProgram -> IO (Messages GhcMessage)
+missingBodyImports hsc_env tc_result binds
+  | not (xopt LangExt.DependentTypes dflags) || tcg_src tc_result /= HsSrcFile
+  = pure emptyMessages
+  | otherwise = do
+      scs <- readIORef (tcg_source_check tc_result)
+      let reductions = coreFamilyReductions binds
+          use f loc = do
+            thing <- lookupType hsc_env f
+            let table = case thing of { Just (AnId v) -> sourceTableId_maybe v; _ -> Nothing }
+            pure $ case [ ty | Just t <- [table], (tc, ty) <- reductions, tc == t ] of
+              ty : _ -> Just (loc, f, Just ty)
+              [] | f `elemNameSet` scs_evaluated_uses scs -> Just (loc, f, Nothing)
+                 | otherwise -> Nothing
+      uses <- forM (nameSetElemsStable (scs_type_heads scs)) $ \f ->
+        case plain_item =<< lookupGRE_Name (tcg_rdr_env tc_result) f of
+          Just loc -> use f loc
+          Nothing -> pure Nothing
+      pure $ mkMessages $ listToBag
+        [ mkMsgEnvelope diag_opts loc name_ppr_ctx (GhcTcRnMessage (TcRnMissingBodyImport f call))
+        | Just (loc, f, call) <- uses ]
+  where
+    dflags = hsc_dflags hsc_env
+    name_ppr_ctx = mkNamePprCtx (initPromotionTickContext dflags) (hsc_unit_env hsc_env)
+                                (tcg_rdr_env tc_result)
+    diag_opts = initDiagOpts dflags
+    -- The location of the import item, when every import of the name is an
+    -- explicit item without (..).
+    body_items = [ locA l | L _ decl <- tcg_rn_imports tc_result
+                          , Just (Exactly, items) <- [ideclImportList decl]
+                          , L l (IEThingAll {}) <- items ]
+    plain_item gre = case bagToList (gre_imp gre) of
+      specs@(ImpSpec { is_item = ImpSome { is_iloc = loc } } : _)
+        | all plain specs -> Just loc
+      _ -> Nothing
+    plain spec = case is_item spec of
+      ImpAll -> False
+      ImpSome { is_iloc = loc } -> loc `notElem` body_items
 
 
 -- | Make a 'ModDetails' from the results of typechecking. Used when

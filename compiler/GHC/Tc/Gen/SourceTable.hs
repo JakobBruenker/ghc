@@ -11,7 +11,7 @@ module GHC.Tc.Gen.SourceTable
   , finalCoreMappers, verifyFinalCoreMapper, failedFinalListTables, finalCoreSourceFamilies
   , isFinalCoreIdentity, indexedProjectionSource, isFinalCoreReverseWrapper
   , sourcePairBuilderField, sourceRuleOwners, sourceTableOccurrence, tcLookupSourceTableId
-  , withholdSourceBodies, withheldBodyUses, sourceEquationOwnerOcc, isImportedTableWithoutEquations
+  , withholdSourceBodies, withheldBodyUses, coreFamilyReductions, sourceEquationOwnerOcc, isImportedTableWithoutEquations
   , sourceTableCallees, sourceTableDependencies, sourceTableTypeUses, sourceTableFamilyUse
   , sourceTableFamilyAppUse, sourceTableReferenceUse, sourceCaseKindUse, sourceCaseVisibleArity
   , isSourceConstructorCase, sourceTableOwner, monomorphicEnumCaseArity, groundFirstHead
@@ -50,7 +50,7 @@ import GHC.Core.Coercion
   ( abstractNativeIndices, coercionLKind, coercionRKind, coercionRole, hasCoercionHole
   , isReflCo, mkCoVarCo, mkNomReflCo, mkSymCo, mkTyConAppCo )
 import GHC.Core.Coercion.Axiom
-  ( ClosedTyFam(..), CoAxBranch, CoAxiomRule(UnbranchedAxiom), coAxiomBranches, coAxiomName, coAxiomRole
+  ( ClosedTyFam(..), CoAxBranch, CoAxiomRule(UnbranchedAxiom), coAxiomBranches, coAxiomName, coAxiomRole, coAxiomRuleBranch_maybe
   , coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchSpan, coAxBranchTyVars, fromBranches )
 import GHC.Core.ConLike (ConLike(..))
 import GHC.Core.DataCon
@@ -71,7 +71,7 @@ import qualified GHC.Core.Subst as CoreSubst
 import GHC.Core.Tidy (tidyCbvInfoTop)
 import GHC.Core.TyCo.Compare (eqType, eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfTypeList, tyConsOfTypes)
-import GHC.Core.TyCo.Rep (Coercion(AxiomCo, SymCo), Type(TyConApp, AppTy, FunTy, TyVarTy, TermVarTy, DepFunTy, DepDictTy, ForAllTy, ExistsTy, CastTy))
+import GHC.Core.TyCo.Rep (Coercion(..), MCoercion(..), Type(TyConApp, AppTy, FunTy, TyVarTy, TermVarTy, DepFunTy, DepDictTy, ForAllTy, ExistsTy, CastTy))
 import GHC.Core.TyCon
 import GHC.Core.Type
 import GHC.Core.Unify (alwaysBindTv, tcMatchTys, tcUnifyTys)
@@ -380,6 +380,20 @@ GHC implements the rule as follows.
   side of the thesis rule. For constructors the same holds: an import list
   controls names, not reduction.
 
+* The import side of the thesis rule is a warning instead. In a module with
+  -XDependentTypes, -Wmissing-body-imports reports an import item `f`
+  without `(..)` when a type of the module uses the body of `f`: the
+  desugared coercions reduce a call of `f` by its equations
+  (`coreFamilyReductions`), or a closed call runs `f`
+  (`scs_evaluated_uses`). Only a call that the module writes counts. The
+  renamer records the imported functions that types call
+  (`scs_type_heads`), so a reduction of `f` inside the reduction of another
+  function does not count. `missingBodyImports` in GHC.Driver.Main.Passes
+  reports each name once, at the import item. An import without a list,
+  or with `hiding`, imports all bodies. -Werror=missing-body-imports gives
+  the thesis rule. -ddump-minimal-imports prints `f (..)` for each
+  imported function that a type calls.
+
 * A function that the module does not export keeps its table. A table that
   the module publishes can call it. Agda's `private` also only controls
   names. Record selectors, class methods and instance methods have no item
@@ -480,6 +494,43 @@ withheldBodyUses this_mod withheld type_env =
       Just ax -> sortBy (\a b -> stableNameCmp (tyConName a) (tyConName b)) $
                  nonDetEltsUniqSet (tyConsOfTypes (map coAxBranchRHS (fromBranches (coAxiomBranches ax))))
       Nothing -> []
+
+-- | The families that the coercions of a Core program reduce by their
+-- axioms, each with the type that one such reduction rewrites, for
+-- -Wmissing-body-imports. See Note [Exporting function bodies].
+coreFamilyReductions :: Core.CoreProgram -> [(TyCon, Type)]
+coreFamilyReductions binds = concatMap expr (Core.rhssOfBinds binds)
+  where
+    expr e = case e of
+      Core.App f a -> expr f ++ expr a
+      Core.Lam _ b -> expr b
+      Core.Let bnd b -> concatMap expr (Core.rhssOfBind bnd) ++ expr b
+      Core.Case s _ _ alts -> expr s ++ concat [ expr rhs | Core.Alt _ _ rhs <- alts ]
+      Core.Cast b co -> expr b ++ coercion co
+      Core.Tick _ b -> expr b
+      Core.Coercion co -> coercion co
+      _ -> []
+    coercion co = case co of
+      AxiomCo rule cos
+        | Just (tc, _, _) <- coAxiomRuleBranch_maybe rule -> (tc, coercionLKind co) : concatMap coercion cos
+        | otherwise -> concatMap coercion cos
+      TyConAppCo _ _ cos -> concatMap coercion cos
+      AppCo a b -> coercion a ++ coercion b
+      TermAppCo _ c -> coercion c
+      DepFunCo _ _ _ m c -> mcoercion m ++ coercion c
+      ForAllCo { fco_ma = ma, fco_kind = h, fco_body = b } -> coercion ma ++ mcoercion h ++ coercion b
+      FunCo _ _ _ ma w a b -> coercion ma ++ coercion w ++ coercion a ++ coercion b
+      GRefl _ _ m -> mcoercion m
+      SymCo c -> coercion c
+      TransCo a b -> coercion a ++ coercion b
+      SelCo _ c -> coercion c
+      LRCo _ c -> coercion c
+      InstCo a b -> coercion a ++ coercion b
+      KindCo c -> coercion c
+      SubCo c -> coercion c
+      _ -> []
+    mcoercion MRefl = []
+    mcoercion (MCo c) = coercion c
 
 -- | True for an imported source table without equations. An importer never
 -- runs the owner of such a table. See Note [Exporting function bodies].

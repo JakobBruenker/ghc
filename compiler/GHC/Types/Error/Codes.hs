@@ -556,6 +556,7 @@ type family GhcDiagnosticCode c = n | n -> c where
   GhcDiagnosticCode "TcRnNoSourceCallback"                          = 64152
   GhcDiagnosticCode "TcRnClosedTypeEval"                            = 70565
   GhcDiagnosticCode "TcRnExportedBodyUsesWithheld"                  = 52961
+  GhcDiagnosticCode "TcRnMissingBodyImport"                         = 52962
   GhcDiagnosticCode "TcRnOpenTypeEval"                              = 70566
   GhcDiagnosticCode "TcRnUnexpectedKindVar"                         = 12875
   GhcDiagnosticCode "TcRnNegativeNumTypeLiteral"                    = 93632

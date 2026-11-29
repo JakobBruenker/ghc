@@ -85,3 +85,9 @@ NativeBodyExportRecomp:
 	grep -q 'GHC-83865' recomp.stderr
 	sed 's/pr (..), half, notB/pr (..), half (..), notB/' NativeBodyExportProv.hs > recomp/NativeBodyExportProv.hs
 	$(body_recomp_hc) recomp/NativeBodyExportRecompClient.hs
+
+# -ddump-minimal-imports keeps (..) on a function whose body a type uses.
+# See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
+NativeBodyImportMinimal:
+	'$(TEST_HC)' $(TEST_HC_OPTS) -v0 --make -Wno-missing-body-imports -ddump-minimal-imports NativeBodyImportWarn.hs
+	grep -qE 'pr ?[(][.][.][)]' NativeBodyImportWarn.imports

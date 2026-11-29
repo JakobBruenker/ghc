@@ -1133,6 +1133,7 @@ data WarningFlag =
    | Opt_WarnNonPositiveDatatypes                   -- ^ @since 10.2
    | Opt_WarnNonTotalBindings                       -- ^ @since 10.2
    | Opt_WarnExportedBodyUsesWithheld               -- ^ @since 10.2
+   | Opt_WarnMissingBodyImports                     -- ^ @since 10.2
    deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Return the names of a WarningFlag
@@ -1265,6 +1266,7 @@ warnFlagNames wflag = case wflag of
   Opt_WarnNonPositiveDatatypes                    -> "non-positive-datatypes" :| []
   Opt_WarnNonTotalBindings                        -> "non-total-bindings" :| []
   Opt_WarnExportedBodyUsesWithheld                -> "exported-body-uses-withheld" :| []
+  Opt_WarnMissingBodyImports                      -> "missing-body-imports" :| []
 
 -- -----------------------------------------------------------------------------
 -- Standard sets of warning options
@@ -1417,7 +1419,8 @@ standardWarnings -- see Note [Documenting warning flags]
         Opt_WarnUnusableUnpackPragmas,
         Opt_WarnUnrecognisedModifiers,
         Opt_WarnSemaphoreOpenFailure,
-        Opt_WarnExportedBodyUsesWithheld
+        Opt_WarnExportedBodyUsesWithheld,
+        Opt_WarnMissingBodyImports
       ]
 
 -- | Things you get with @-W@.

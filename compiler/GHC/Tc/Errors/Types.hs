@@ -2096,6 +2096,11 @@ data TcRnMessage where
   -- whose body is not exported.
   -- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
   TcRnExportedBodyUsesWithheld :: !Name -> !Name -> TcRnMessage
+  -- | A module imports a function by an import item without @(..)@, but a
+  -- type of the module uses the body of the function: the reduced call, or
+  -- 'Nothing' for a closed call that runs the code of the function.
+  -- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
+  TcRnMissingBodyImport :: !Name -> !(Maybe Type) -> TcRnMessage
   -- | The second name identifies a definition demanded by an open call.
   TcRnOpenTypeEval :: !Name -> !(Maybe Name) -> !String -> TcRnMessage
 

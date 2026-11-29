@@ -56,12 +56,22 @@ Proposal #378 does not discuss this topic.
   the definition site. Lean 4 has `import all`, which adds bodies and never
   removes them.
 - **Resolution:** An import list cannot remove a body that the defining
-  module exports. An import item `f (..)` has the same effect as `f`.
-- **Reason:** One interface serves all importers, and the solver uses the
-  equations of `f` wherever they are visible. With the thesis rule,
-  `import Prelude ((.))` would stop `(.)` from reducing in types. Idris 2
-  and Lean 4 do not have the import side of the rule.
-- **Status:** Implemented. This is a deviation from the thesis.
+  module exports: one interface serves all importers, as in Idris 2 and
+  Lean 4. The thesis import rule is a warning, `-Wmissing-body-imports`
+  (GHC-52962), on by default. It fires when a `-XDependentTypes` module
+  imports `f` by an import item without `(..)` and a type that the module
+  writes uses the body of `f`: a call reduces by the equations of `f`, or a
+  closed call runs the code of `f`. `-Werror=missing-body-imports` gives
+  the accept and reject behaviour of the thesis.
+- **Reason:** The thesis rule becomes a warning, and the semantics are as
+  in Idris 2 and Lean 4. So `import Prelude ((.))` keeps working: `(.)`
+  still reduces in types.
+- **Status:** Implemented. See `Note [Exporting function bodies]` in
+  `GHC.Tc.Gen.SourceTable`.
+- **Scope for improvement:** Strict narrowing, where an import item `f`
+  hides the body of `f`. It needs a per-module gate on family reduction
+  and changes to user-facing output. Measured cost: +2.0% allocation on a
+  43-module book corpus, +0.2% on dependent-base, and +0.15% on parsec.
 
 ### B3. An exported body that uses a hidden name
 

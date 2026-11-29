@@ -2334,11 +2334,13 @@ warnUnusedImport rdr_env (L loc decl, used, unused, unused_wcs)
 getMinimalImports :: [ImportDeclUsage] -> RnM [LImportDecl GhcRn]
 getMinimalImports ie_decls
   = do { rdr_env <- getGlobalRdrEnv
-       ; fmap combine $ mapM (mk_minimal rdr_env) ie_decls }
+       ; type_heads <- scs_type_heads <$> (readTcRef . tcg_source_check =<< getGblEnv)
+       ; fmap combine $ mapM (mk_minimal rdr_env type_heads) ie_decls }
   where
-    mk_minimal rdr_env (L l decl, used_gres, unused, unused_wcs)
+    mk_minimal rdr_env type_heads (L l decl, used_gres, unused, unused_wcs)
       | null unused && null unused_wcs
-      , Just (Exactly, _) <- ideclImportList decl
+      , Just (Exactly, items) <- ideclImportList decl
+      , not (any (needs_body type_heads . unLoc) items)
       = return (L l decl)
       | otherwise
       = do { let ImportDecl { ideclName    = L _ mod_name
@@ -2353,6 +2355,11 @@ getMinimalImports ie_decls
       where
         doc = text "Compute minimal imports for" <+> ppr decl
 
+    -- An item f without (..) for a function that a type of this module
+    -- calls. See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
+    needs_body type_heads (IEVar _ (L _ n) _) = ieWrappedName n `elemNameSet` type_heads
+    needs_body _ _ = False
+
     to_ie :: GlobalRdrEnv -> ModIface -> AvailInfo -> RnM [IE GhcRn]
     -- The main trick here is that if we're importing all the constructors
     -- we want to say "T(..)", but if we're importing only a subset we want
@@ -2360,7 +2367,16 @@ getMinimalImports ie_decls
     to_ie rdr_env _ (Avail c)  -- Note [Overloaded field import]
       = do { let
                gre = expectJust $ lookupGRE_Name rdr_env c
-           ; return $ [IEVar Nothing (to_ie_post_rn $ noLocA $ greName gre) Nothing] }
+           -- A function that a type of this module calls keeps its (..), so
+           -- that the minimal imports give no -Wmissing-body-imports.
+           -- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
+           ; heads <- scs_type_heads <$> (readTcRef . tcg_source_check =<< getGblEnv)
+           ; return $ if c `elemNameSet` heads
+               then [IEThingAll (IEThingAllExt Nothing noAnn noAnn noAnn)
+                                (NoNamespaceSpecifier noExtField)
+                                (to_ie_post_rn $ noLocA $ greName gre)
+                                Nothing]
+               else [IEVar Nothing (to_ie_post_rn $ noLocA $ greName gre) Nothing] }
     to_ie _ _ avail@(AvailTC n [_])  -- Exporting the main decl and nothing else
       | availExportsDecl avail
       = return [IEThingAbs Nothing (to_ie_post_rn $ noLocA n) Nothing]

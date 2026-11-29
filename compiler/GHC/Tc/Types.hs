@@ -590,6 +590,10 @@ data SourceCheckState = SourceCheckState
     -- ^ The last result of 'unloadedSourceRuleHeads', with the number of
     -- loaded external interfaces that it read.
     -- See Note [Caching unloaded rule heads] in GHC.Tc.Gen.SourceTable.
+  , scs_type_heads :: !NameSet
+    -- ^ Imported functions that a type of this module calls, as the user
+    -- wrote them. See Note [Exporting function bodies] in
+    -- GHC.Tc.Gen.SourceTable.
   }
 
 -- | Initial empty 'SourceCheckState'.
@@ -603,6 +607,7 @@ emptySourceCheckState = SourceCheckState
   , scs_closed_reach   = []
   , scs_discarded = False
   , scs_unloaded_heads = Nothing
+  , scs_type_heads = emptyNameSet
   }
 
 -- | 'TcGblEnv' describes the top-level of the module at the

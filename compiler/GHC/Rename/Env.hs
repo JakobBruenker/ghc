@@ -1245,6 +1245,16 @@ lookupTypeOcc position rdr_name
       = Just (setRdrNameSpace rdr varName)
       | otherwise = demoteRdrNameTv rdr
 
+    -- An imported function that a type calls, for
+    -- -Wmissing-body-imports. See Note [Exporting function bodies] in
+    -- GHC.Tc.Gen.SourceTable.
+    record_type_head gre
+      | isImportedGRE gre = do
+          env <- getGblEnv
+          updTcRef (tcg_source_check env)
+            (\s -> s { scs_type_heads = extendNameSet (scs_type_heads s) (greName gre) })
+      | otherwise = pure ()
+
     ordinaryPosition BareTypeOccurrence = Nothing
     ordinaryPosition (TypeApplicationHead open allow_closed) = Just (open, allow_closed)
     ordinaryPosition TypeCallOperand = Just (False, True)
@@ -1261,6 +1271,7 @@ lookupTypeOcc position rdr_name
       case candidates of
         [(gre, Just table)] -> do
           addUsedGRE AllDeprecationWarnings gre
+          record_type_head gre
           return gre { gre_name = table, gre_par = NoParent
                      , gre_info = IAmTyCon ClosedTypeFamilyFlavour }
         [(gre, Nothing)]
@@ -1294,6 +1305,7 @@ lookupTypeOcc position rdr_name
                 -- in GHC.Tc.Gen.HsType.
                 ; if imported
                     then do { addUsedGRE AllDeprecationWarnings gre
+                            ; record_type_head gre
                             ; return gre }
                     else case level of
                       Comp | allow_local_closed || isQual term_rdr || open_operands

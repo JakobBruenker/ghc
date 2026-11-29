@@ -980,6 +980,14 @@ instance Diagnostic TcRnMessage where
       -> mkSimpleDecorated $ hang
            (text "Cannot evaluate" <+> quotes (ppr name) <+> text "in a type.")
            2 (vcat (map text (lines reason)))
+    TcRnMissingBodyImport f call
+      -> mkSimpleDecorated $ vcat
+           [ quotes (ppr f) <+> text "is imported without" <+> quotes (text "(..)") <> comma
+               <+> text "but this module uses its body:"
+           , nest 2 $ case call of
+               Just ty -> quotes (ppr ty) <+> text "reduces by the equations of" <+> quotes (ppr f) <> dot
+               Nothing -> text "a closed call of" <+> quotes (ppr f) <+> text "runs its code."
+           , text "Import" <+> quotes (ppr f <+> text "(..)") <> dot ]
     TcRnExportedBodyUsesWithheld f g
       -> mkSimpleDecorated $ vcat
            [ text "The body of" <+> quotes (ppr f) <+> text "is exported, but it uses"
@@ -2534,6 +2542,8 @@ instance Diagnostic TcRnMessage where
       -> ErrorWithoutFlag
     TcRnExportedBodyUsesWithheld {}
       -> WarningWithFlag Opt_WarnExportedBodyUsesWithheld
+    TcRnMissingBodyImport {}
+      -> WarningWithFlag Opt_WarnMissingBodyImports
     TcRnOpenTypeEval {}
       -> ErrorWithoutFlag
     TcRnUntickedPromotedThing {}
@@ -3261,6 +3271,8 @@ instance Diagnostic TcRnMessage where
     TcRnClosedTypeEval {}
       -> noHints
     TcRnExportedBodyUsesWithheld {}
+      -> noHints
+    TcRnMissingBodyImport {}
       -> noHints
     TcRnOpenTypeEval {}
       -> noHints
