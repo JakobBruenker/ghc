@@ -16,7 +16,7 @@ module GHC.Tc.Gen.Pat
    , tcCheckPat, tcCheckPat_O, tcInferPat
    , tcMatchPats, tcMatchPatsWithIndex
    , implicitPayloadType, matchesImplicitPayloadPat
-   , bindRetainedConFields, isRetainedVarPat
+   , bindRetainedConFields, bindRetainedConFieldsNested, isRetainedVarPat
    , tcRetainedCon, tcRetainedConScaled, retainedConPat, expandRetainedPat
    , retainedConIndex, bindRetainedWildcard
    , tyPatToRetainedPat
@@ -2152,7 +2152,13 @@ tyPatToRetainedPat outer_loc (HsTP _ body) = runMaybeT (go_ty outer_loc body)
 -- enclosing match binds the shared index 'Id' and aliases the 'AsPat' name.
 -- See Note [Parameterized retained constructor patterns].
 bindRetainedConFields :: [Id] -> LPat GhcRn -> LPat GhcRn
-bindRetainedConFields fields = go . retainedConPat
+bindRetainedConFields = bindRetainedConFieldsNested (const Nothing)
+
+-- | Like 'bindRetainedConFields', and also bind the fields of the nested
+-- retained constructor patterns that the lookup knows.
+-- See Note [Nested retained constructor patterns] in GHC.Tc.Gen.Match.
+bindRetainedConFieldsNested :: (Id -> Maybe [Id]) -> [Id] -> LPat GhcRn -> LPat GhcRn
+bindRetainedConFieldsNested nested fields = go . retainedConPat
   where
     go :: LPat GhcRn -> LPat GhcRn
     go (L loc (ParPat x inner))    = L loc (ParPat x (go inner))
@@ -2166,6 +2172,10 @@ bindRetainedConFields fields = go . retainedConPat
 
     bind_field fid (L _ (AsPat _ _ p))
       | isRetainedVarPat p = bindRetainedWildcard (idName fid) p
+    bind_field fid p@(L loc _)
+      | Just sub <- nested fid
+      = L loc (AsPat noExtField (L (noAnnSrcSpan generatedSrcSpan) (idName fid))
+                 (bindRetainedConFieldsNested nested sub p))
     bind_field fid p = bindRetainedWildcard (idName fid) p
 
 -- | Form the complete promoted constructor index of checked runtime fields.
@@ -2209,6 +2219,9 @@ tcRetainedConScaled (Scaled scrut_mult domain) source_pat = do
     strip_wrappers (L _ (SigPat _ p _)) = strip_wrappers p
     strip_wrappers p                    = p
 
+    is_con_pat p | ConPat{} <- unLoc (strip_wrappers p) = True
+                 | otherwise                            = False
+
     check_fields con args pats
       | dataConHasPromotedRetained con
       , witness_pat : payload_pats <- pats
@@ -2232,13 +2245,17 @@ tcRetainedConScaled (Scaled scrut_mult domain) source_pat = do
     field (L _ (BangPat _ p)) sty  = field p sty
     field (L _ (SigPat _ p _)) sty = field p sty
     field (L loc (AsPat _ (L _ name) p)) (Scaled fmult ty)
-      | isRetainedVarPat p
+      | isRetainedVarPat p || is_con_pat p
       = setSrcSpanA loc $ return (mkLocalId name (mkMultMul scrut_mult fmult) ty)
     field (L _ (XPat (HsPatExpanded _ rpat))) sty = field (noLocA rpat) sty
     field (L loc (VarPat _ (L _ name))) (Scaled fmult ty)
       = setSrcSpanA loc $ return (mkLocalId name (mkMultMul scrut_mult fmult) ty)
     field (L _ WildPat{}) (Scaled fmult ty)
       = newSysLocalId (fsLit "_") (mkMultMul scrut_mult fmult) ty
+    -- A nested constructor pattern gets a fresh field.
+    -- See Note [Nested retained constructor patterns] in GHC.Tc.Gen.Match.
+    field (L _ ConPat{}) (Scaled fmult ty)
+      = newSysLocalId (fsLit "field") (mkMultMul scrut_mult fmult) ty
     field (L loc _) _
       = setSrcSpanA loc $
         failWithTc (TcRnRetainedQuantificationError RetainedConstructorArguments)

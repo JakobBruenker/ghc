@@ -205,7 +205,10 @@ must be run).
     warning flags, which control whether the pattern-match checker runs.
 
 The pattern-match checker models the forcing with the fact x ≁ ⊥ for each
-forced x on the uncovered set, before it reports the missing equations. It
+forced x on the uncovered set, before it reports the missing equations.
+matchWrapper also gives it the type of each evidence argument as a Given,
+because the evidence holds in every row (for example co :: n' ~# 'Succ m in
+the lambda of a dependent case). It
 does not report a row that the forcing refutes. For other rows, the forcing
 changes only which bottom value the failure gives.
 See Note [Refuting absurd foreach branches via GADT indices] in

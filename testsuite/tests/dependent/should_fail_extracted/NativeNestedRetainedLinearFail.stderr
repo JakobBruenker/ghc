@@ -1,0 +1,4 @@
+NativeNestedRetainedLinearFail.hs:17:1: error: [GHC-83605]
+    Retained constructor fields and later retained variables require bare variable patterns or wildcards.
+    For this combination of patterns, use unrestricted arguments or match the remaining arguments inside the constructor branch.
+

@@ -627,7 +627,11 @@ tcRetainedMatches herald ctxt mctxt arity invis_pat_tys ty raw_matches = do
       , not (has_function_binder ty)
       , plain_visible_arrows arity ty
       , let ret_or_gadt = nub (retained_columns 0 ty ++ gadt_cols)
-      , has_nested_retained_con_matches ret_or_gadt matches
+      -- Nested patterns in retained columns are checked in place.
+      -- TODO: the shapes below still lower to case trees whose generated
+      -- nodes need every constructor, a second coverage path.
+      -- See Note [Nested retained constructor patterns].
+      , has_nested_retained_con_matches gadt_cols matches
         || has_multi_arg_indexed_gadt_matches gadt_cols ret_or_gadt matches
         || has_mixed_matrix_wildcards (retained_columns 0 ty) matches
       , not (retainedCaseHasQuote matches)
@@ -993,56 +997,44 @@ tcDependentCaseWithMotiveNorm spec (Check result_ty) matches@(MG { mg_alts = L l
         then pure Nothing
         else setSrcSpanA loc $ do
           check_common_preconditions
-          mb_nested <- if application then pure Nothing else desugarDepCaseAlts False index alternatives
-          case mb_nested of
-            Just (plug_alts, Just (fb_rhs, uses)) | uses >= 2 -> do
-              let dep_vars = (True, index) :
-                    [ (any (anyFreeVarsOfType (== c)) (result_ty : map varType (captures ++ givens)), c)
-                    | c <- captures ]
-              (join_binds, join_call) <- mkDepJoinBinds dep_vars (map varType givens) result_ty fb_rhs
-              (binds_tc, mb_case_tc) <- tcLocalBinds join_binds $
-                tcDependentCaseWithMotive spec (matches { mg_alts = L loc (plug_alts join_call) }) (Check result_ty)
-              pure (HsLet noExtField (noLocA binds_tc) . noLocA <$> mb_case_tc)
-            Just (plug_alts, mb_fb) ->
-              let fb_leaf = maybe (panic "desugarDepCaseAlts: unused fallback") fst mb_fb
-              in tcDependentCaseWithMotive spec (matches { mg_alts = L loc (plug_alts fb_leaf) }) (Check result_ty)
-            Nothing -> do
-              resolved_nms <- if dependent then pure resolved_nms0 else lookup_case_names
-              constructors <- resolve_case_rows domain (not application) True
-              motive_idx   <- newSysLocalId (occNameFS (getOccName index)) ManyTy domain
-              let in_scope = mkInScopeSetList
-                    (motive_idx : tyCoVarsOfTypesList (result_ty : map varType (index : givens ++ captures)))
-                  subst0   = Subst.mkIdSubst in_scope (unitVarEnv index (Var motive_idx))
-                  used_as_idx v = any (anyFreeVarsOfType (== v)) (result_ty : map varType (captures ++ givens))
-                  bind_cap scope v = do
-                    nm <- newSysName (nameOccName (idName v))
-                    let sh = mkLocalId nm ManyTy (Subst.substTy scope (varType v))
-                    pure (extendIdSubstWithClone scope v sh, sh)
-              (cap_subst, shared) <- mapAccumLM bind_cap subst0 captures
-              let generalize = Subst.substTy cap_subst
-              dictionaries <- newEvVars (map (generalize . varType) givens)
-              let shared_names = map idName shared
-                  aliases_of v = nub (idName v : [nm | (nm, u) <- resolved_nms, u == v])
-                  lex_env      = ( Just (aliases_of index, motive_idx)
-                                 , [(aliases_of c, sh_nm) | (c, sh_nm) <- zip captures shared_names] )
-                  matches'     = prepare_motive_alts Nothing application shared_names constructors
-                  arg_tys      = map (mkCheckExpFunPatTy . Scaled ManyTy . varType) (motive_idx : shared ++ dictionaries)
-                  cap_plan v b = if used_as_idx v then RetainedConIndex b else RetainedConValue
-                  plan         = RetainedConIndex motive_idx
-                                 : zipWith cap_plan captures shared
-                                 ++ map RetainedConDict dictionaries
-              checked <- tcRetainedConEntryWithEnv lex_env [] arg_tys plan
-                           (mkCheckExpType (generalize result_ty)) matches'
-              mapM_ (tcEmitBindingUsage . scaleUE ManyTy . singleUsageUE) captures
-              -- The checked alternatives keep their contexts. LamCases makes
-              -- the pattern-match checker treat them as case alternatives.
-              -- See Note [Refuting absurd foreach branches via GADT indices].
-              let fun     = HsLam noAnn LamCases checked
-                  idx_arg = noLocA (HsVar noExtField (noLocA index))
-                  args    = map (noLocA . HsVar noExtField . noLocA) captures
-                  applied = foldl' (\f a -> HsApp noExtField (noLocA f) a)
-                                   (HsApp noExtField (noLocA fun) idx_arg) args
-              pure (Just (mkHsWrap (mkWpEvVarApps givens) applied))
+          -- Nested constructor patterns are checked in place.
+          -- See Note [Nested retained constructor patterns].
+          resolved_nms <- if dependent then pure resolved_nms0 else lookup_case_names
+          constructors <- resolve_case_rows domain (not application) True
+          motive_idx   <- newSysLocalId (occNameFS (getOccName index)) ManyTy domain
+          let in_scope = mkInScopeSetList
+                (motive_idx : tyCoVarsOfTypesList (result_ty : map varType (index : givens ++ captures)))
+              subst0   = Subst.mkIdSubst in_scope (unitVarEnv index (Var motive_idx))
+              used_as_idx v = any (anyFreeVarsOfType (== v)) (result_ty : map varType (captures ++ givens))
+              bind_cap scope v = do
+                nm <- newSysName (nameOccName (idName v))
+                let sh = mkLocalId nm ManyTy (Subst.substTy scope (varType v))
+                pure (extendIdSubstWithClone scope v sh, sh)
+          (cap_subst, shared) <- mapAccumLM bind_cap subst0 captures
+          let generalize = Subst.substTy cap_subst
+          dictionaries <- newEvVars (map (generalize . varType) givens)
+          let shared_names = map idName shared
+              aliases_of v = nub (idName v : [nm | (nm, u) <- resolved_nms, u == v])
+              lex_env      = ( Just (aliases_of index, motive_idx)
+                             , [(aliases_of c, sh_nm) | (c, sh_nm) <- zip captures shared_names] )
+              matches'     = prepare_motive_alts Nothing application shared_names constructors
+              arg_tys      = map (mkCheckExpFunPatTy . Scaled ManyTy . varType) (motive_idx : shared ++ dictionaries)
+              cap_plan v b = if used_as_idx v then RetainedConIndex b else RetainedConValue
+              plan         = RetainedConIndex motive_idx
+                             : zipWith cap_plan captures shared
+                             ++ map RetainedConDict dictionaries
+          checked <- tcRetainedConEntryWithEnv lex_env [] arg_tys plan
+                       (mkCheckExpType (generalize result_ty)) matches'
+          mapM_ (tcEmitBindingUsage . scaleUE ManyTy . singleUsageUE) captures
+          -- The checked alternatives keep their contexts. LamCases makes
+          -- the pattern-match checker treat them as case alternatives.
+          -- See Note [Refuting absurd foreach branches via GADT indices].
+          let fun     = HsLam noAnn LamCases checked
+              idx_arg = noLocA (HsVar noExtField (noLocA index))
+              args    = map (noLocA . HsVar noExtField . noLocA) captures
+              applied = foldl' (\f a -> HsApp noExtField (noLocA f) a)
+                               (HsApp noExtField (noLocA fun) idx_arg) args
+          pure (Just (mkHsWrap (mkWpEvVarApps givens) applied))
 
     DepCallScrut call_ty fun indices domain scrut -> do
       let call_ids = filter (\v -> isId v && not (isCoVar v)) (tyCoVarsOfTypeList call_ty)
@@ -1169,7 +1161,7 @@ tcDependentCaseWithMotiveNorm spec (Check result_ty) matches@(MG { mg_alts = L l
             BangPat _ inner   -> is_simple_con_pat inner
             AsPat _ _ inner   -> is_simple_con_pat inner
             SigPat _ inner _  -> is_simple_con_pat inner
-            ConPat { pat_args = PrefixCon _ fs } -> all isRetainedVarPat fs
+            ConPat { pat_args = PrefixCon _ fs } -> all isValidDepSubPat fs
             _ -> False
           check_no_dup _ [] = True
           check_no_dup exhausted ((dc, _, exh) : rest)
@@ -1187,6 +1179,8 @@ tcDependentCaseWithMotiveNorm spec (Check result_ty) matches@(MG { mg_alts = L l
       -- A generated node of a lowered nested case keeps the full check.
       -- See Note [Refuting absurd foreach branches via GADT indices].
       unless (all (`elem` domain_cons) unique_cons) case_error
+      -- TODO: remove this second coverage path together with the lowering.
+      -- See Note [Nested retained constructor patterns].
       when generated_case $ do
         unless (check_no_dup [] alt_triples) case_error
         if has_fb
@@ -1909,7 +1903,11 @@ only the equations that the program writes. A missing equation is ordinary
 partiality, as in Eisenberg's thesis (Def. E.25, make_exhaustive): the
 pattern-match checker reports it with -Wincomplete-patterns, and the
 desugarer adds the usual failure branch, which keeps Core alternatives
-exhaustive. The pattern-match checker also refutes the omitted tuples. See
+exhaustive. A partial function gets no checked equations. So a call of a
+type-returning partial function is an opaque head in a type. Closed
+evaluation still reduces a value-returning call on an input that an equation
+covers, because it runs the real code (thesis §3.3.3). The pattern-match
+checker also refutes the omitted tuples. See
 Note [Retained constructor values in the type oracle] in
 GHC.HsToCore.Pmc.Solver. When no equation matches, the desugarer first
 forces the inspected value arguments. See Note [Implicit absurd clauses of
@@ -1918,8 +1916,9 @@ retained matches] in GHC.HsToCore.Pmc.Utils.
 A dependent case elaborates to a lambda that is applied to the index. The
 lambda is a LamCases lambda, so that the pattern-match checker reports a
 missing alternative with -Wincomplete-patterns, as for a case. Only the
-generated nodes of a lowered nested case still need one alternative for
-each constructor ('resolve_case_rows').
+generated nodes of a case tree from 'desugarDepClauseTree' still need one
+alternative for each constructor ('resolve_case_rows'). See Note [Nested
+retained constructor patterns].
 
 When all @foreach@ columns use variable or wildcard patterns and only later
 GADT columns discriminate, 'tcRetainedVarGroupMatches' shares one runtime 'Id'
@@ -2006,13 +2005,14 @@ tcRetainedMatrixMatchesWithEnv lex_env is_split cols invis_pat_tys pat_tys plan 
     do { rows <- zipWithM constructors [1..] matches
        ; let exh_flags      = [grhssIsExhaustive (m_grhss (unLoc m)) | m <- matches]
              has_fallback   = or [isNothing r && exh | (r, exh) <- zip rows exh_flags]
-             one_col_all    = [dc | Just [Just (dc, _)] <- rows]
+             one_col_all    = [dc | Just [Just (dc, _, _)] <- rows]
        ; when is_one_col $
            unless (all (`elem` domain_cons (snd (head cols))) one_col_all) coverage_error
        ; let row_columns Nothing = []
              row_columns (Just cells) =
-               [ (col_idx, idx_id, cell)
-               | ((col_idx, idx_id), Just cell) <- zip cols cells ]
+               concat [ (col_idx, idx_id, (dc, fields))
+                        : [(col_idx, field, sub) | (field, sub) <- nested]
+                      | ((col_idx, idx_id), Just (dc, fields, nested)) <- zip cols cells ]
              allow_linear = is_one_col && not has_fallback
        ; checkRetainedRows lex_env allow_linear is_one_col is_split (length matches)
            invis_pat_tys pat_tys plan rhs_ty group
@@ -2054,7 +2054,9 @@ tcRetainedMatrixMatchesWithEnv lex_env is_split cols invis_pat_tys pat_tys plan 
 
     resolve index pat = setSrcSpanA (getLoc pat) $
       do { con <- tcRetainedConScaled (Scaled (idMult index) (varType index)) pat
-         ; maybe pattern_error pure con }
+         ; (dc, fields) <- maybe pattern_error pure con
+         ; nested <- nestedRetainedCons fields pat
+         ; pure (dc, fields, nested) }
 
     constructors position (L match_loc match@(Match { m_grhss = grhss }))
       = setSrcSpanA match_loc $
@@ -2098,8 +2100,12 @@ tcRetainedLaterMatches (column, index) invis_pat_tys pat_tys plan rhs_ty
         pat : _ | isRetainedVarPat pat -> pure []
         pat : _ -> setSrcSpanA (getLoc pat) $
           do { con <- tcRetainedCon (varType index) pat
-             ; maybe (failWithTc (TcRnRetainedQuantificationError RetainedLaterConstructorPattern))
-                     (\row -> pure [(column, index, row)]) con }
+             ; case con of
+                 Nothing -> failWithTc (TcRnRetainedQuantificationError RetainedLaterConstructorPattern)
+                 Just row@(_, fields) -> do
+                   -- See Note [Nested retained constructor patterns].
+                   nested <- nestedRetainedCons fields pat
+                   pure ((column, index, row) : [(column, field, sub) | (field, sub) <- nested]) }
         [] -> setSrcSpanA match_loc $
           failWithTc (TcRnRetainedQuantificationError RetainedConstructorArguments)
 
@@ -2124,7 +2130,11 @@ checkRetainedRows (mb_motive_alias, capture_aliases) allow_linear allow_empty is
        ; strict <- xoptM LangExt.Strict
        ; grouped_written <-
            if allow_linear && any (not . isManyTy . scaledMult) (drop 1 arg_tys)
-           then group_linear_rows written_rows
+           then do { -- Linear operands need one shared constructor branch,
+                     -- which a row with nested patterns does not have.
+                     -- See Note [Nested retained constructor patterns].
+                     when (any (has_nested . fst) written_rows) argument_error
+                   ; group_linear_rows written_rows }
            else pure [(r, m, Nothing) | (r, m) <- written_rows]
        ; let all_rows = grouped_written ++ [(r, m, Just ([], [])) | (r, m) <- synthesized]
        ; (usages, checked) <- mapAndUnzipM
@@ -2139,6 +2149,8 @@ checkRetainedRows (mb_motive_alias, capture_aliases) allow_linear allow_empty is
   where
     dictionaries   = [d | RetainedConDict d <- plan]
     argument_error = failWithTc (TcRnRetainedQuantificationError RetainedConstructorArguments)
+    -- A nested entry has the column of its parent.
+    has_nested row = let columns = [c | (c, _, _) <- row] in columns /= nub columns
 
     argument_type (ExpFunPatTy ty)
       = do { Scaled mult t <- readScaledExpType ty
@@ -2297,9 +2309,10 @@ checkRetainedRows (mb_motive_alias, capture_aliases) allow_linear allow_empty is
                  constructor_columns =
                    [(length (filter isRetainedSourceArg (take column plan)), fields)
                    | (column, _, (_, fields)) <- row]
+                 nested_fields field = lookup field [(i, fs) | (_, i, (_, fs)) <- row]
                  prepared = renamed
                    { m_pats = L renamed_loc
-                       (insertRetainedDictionaries plan $ retainedConPats constructor_columns $
+                       (insertRetainedDictionaries plan $ retainedConPats nested_fields constructor_columns $
                         bindRetainedWildcards (retainedColumnNames plan) renamed_pats)
                    , m_ctxt = case operands of
                        Just (_ : _ : _, _) -> LamAlt LamSingle
@@ -2368,12 +2381,17 @@ checkRetainedRows (mb_motive_alias, capture_aliases) allow_linear allow_empty is
                                        | otherwise = pat
                  banged (L l (XPat (CoPat _ p _))) = isBangedLPat (L l p)
                  banged p                          = isBangedLPat p
+                 -- The branch bindings go on the pattern of the last proof
+                 -- in matching order. See Note [Nested retained constructor patterns].
+                 binds_for cv | cv == snd (snd (last cvs)) = ev_binds
+                              | otherwise                  = emptyTcEvBinds
                  wrap_column (column, argument, _) co (Scaled _ ty) pat@(L pat_loc inner)
                    | Just (index, cv) <- lookup column cvs
-                   , let binds | column == fst (last cvs) = ev_binds
-                               | otherwise                = emptyTcEvBinds
+                   , let nested = [ (field, (cv', binds_for cv'))
+                                  | (c, (field, cv')) <- cvs, c == column, field /= index ]
                    = L pat_loc (AsPat noExtField (L (noAnnSrcSpan generatedSrcSpan) index)
-                       (L pat_loc (addRetainedConProof cv binds inner)))
+                       (L pat_loc (addNestedRetainedProofs nested
+                                     (addRetainedConProof cv (binds_for cv) inner))))
                    | RetainedConValue <- argument
                    = generated (L pat_loc (XPat (CoPat (mkWpCastN co) inner ty)))
                    | otherwise = pat
@@ -2460,14 +2478,14 @@ isCoverageEquality ty = isEqClassPred ty || case getEqPredTys_maybe ty of
 -- stripping any user 'AsPat' on uninspected retained variable columns whose
 -- alias name was redirected to the column's shared 'Id' by 'check_columns'.
 -- See Note [Parameterized retained constructor patterns] in GHC.Tc.Gen.Pat.
-retainedConPats :: [(Int, [Id])] -> [LPat GhcRn] -> [LPat GhcRn]
-retainedConPats columns = go 0
+retainedConPats :: (Id -> Maybe [Id]) -> [(Int, [Id])] -> [LPat GhcRn] -> [LPat GhcRn]
+retainedConPats nested columns = go 0
   where
     go _ [] = []
     go column (pat : pats)
       | not (isVisArgLPat pat) = pat : go column pats
       | otherwise = case lookup column columns of
-          Just fields -> bindRetainedConFields fields pat : go (column+1) pats
+          Just fields -> bindRetainedConFieldsNested nested fields pat : go (column+1) pats
           Nothing -> strip_var_as pat : go (column+1) pats
 
     strip_var_as orig@(L loc p)
@@ -2478,6 +2496,45 @@ retainedConPats columns = go 0
           AsPat _ (L l _) inner | not (isGeneratedSrcSpan (locA l)) -> strip_var_as inner
           _ -> orig
       | otherwise = orig
+
+-- | Resolve the nested retained constructor patterns under the fields of a
+-- resolved constructor pattern, in matching order.
+-- See Note [Nested retained constructor patterns].
+nestedRetainedCons :: [Id] -> LPat GhcRn -> TcM [(Id, (DataCon, [Id]))]
+nestedRetainedCons fields pat = do
+  expanded <- expandRetainedPat pat
+  case unLoc (stripClausePatWrappers expanded) of
+    ConPat { pat_args = PrefixCon _ subs }
+      | subs `equalLength` fields -> concat <$> zipWithM nested fields subs
+    _ -> pure []
+  where
+    nested field sub
+      | isRetainedVarPat sub = pure []
+      | otherwise = setSrcSpanA (getLoc sub) $ do
+          mb <- tcRetainedConScaled (Scaled (idMult field) (varType field)) sub
+          case mb of
+            Nothing -> failWithTc (TcRnRetainedQuantificationError RetainedConstructorArguments)
+            Just (dc, fs) -> ((field, (dc, fs)) :) <$> nestedRetainedCons fs sub
+
+-- | Bind the proofs of nested retained constructor patterns on the
+-- constructor patterns of their fields.
+-- See Note [Nested retained constructor patterns].
+addNestedRetainedProofs :: [(Id, (EvVar, TcEvBinds))] -> Pat GhcTc -> Pat GhcTc
+addNestedRetainedProofs [] pat = pat
+addNestedRetainedProofs nested pat = go pat
+  where
+    go (ParPat x (L l p))                = ParPat x (L l (go p))
+    go (BangPat x (L l p))               = BangPat x (L l (go p))
+    go (SigPat x (L l p) s)              = SigPat x (L l (go p)) s
+    go (XPat (CoPat w p ty))             = XPat (CoPat w (go p) ty)
+    go (XPat (ExpansionPat orig p))      = XPat (ExpansionPat orig (go p))
+    go (AsPat x a@(L _ v) (L l p))
+      | Just (cv, binds) <- lookup v nested
+      = AsPat x a (L l (go (addRetainedConProof cv binds p)))
+      | otherwise = AsPat x a (L l (go p))
+    go p@(ConPat { pat_args = PrefixCon x args })
+      = p { pat_args = PrefixCon x (map (fmap go) args) }
+    go p = p
 
 -- | Bind checked nominal constructor evidence on its actual pattern fields.
 addRetainedConProof :: EvVar -> TcEvBinds -> Pat GhcTc -> Pat GhcTc
@@ -2526,6 +2583,41 @@ Goguen, McBride & McKinna 2006; Cockx, Devriese & Piessens, ICFP 2014 / JFP
    constructor, 'group_linear_rows' shares one outer constructor branch and
    dispatches the linear operands once into an inner @HsCase@ or @LamCases@
    wrapped in 'LazyPat' under @-XStrict@.
+-}
+
+{- Note [Nested retained constructor patterns]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A retained constructor pattern can have nested constructor patterns on its
+retained fields:
+
+  h :: foreach (n :: Nat) -> n :~: Succ Zero -> Int
+  h (Succ Zero) Refl = 1
+
+The matrix checker types such a row in place:
+
+  * 'nestedRetainedCons' resolves each nested constructor pattern on a field
+    f to its constructor K and fresh field Ids. The row gets the entry
+    (f, K, fields) after the entry of the parent. The order is the matching
+    order: a column, and then its nested patterns from left to right and
+    depth first.
+  * Each entry gets the proof TermVarTy f ~# 'K fields. The transport of the
+    later argument types and of the result type applies the proofs in that
+    order. Thus the index 'Succ (TermVarTy f) of h becomes 'Succ 'Zero.
+  * 'bindRetainedConFieldsNested' binds the field f to its nested pattern as
+    f@(K ...). 'addNestedRetainedProofs' attaches the proof to that
+    constructor pattern. The branch bindings go on the pattern of the last
+    proof, because all proofs are in scope only there.
+
+Linear operands after the retained column need one shared constructor
+branch ('group_linear_rows'). A row with nested patterns has no such branch,
+so the checker rejects nested patterns together with linear operands.
+
+The pattern-match checker then sees the rows as the program writes them, and
+decides their coverage. See Note [Refuting absurd foreach branches via GADT
+indices]. A dependent case uses the same checker. An indexed GADT case and
+the equations that 'desugarDepClauseTree' handles (multi-argument indexed GADT
+matches, and matrices that mix variables and constructors in the first
+column) still lower to case trees.
 -}
 
 {- Note [Retained constructor matches]
@@ -2684,7 +2776,7 @@ tcIndexedCaseMatches :: Id -> HsMatchContextRn -> Scaled TcSigmaTypeFRR
                      -> MatchGroup GhcRn (LHsExpr GhcRn) -> ExpRhoType
                      -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
 tcIndexedCaseMatches index ctxt (Scaled mult ty) matches@(MG { mg_alts = L loc alts }) res_ty = do
-  mb_nested <- desugarDepCaseAlts True index alts
+  mb_nested <- desugarDepCaseAlts index alts
   case mb_nested of
     Just (plug_alts, Just (fb_rhs, uses)) | uses >= 2 -> do
       r_ty <- expTypeToType res_ty
@@ -2711,10 +2803,12 @@ tcIndexedCaseMatches index ctxt (Scaled mult ty) matches@(MG { mg_alts = L loc a
 
 {- Note [Dependent clause-tree compilation with join points]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Nested constructor patterns in dependent @case@ expressions and @foreach@
-function clauses lower to flat constructor case trees via left-to-right column
-specialization (Maranget, ML 2008, "Compiling Pattern Matching to Good Decision
-Trees"; Goguen, McBride & McKinna 2006).
+Nested constructor patterns in indexed GADT @case@ expressions, multi-argument
+indexed GADT clauses, and @foreach@ matrices that mix variables and
+constructors in the first column lower to flat constructor case trees via
+left-to-right column specialization (Maranget, ML 2008, "Compiling Pattern
+Matching to Good Decision Trees"; Goguen, McBride & McKinna 2006). See
+Note [Nested retained constructor patterns] for the other nested patterns.
 
 To prevent exponential duplication or SYB AST cloning of catch-all fallback
 right-hand sides, 'compileDepClauseCols' returns a leaf continuation
@@ -3023,12 +3117,14 @@ chooseSubColName _ sub_col
   where
     var_locs = [(nloc, nm) | L _ (VarPat _ (L nloc nm)) <- map stripClausePatWrappers sub_col]
 
--- | Desugar one outer constructor layer of nested patterns in a dependent or
--- indexed GADT @case@, sharing multi-use fallbacks via 'mkDepJoinBinds'.
+-- | Desugar one outer constructor layer of nested patterns in an indexed GADT
+-- @case@, sharing multi-use fallbacks via 'mkDepJoinBinds'. A dependent
+-- @case@ checks nested patterns in place instead.
+-- See Note [Nested retained constructor patterns].
 desugarDepCaseAlts
-  :: Bool -> Id -> [LMatch GhcRn (LHsExpr GhcRn)]
+  :: Id -> [LMatch GhcRn (LHsExpr GhcRn)]
   -> TcM (Maybe (LHsExpr GhcRn -> [LMatch GhcRn (LHsExpr GhcRn)], Maybe (LHsExpr GhcRn, Int)))
-desugarDepCaseAlts is_indexed scrut_id raw_alts = do
+desugarDepCaseAlts scrut_id raw_alts = do
   MG { mg_alts = L _ alts } <- normalizeRetainedMatchGroup
                                  (MG (Generated OtherExpansion SkipPmc, noAnn) (noLocA raw_alts))
   if not (null alts)
@@ -3046,7 +3142,7 @@ desugarDepCaseAlts is_indexed scrut_id raw_alts = do
                       (reverse rev_init, Just (fb_loc, fb_pat, fb_rhs))
                 _ -> (parsed, Nothing)
           guard (not (null domain_cons) && not (null con_rows0))
-          grouped <- groupByDataCon <$> traverse (resolve_con domain_ty domain_cons) con_rows0
+          grouped <- groupByDataCon <$> traverse (resolve_con domain_cons) con_rows0
           let mb_fb_expr = (\(_, fb_pat, fb_rhs) ->
                               let old_nms = collectPatAsNames fb_pat ++
                                             [v | VarPat _ (L _ v) <- [unLoc (stripClausePatWrappers fb_pat)]]
@@ -3062,12 +3158,12 @@ desugarDepCaseAlts is_indexed scrut_id raw_alts = do
     _ -> pure Nothing
   else pure Nothing
   where
-    resolve_con domain_ty domain_cons (mloc, pat, rhs)
+    resolve_con domain_cons (mloc, pat, rhs)
       | ConPat { pat_con = cname, pat_args = PrefixCon _ subpats } <- unLoc (stripClausePatWrappers (retainedConPat pat))
       = do { cl <- liftMaybeT (tcLookupConLike (unLoc cname))
            ; case cl of
                RealDataCon dc
-                 | dc `elem` domain_cons, is_indexed || isJust (nativeIndexDataConTyArgs domain_ty dc)
+                 | dc `elem` domain_cons
                  , subpats `lengthIs` dataConSourceArity dc, all isValidDepSubPat subpats -> do
                      let as_prs   = [(nm, idName scrut_id) | nm <- collectPatAsNames pat]
                          subpats' = renameRetainedMatch as_prs subpats

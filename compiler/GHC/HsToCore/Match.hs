@@ -72,6 +72,8 @@ import GHC.Types.Name
 import GHC.Utils.Outputable
 import GHC.Utils.Panic
 import GHC.Data.FastString
+import GHC.Data.Bag ( listToBag )
+import GHC.Core.Predicate ( isPredTy )
 import GHC.Types.Unique
 import GHC.Types.Unique.DFM
 
@@ -986,6 +988,10 @@ matchWrapper ctxt scrs (MG { mg_alts = L _ matches
 
             -- See Note [Long-distance information] in GHC.HsToCore.Pmc
             then addCoreScrutTmCs (concat scrs) new_vars $
+                 -- An evidence argument of a retained match group holds in
+                 -- every row. See Note [Implicit absurd clauses of retained
+                 -- matches] in GHC.HsToCore.Pmc.Utils.
+                 addTyCs origin (listToBag (filter (isPredTy . idType) new_vars)) $
                  pmcMatches origin (DsMatchContext ctxt locn) (map scaledThing arg_tys) new_vars matches
 
             -- When we're not doing PM checks on the match group,

@@ -345,6 +345,7 @@ test('NativeStandaloneConstrainedFamily', extra_files(['NativeStandaloneConstrai
 test('NativeTypeCaseDotSections', extra_files(['NativeTypeCaseDotSectionsProvider.hs']), multimod_compile_and_run, ['NativeTypeCaseDotSections', '-fomit-interface-pragmas -fno-write-if-simplified-core'])
 test('NativeAbsurdForEachCoverage', normal, compile_and_run, ['-Wall -Werror'])
 test('NativeDependentCaseRefutedBranch', normal, compile_and_run, [''])
+test('NativeNestedRetainedCoverage', normal, compile_and_run, [''])
 test('NativeLinearForEachAndExtendedLet', extra_files(['NativeLinearForEachAndExtendedLetProvider.hs', 'NativeStandaloneExtendedLet.hs']), multimod_compile_and_run, ['NativeLinearForEachAndExtendedLet', ''])
 test('NativeDependentCompose', [omit_ways(ghci_ways), extra_files(['NativeDepComposeLib.hs', 'NativeDepComposeH2010.hs', 'NativeDepComposeImpredicative.hs', 'NativeDepComposeListDefs.hs', 'NativeDepComposeSymUnsatOk.hs'])], multimod_compile_and_run, ['NativeDependentCompose', '-fobject-code'])
 test('NativeVoidAbsurdOpenEq', extra_files(['NativeVoidAbsurdOpenEqProvider.hs']), multimod_compile_and_run, ['NativeVoidAbsurdOpenEq', '-Wall -Werror'])

@@ -1,11 +1,11 @@
 {-# LANGUAGE DependentTypes #-}
 
--- Equations that match nested constructors on a retained argument make GHC
--- generate case alternatives for constructors that the user did not write.
--- GHC must not report inaccessible code for them, or for the copies of
--- equations under them. 'steps' and the first equation of 'm' are
--- reachable. GHC must still report the constructors that the user wrote:
--- TVar in the first equation of 'k' and in the second equation of 'm'.
+-- 'steps', 'k' and 'm' match nested constructors on a retained argument.
+-- GHC must not report inaccessible code for constructors that the user
+-- did not write, or for copies of equations. 'steps' and the first
+-- equation of 'm' are reachable. GHC must still report the constructors
+-- that the user wrote: TVar in the first equation of 'k' and in the second
+-- equation of 'm'.
 module NativeGeneratedInaccessible where
 
 import Data.Kind (Type)
