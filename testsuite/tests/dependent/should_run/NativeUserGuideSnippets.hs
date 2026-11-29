@@ -35,8 +35,21 @@ natToInt (S n) = 1 + natToInt n
 pkg :: Sigma Nat (\n -> Vec Char n)
 pkg = Pair (S (S Z)) (VCons 'x' (VCons 'y' VNil))
 
+headSum :: foreach (n :: Nat) -> Tuple2 Int Int -> Vec Int n -> Int
+headSum n (u, v) tailVec =
+  let type PairOf a = Tuple2 a a
+      pair :: PairOf Int
+      pair = (u, v)
+      combined :: LocalVec Int
+      combined = VCons (fst pair + snd pair) tailVec
+  in case combined of
+       VCons total _ -> total
+  where
+    type LocalVec b = Vec b (S n)
+
 main :: IO Unit
 main = do
   putStrLn (showPacked packedInt)
   print (fst pairUp)
   print (natToInt pkg.first, len pkg.second)
+  print (headSum (S Z) (1, 2) (VCons 10 VNil))

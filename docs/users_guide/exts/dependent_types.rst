@@ -694,9 +694,9 @@ to ``Int``. With :extension:`DependentTypes` or :extension:`ExtendedLet`
 nonrecursive local ``type`` synonyms that reference enclosing ``foreach``
 binders::
 
-    headSum :: foreach (n :: Nat) -> (Int, Int) -> Vec Int n -> Int
+    headSum :: foreach (n :: Nat) -> Tuple2 Int Int -> Vec Int n -> Int
     headSum n (u, v) tailVec =
-      let type PairOf a = (a, a)
+      let type PairOf a = Tuple2 a a
           pair :: PairOf Int
           pair = (u, v)
           combined :: LocalVec Int
@@ -704,7 +704,7 @@ binders::
       in case combined of
            VCons total _ -> total
       where
-        type LocalVec b = Vec b (Succ n)
+        type LocalVec b = Vec b (S n)
 
 A local synonym can also have a lower-case name if it has no parameters, as in
 ``let type b = Int in (3 :: b)``. A signature in the same block that mentions
