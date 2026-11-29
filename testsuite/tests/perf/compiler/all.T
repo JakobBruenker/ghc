@@ -919,7 +919,7 @@ test('DepVecInduction',
      , collect_compiler_residency(15)
      , collect_compiler_stats('bytes allocated', 3) ],
      compile,
-     ['-v0 -fno-code'])
+     ['-v0 -fno-code -fwrite-interface'])
 
 test('DepClosureSubst',
      [ only_ways(['normal'])
