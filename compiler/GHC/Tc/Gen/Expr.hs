@@ -1638,7 +1638,8 @@ tcNativeLet original (L loc (HsValBinds ann (XValBindsLR (HsVBG groups sigs)))) 
        ; case direct of
            Just expr -> return (Just (mkExpandedExprTc original expr))
            Nothing -> do
-             { expr <- foldr check_binding (tcMonoLExpr body (Check expected)) bindings
+             -- See Note [Checking the body of a native let].
+             { expr <- foldr check_binding (tcPolyLExpr body (Check expected)) bindings
              ; return (Just (mkExpandedExprTc original (unLoc expr))) } }
   where
     (syn_sigs, val_sigs) = partition isLocalTySynLSig sigs
@@ -1817,6 +1818,24 @@ global instance here could change the meaning of ordinary multiplication
 under a local Num dictionary. Agda's let conversion motivates the equality
 (Norell, 2007; GHC Proposal #378, §4.6); the lazy value argument preserves
 Haskell sharing.
+
+Note [Checking the body of a native let]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Check the body of a native let with tcPolyLExpr, as tcBody checks an
+equation RHS. tcPolyExprCheck reads a body such as Fin x as a type when
+the expected type is Type. tcMonoLExpr does not do this. Then Fin x
+fails with GHC-01928.
+
+This matters for a where clause too. prepareUnguardedWhere moves the
+where clause of one unguarded equation into a let around its RHS. So
+
+  h :: Nat -> Type
+  h x = Fin x
+    where z = Zero
+
+must check like the same equation without the where clause. The binding
+site of Fin must not depend on a local binding (GHC Proposal #378, §4.3,
+Lexical Scoping Principle).
 -}
 
 -- | Check a local definition in the scope of the preceding definitions.

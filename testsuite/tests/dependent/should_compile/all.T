@@ -132,3 +132,4 @@ test('NativeSourceTypeApp',
      [extra_files(['NativeSourceTypeAppProv.hs'])],
      multimod_compile, ['NativeSourceTypeApp', '-v0 -dcore-lint'])
 test('NativeTotalityWarnings', normal, compile, ['-Wtotality'])
+test('NativeTypeRhsLocalBinds', normal, compile, [''])
