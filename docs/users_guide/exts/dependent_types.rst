@@ -267,7 +267,10 @@ Calls to ``foreach`` functions accept constructor arguments with fields
 annotated expressions, local variables, immediate single-binder beta redexes,
 and checked source calls without forcing ``n`` at type-checking time. Partial
 applications such as ``appendNative @Int (S n)`` preserve index relationships
-across remaining arguments.
+across remaining arguments. When the rest of the type mentions the
+``foreach`` binder, a type synonym without parameters whose expansion contains
+only promoted constructors, such as ``type One = S Z``, is also a valid
+argument: ``replicateNative One True`` means ``replicateNative (S Z) True``.
 
 Function parameters and ``case``-bound variables used in types act as rigid
 term skolems unless pattern matching refines them. Global type-family equations

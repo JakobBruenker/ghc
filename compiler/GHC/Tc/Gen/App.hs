@@ -6614,7 +6614,12 @@ tcCheckRetainedScalarArgM expected_mult0 reify domain0 arg0
                           failWithTc $ TcRnRetainedQuantificationError
                             (RetainedInteractiveIndex (getName arg_id2))
                         _ -> unsupported
-                  _ -> unsupported
+                  Nothing -> do
+                    -- See Note [Promoted synonyms as retained arguments].
+                    mb_value <- demotePromotedSynonym loc (unLocWithUserRdr lname)
+                    case mb_value of
+                      Just value -> resolve_with_args env m_here expected later value
+                      Nothing    -> unsupported
           _ -> unsupported
 
     wrap_var_cast :: SrcSpanAnnA -> Core.CoreExpr -> Id -> LHsExpr GhcTc
@@ -8108,6 +8113,44 @@ isUnadornedTypeExpr expr = case expr of
             | otherwise -> pure (isTyVarName nm || isTcClsNameSpace (occNameSpace (nameOccName nm)))
   XExpr (ExpandedThingRn (HSE (ExprCtxt orig) _)) -> isUnadornedTypeExpr orig
   _ -> pure False
+
+-- | Demote a parameterless type synonym whose expansion is a closed tree of
+-- promoted data constructors to the corresponding renamed expression.
+-- See Note [Promoted synonyms as retained arguments].
+demotePromotedSynonym :: SrcSpanAnnA -> Name -> TcM (Maybe (LHsExpr GhcRn))
+demotePromotedSynonym loc name
+  | isTyConName name = do
+      thing <- tcLookup name
+      pure $ case thing of
+        AGlobal (ATyCon tc) | Just ([], rhs) <- synTyConDefn_maybe tc -> demote rhs
+        _ -> Nothing
+  | otherwise = pure Nothing
+  where
+    demote ty
+      | Just ty' <- coreView ty = demote ty'
+      | Just (tc, args) <- splitTyConApp_maybe ty
+      , Just dc <- isPromotedDataCon_maybe tc
+      = let con = dataConName dc
+            hd  = L loc (HsVar noExtField (L (l2l loc) (WithUserRdr (nameRdrName con) con)))
+            vis = [arg | (bndr, arg) <- zip (tyConBinders tc) args, isVisibleTyConBinder bndr]
+        in mkHsApps hd <$> traverse demote vis
+      | otherwise = Nothing
+
+{- Note [Promoted synonyms as retained arguments]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A retained argument can name a type synonym:
+
+  type One = Succ Zero
+  fz :: foreach (n :: Nat) -> Fin (Succ n)
+  u = fz One
+
+The renamer resolves One to the synonym, because the term namespace has no
+One (GHC Proposal #378, §4.3, rule 3). The argument is in the Static Subset
+(§4.7). Demote the expansion of the synonym to the expression Succ Zero, and
+check that expression as the argument. The runtime value and the index are
+then the same constructor tree. Demote only a synonym without parameters
+whose expansion contains only promoted data constructors.
+-}
 
 -- | Convert a visible @\@arg@ type argument into a retained term expression.
 type_to_retained_expr :: LHsWcType GhcRn -> TcM (LHsExpr GhcRn)

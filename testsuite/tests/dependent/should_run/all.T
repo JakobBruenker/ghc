@@ -295,3 +295,4 @@ test('DepPluginsPackageDb',
       extra_files(['plugins_package_db', 'NativePluginsGeneral.hs', 'NativeObsEqPlugin.hs'])],
      makefile_test, ['DepPluginsPackageDb'])
 test('PromotedConCallbackTypeApp', normal, compile_and_run, [''])
+test('NativeSynonymRetainedArg', normal, compile_and_run, [''])
