@@ -425,6 +425,9 @@ DepPackageFacadeDb:
 	  grep -Fq 'GHC-87110' hidden.log )
 
 # 7. Shared plugin package DB exercising general GHC plugins and dependent-obs-eq.
+#    The recipe builds dependent-base once into plug_db as a hidden package.
+#    Only the compiles that use -package dependent-base see it. The four matrix
+#    plugins run on that build, so they also see the dependent-base modules.
 DepPluginsPackageDb:
 	@set -euo pipefail; \
 	libdir="$$('$(TEST_HC)' --print-libdir)"; \
@@ -432,7 +435,7 @@ DepPluginsPackageDb:
 	ar_cmd="$$('$(TEST_HC)' --info | sed -n 's/^ ,("ar command","\(.*\)")$$/\1/p')"; \
 	'$(RUNGHC)' plugins_package_db/clone_plugin_pkg_db.hs '$(TEST_HC)' "$$libdir" '$(GHC_PKG)' plug_db; \
 	pflags="-v0 -clear-package-db -package-db plug_db"; \
-	mkdir -p api_o2 gen_lib obs_lib; \
+	mkdir -p api_o2 gen_lib obs_lib base_lib; \
 	$(HC_BASE) $$pflags -O2 -dynamic -package ghc NativePluginsGeneral.hs -outputdir api_o2 -o api_o2/api-check; \
 	./api_o2/api-check; \
 	g_unit="test-general-plugins-0.1"; \
@@ -445,6 +448,8 @@ DepPluginsPackageDb:
 	ghc_id="$$('$(GHC_PKG)' --package-db plug_db field ghc id --simple-output | head -n1)"; \
 	cont_id="$$('$(GHC_PKG)' --package-db plug_db field containers id --simple-output | head -n1)"; \
 	time_id="$$('$(GHC_PKG)' --package-db plug_db field time id --simple-output | head -n1)"; \
+	exp_id="$$('$(GHC_PKG)' --package-db plug_db field ghc-experimental id --simple-output | head -n1)"; \
+	int_id="$$('$(GHC_PKG)' --package-db plug_db field ghc-internal id --simple-output | head -n1)"; \
 	printf 'name: test-general-plugins\nversion: 0.1\nid: %s\nkey: %s\nexposed: True\nexposed-modules: TestTcPlugin TestSourcePlugin TestHoleFitPlugin TestCoreInspectPlugin TestCoreMutatePlugin TestLatePlugin\nimport-dirs: "%s/gen_lib"\nlibrary-dirs: "%s/gen_lib"\ndynamic-library-dirs: "%s/gen_lib"\nhs-libraries: HS%s\ndepends: %s %s\n' \
 	  "$$g_unit" "$$g_unit" "$$PWD" "$$PWD" "$$PWD" "$$g_unit" "$$base_id" "$$ghc_id" | '$(GHC_PKG)' --package-db plug_db register - >/dev/null; \
 	o_unit="dependent-obs-eq-0.1.0.0"; \
@@ -455,25 +460,34 @@ DepPluginsPackageDb:
 	$(HC_BASE) $$pflags -shared -dynamic -no-hs-main -package base -package containers -package ghc -package time "-optl-Wl,-soname,$$o_so" $$(find obs_lib -name '*.dyn_o' | sort) -o "obs_lib/$$o_so" 2>/dev/null; \
 	printf 'name: dependent-obs-eq\nversion: 0.2.0.0\nid: %s\nkey: %s\nexposed: True\nexposed-modules: Dependent.ObsEq Dependent.Plugin.ObsEq\nhidden-modules: Dependent.ObsEq.Domain Dependent.ObsEq.Internal Dependent.Plugin.ObsEq.Rewrite\nimport-dirs: "%s/obs_lib"\nlibrary-dirs: "%s/obs_lib"\ndynamic-library-dirs: "%s/obs_lib"\nhs-libraries: HS%s\ndepends: %s %s %s %s\n' \
 	  "$$o_unit" "$$o_unit" "$$PWD" "$$PWD" "$$PWD" "$$o_unit" "$$base_id" "$$cont_id" "$$ghc_id" "$$time_id" | '$(GHC_PKG)' --package-db plug_db register - >/dev/null; \
-	export LD_LIBRARY_PATH="$$PWD/gen_lib:$$PWD/obs_lib$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}"; \
+	export LD_LIBRARY_PATH="$$PWD/gen_lib:$$PWD/obs_lib:$$PWD/base_lib$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}"; \
+	b_unit="dependent-base-0.1.0.0"; \
+	b_so="libHS$${b_unit}-ghc$${ghc_ver}.so"; \
+	b_mods="$(DEPENDENT_BASE_DIR)/src/Data/Nat/Dependent.hs $(DEPENDENT_BASE_DIR)/src/Data/Nat/Dependent/Properties.hs"; \
+	: > base_lib/trace; \
+	$(HC_BASE) $$pflags -O2 -XGHC2024 -dynamic-too --make -this-unit-id "$$b_unit" -package base -package ghc-experimental -package ghc-internal -package test-general-plugins -fplugin=TestTcPlugin -fplugin=TestSourcePlugin -fplugin=TestHoleFitPlugin -fplugin=TestCoreInspectPlugin -fplugin-opt=TestTcPlugin:base_lib/trace -fplugin-opt=TestSourcePlugin:base_lib/trace -fplugin-opt=TestHoleFitPlugin:base_lib/trace -fplugin-opt=TestCoreInspectPlugin:base_lib/trace -i"$(DEPENDENT_BASE_DIR)/src" -odir base_lib -hidir base_lib $$b_mods; \
+	"$$ar_cmd" rcs "base_lib/libHS$${b_unit}.a" $$(find base_lib -name '*.o' | sort); \
+	$(HC_BASE) $$pflags -shared -dynamic -no-hs-main -package base -package ghc-experimental -package ghc-internal "-optl-Wl,-soname,$$b_so" $$(find base_lib -name '*.dyn_o' | sort) -o "base_lib/$$b_so" 2>/dev/null; \
+	printf 'name: dependent-base\nversion: 0.1.0.0\nid: %s\nkey: %s\nexposed: False\nexposed-modules: Data.Decision Data.Fin.Dependent Data.List.Dependent Data.Nat.Dependent Data.Nat.Dependent.Properties Data.Type.Equality.Dependent Data.Vec.Dependent\nhidden-modules: Data.Nat.Dependent.Internal\nimport-dirs: "%s/base_lib"\nlibrary-dirs: "%s/base_lib"\ndynamic-library-dirs: "%s/base_lib"\nhs-libraries: HS%s\ndepends: %s %s %s\n' \
+	  "$$b_unit" "$$b_unit" "$$PWD" "$$PWD" "$$PWD" "$$b_unit" "$$base_id" "$$exp_id" "$$int_id" | '$(GHC_PKG)' --package-db plug_db register - >/dev/null; \
 	for plug in TestTcPlugin TestSourcePlugin TestHoleFitPlugin TestCoreInspectPlugin; do \
 	  mkdir -p "mat_$$plug/nc" "mat_$$plug/cg"; \
 	  : > "mat_$$plug/nc/trace"; \
 	  sed 's/module Main (main) where/module DepProg (main) where/' plugins_package_db/DepProg.hs > "mat_$$plug/nc/DepProg.hs"; \
-	  $(HC_BASE) $$pflags --make -fno-code -fwrite-interface -package ghc-experimental -package ghc-internal -XGHC2024 -package test-general-plugins "-fplugin=$$plug" "-fplugin-opt=$$plug:mat_$$plug/nc/trace" -i -i"$(DEPENDENT_BASE_DIR)/src" -i"mat_$$plug/nc" -odir "mat_$$plug/nc/b" -hidir "mat_$$plug/nc/b" "mat_$$plug/nc/DepProg.hs"; \
+	  $(HC_BASE) $$pflags --make -fno-code -fwrite-interface -package ghc-experimental -package ghc-internal -XGHC2024 -package test-general-plugins "-fplugin=$$plug" "-fplugin-opt=$$plug:mat_$$plug/nc/trace" -i -package dependent-base -i"mat_$$plug/nc" -odir "mat_$$plug/nc/b" -hidir "mat_$$plug/nc/b" "mat_$$plug/nc/DepProg.hs"; \
 	  : > "mat_$$plug/cg/trace"; \
 	  cp plugins_package_db/DepProg.hs "mat_$$plug/cg/DepProg.hs"; \
-	  $(HC_BASE) $$pflags -O2 -dynamic --make -package ghc-experimental -package ghc-internal -XGHC2024 -package test-general-plugins "-fplugin=$$plug" "-fplugin-opt=$$plug:mat_$$plug/cg/trace" -i -i"$(DEPENDENT_BASE_DIR)/src" -i"mat_$$plug/cg" -odir "mat_$$plug/cg/b" -hidir "mat_$$plug/cg/b" "mat_$$plug/cg/DepProg.hs" -o "mat_$$plug/cg/prog"; \
+	  $(HC_BASE) $$pflags -O2 -dynamic --make -package ghc-experimental -package ghc-internal -XGHC2024 -package test-general-plugins "-fplugin=$$plug" "-fplugin-opt=$$plug:mat_$$plug/cg/trace" -i -package dependent-base -i"mat_$$plug/cg" -odir "mat_$$plug/cg/b" -hidir "mat_$$plug/cg/b" "mat_$$plug/cg/DepProg.hs" -o "mat_$$plug/cg/prog"; \
 	  "./mat_$$plug/cg/prog"; \
 	  case "$$plug" in \
 	    TestTcPlugin) grep -Fq 'tc-init' "mat_$$plug/cg/trace" ;; \
-	    TestSourcePlugin) grep -Fq 'parsed:Main' "mat_$$plug/cg/trace" && grep -Fq 'typechecked:Data.Nat.Dependent' "mat_$$plug/cg/trace" ;; \
+	    TestSourcePlugin) grep -Fq 'parsed:Main' "mat_$$plug/cg/trace" && grep -Fq 'typechecked:Data.Nat.Dependent' base_lib/trace ;; \
 	    TestCoreInspectPlugin) grep -Fq 'core:Main:' "mat_$$plug/cg/trace" ;; \
 	  esac; \
 	done; \
 	mkdir -p holes neg_m1 neg_m2 neg_late; \
 	cp plugins_package_db/ProofWithHoles.hs holes/; \
-	! $(HC_BASE) $$pflags --make -fno-code -fwrite-interface -frefinement-level-hole-fits=1 -package ghc-experimental -package ghc-internal -XGHC2024 -package test-general-plugins -fplugin=TestTcPlugin -fplugin=TestSourcePlugin -fplugin=TestHoleFitPlugin -fplugin=TestCoreInspectPlugin -i -i"$(DEPENDENT_BASE_DIR)/src" -iholes -odir holes/b -hidir holes/b holes/ProofWithHoles.hs > holes/out.log 2>&1; \
+	! $(HC_BASE) $$pflags --make -fno-code -fwrite-interface -frefinement-level-hole-fits=1 -package ghc-experimental -package ghc-internal -XGHC2024 -package test-general-plugins -fplugin=TestTcPlugin -fplugin=TestSourcePlugin -fplugin=TestHoleFitPlugin -fplugin=TestCoreInspectPlugin -i -package dependent-base -iholes -odir holes/b -hidir holes/b holes/ProofWithHoles.hs > holes/out.log 2>&1; \
 	grep -Fq 'pluginSynthesizedFit' holes/out.log && grep -Fq 'sawGlobalPairAtSkolem' holes/out.log && grep -Fq 'sawSigSkolR1InScope' holes/out.log && grep -Fq 'Refl ::' holes/out.log && grep -Fq 'plusZero (_ :: Nat)' holes/out.log; \
 	! $(HC_BASE) $$pflags -O0 -dynamic -c -package test-general-plugins -fplugin=TestCoreMutatePlugin -odir neg_m1 -hidir neg_m1 plugins_package_db/BadLookup.hs > neg_m1/out.log 2>&1; \
 	grep -Eq '\[GHC-(70565|68947)\]' neg_m1/out.log; \
