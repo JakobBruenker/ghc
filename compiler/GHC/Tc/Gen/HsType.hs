@@ -7276,6 +7276,33 @@ freshAnonArgTyVars = zipWithM
   (\i dom -> (`mkTyVar` dom) <$> newSysName (mkTyVarOcc ("arg" ++ show i)))
   [1 :: Int ..]
 
+-- | Replace captured runtime 'Id's, then apply a capture substitution.
+-- See Note [Replace captured Ids before substitution].
+substSynthCaptures :: VarEnv Type -> Subst.Subst -> Type -> Type
+substSynthCaptures id_env subst = Subst.substTy subst . replaceTypeTermIds id_env
+
+{- Note [Replace captured Ids before substitution]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A synthesized family abstracts its captured type variables and its captured
+runtime Ids. The capture substitution maps a captured type variable a to a
+fresh parameter a'. The Id environment maps a captured Id to a fresh type
+parameter. The kind of that parameter is already in the target context.
+
+The capture substitution does not map a captured Id. The Id is in its
+in-scope set only for capture avoidance. Thus replace the captured Ids first,
+and then apply the substitution. Use substSynthCaptures for this order.
+
+The reverse order gives substTy a source Id with its source type. For example:
+
+  p :: forall a. foreach (cmp :: a -> a -> Ordering) -> ...
+  p cmp x prf = subst (\o -> step cmp o :~: True) ...
+
+The lambda captures a and cmp. If substTy runs first, it finds the function
+head cmp with the type a -> a -> Ordering, but it expects a' -> a' -> Ordering.
+It then panics. See Note [Substituting runtime Id metadata] in
+GHC.Core.TyCo.Subst.
+-}
+
 -- | Sort free 'TyVar's and runtime index 'Id's in dependency order with
 -- 'scopedSort' and allocate fresh 'TyVar' parameters for a synthesized family.
 abstractSynthCaptures :: [Var] -> [Var] -> TcM (Subst.Subst, [(TyVar, Var)], Type -> Type)
@@ -7283,7 +7310,7 @@ abstractSynthCaptures raw_fvs extra_in_scope = do
   let ordered_fvs = scopedSort raw_fvs
       init_subst  = Subst.mkEmptySubst (mkInScopeSet (mkVarSet (ordered_fvs ++ extra_in_scope)))
       alloc (subst, id_acc) v = do
-        let ki = Subst.substTy subst (replaceTypeTermIds id_acc (varType v))
+        let ki = substSynthCaptures id_acc subst (varType v)
         nm <- newSysName (mkTyVarOccFS (occNameFS (nameOccName (getName v))))
         let tv      = mkTyVar nm ki
             subst'  = if isTyVar v
@@ -7294,8 +7321,7 @@ abstractSynthCaptures raw_fvs extra_in_scope = do
                         else id_acc
         pure ((subst', id_acc'), (tv, v))
   ((subst1, id_map), pairs) <- mapAccumLM alloc (init_subst, emptyVarEnv) ordered_fvs
-  let subst_all s ty = Subst.substTy s (replaceTypeTermIds id_map ty)
-  pure (subst1, pairs, subst_all subst1)
+  pure (subst1, pairs, substSynthCaptures id_map subst1)
 
 -- | Queue a post-knot validity check for a synthesized family or synonym in the
 -- current 'TyClGroup'.
@@ -7766,11 +7792,10 @@ tcSomeTypeInHsType mode rn_ty sigma_nm dom_hs lam_loc bndr body_hs exp_kind = do
           let p_all_tvs = map fst cap_pairs
               (p_invis_tvs, p_vis_tvs) = splitAt (length invis_caps) p_all_tvs
               p_invis = zip p_invis_tvs (map snd invis_caps)
-              x_tv0   = mkTyVar x_nm (Subst.substTy subst_c ( replaceTypeTermIds
-                          (mkVarEnv [(ov, mkTyVarTy pv) | (pv, ov) <- cap_pairs, isId ov]) dom_ty ))
+              x_tv0   = mkTyVar x_nm (substSynthCaptures id_env subst_c dom_ty)
               subst_x = Subst.extendTvSubstAndInScope subst_c x_skol (mkTyVarTy x_tv0)
               id_env  = mkVarEnv [(ov, mkTyVarTy pv) | (pv, ov) <- cap_pairs, isId ov]
-              sub_ty  = res_rec . replaceTypeTermIds id_env . Subst.substTy subst_x
+              sub_ty  = res_rec . substSynthCaptures id_env subst_x
               x_tv    = setTyVarKind x_tv0 (res_rec (tyVarKind x_tv0))
               p_invis' = [(setTyVarKind tv (res_rec (tyVarKind tv)), sp) | (tv, sp) <- p_invis]
               p_vis'   = [setTyVarKind tv (res_rec (tyVarKind tv)) | tv <- p_vis_tvs]
@@ -8145,7 +8170,7 @@ tcHsTypeLambda mb_pre_syn mode src binders0 body0 exp_kind = do
     alloc_skol_binders subst0 id_env rec_tenv skols =
       mapAccumLM (\s tv -> do
         nm <- newSysName (mkTyVarOccFS (occNameFS (nameOccName (getName tv))))
-        let ki  = resolveRecTcTypes rec_tenv (replaceTypeTermIds id_env (Subst.substTy s (tyVarKind tv)))
+        let ki  = resolveRecTcTypes rec_tenv (substSynthCaptures id_env s (tyVarKind tv))
             tv' = mkTyVar nm ki
         pure (Subst.extendTvSubstAndInScope s tv (mkTyVarTy tv'), tv')) subst0 skols
 
@@ -8159,7 +8184,7 @@ tcHsTypeLambda mb_pre_syn mode src binders0 body0 exp_kind = do
       (subst_z, z_tvs)   <- alloc_skol_binders subst_m id_env rec_tenv
                               [setTyVarKind sk dk | (sk, dk) <- zip z_skols dom_kinds]
       let mid_out  = zip mid_tvs (map snd mid_invis)
-          sub_raw  = replaceTypeTermIds id_env . Subst.substTy subst_z
+          sub_raw  = substSynthCaptures id_env subst_z
           sub_rec  = res_rec . sub_raw
           res_k'   = sub_rec res_kind
           rhs_raw  = sub_raw body_ty
@@ -8253,7 +8278,7 @@ tcHsTypeLambda mb_pre_syn mode src binders0 body0 exp_kind = do
       (subst_z, z_tvs)   <- alloc_skol_binders subst_m id_env rec_tenv
                               [setTyVarKind sk dk | (sk, dk) <- zip z_skols dom_kinds]
       let mid_out   = zip mid_tvs (map snd mid_invis)
-          sub_raw   = replaceTypeTermIds id_env . Subst.substTy subst_z
+          sub_raw   = substSynthCaptures id_env subst_z
           sub_rec   = res_rec . sub_raw
           res_k'    = sub_rec res_kind
           tcbs      = mkDependentTyConBinders p_invis p_vis mid_out z_tvs res_k'
@@ -8272,7 +8297,7 @@ tcHsTypeLambda mb_pre_syn mode src binders0 body0 exp_kind = do
                         filterOut (\v -> isId v || v `elemVarSet` orig_bound_set) $
                           tyCoVarsOfTypesList (row_mid_tys0 ++ [pat_ty0, rhs_ty0])
         (subst_p, _) <- alloc_skol_binders subst_z id_env rec_tenv pat_fvs
-        let sub_row  = res_rec . replaceTypeTermIds id_env . Subst.substTy subst_p
+        let sub_row  = res_rec . substSynthCaptures id_env subst_p
             mid_tys' = map sub_row row_mid_tys0
             pat_ty'  = sub_row pat_ty0
             rhs_ty'  = sub_row rhs_ty0
@@ -8424,14 +8449,14 @@ tcHsTypeCase mode src scrut_hs rows exp_kind = do
             let id_env  = mkVarEnv [(ov, mkTyVarTy pv) | (pv, ov) <- cap_pairs, isId ov]
             (subst_c, abs_tvs) <- mapAccumLM (\s (atv, _) -> do
               nm <- newSysName (mkTyVarOcc "$fam_idx")
-              let ki  = res_rec (replaceTypeTermIds id_env (Subst.substTy s (tyVarKind atv)))
+              let ki  = res_rec (substSynthCaptures id_env s (tyVarKind atv))
                   tv' = mkTyVar nm ki
               pure (Subst.extendTvSubstAndInScope s atv (mkTyVarTy tv'), tv')) subst_c0 fam_abs_pairs
             let (p_invis_ps, p_vis_ps) = splitAt (length invis_specs) cap_pairs
                 p_invis   = [(setTyVarKind tv (res_rec (tyVarKind tv)), sp) | ((tv, _), (_, sp)) <- zip p_invis_ps invis_specs]
                 fam_invis = p_invis ++ [(tv, InferredSpec) | tv <- abs_tvs]
                 p_vis     = [setTyVarKind tv (res_rec (tyVarKind tv)) | (tv, _) <- p_vis_ps]
-                sub_raw   = replaceTypeTermIds id_env . Subst.substTy subst_c
+                sub_raw   = substSynthCaptures id_env subst_c
                 sub_rec   = res_rec . sub_raw
                 scrut_k_sub = sub_rec pat_scrut_k
                 res_k_sub   = sub_rec res_k
@@ -8453,10 +8478,10 @@ tcHsTypeCase mode src scrut_hs rows exp_kind = do
               (subst_p, pat_pairs) <- mapAccumLM (\s tv -> do
                 let occ = mkTyVarOccFS (occNameFS (nameOccName (getName tv)))
                 nm <- (\u -> mkInternalName u occ rloc) <$> newUnique
-                let ki  = res_rec (replaceTypeTermIds id_env (Subst.substTy s (tyVarKind tv)))
+                let ki  = res_rec (substSynthCaptures id_env s (tyVarKind tv))
                     tv' = mkTyVar nm ki
                 pure (Subst.extendTvSubstAndInScope s tv (mkTyVarTy tv'), (tv, tv'))) subst_c pat_vs
-              let sub_row = res_rec . replaceTypeTermIds id_env . Subst.substTy subst_p
+              let sub_row = res_rec . substSynthCaptures id_env subst_p
                   pat_ty' = sub_row pat_ty0
                   rhs_ty' = sub_row rhs_ty0
                   lhs_tys = mkTyVarTys cap_tvs ++ [pat_ty']

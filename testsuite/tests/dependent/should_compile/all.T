@@ -273,3 +273,4 @@ test('NativeBodyImportWarnNone', [extra_files(['NativeBodyImportWarnProv.hs'])],
 test('NativeBodyImportMinimal',
      [extra_files(['NativeBodyExportProv.hs', 'NativeBodyImportWarn.hs'])],
      makefile_test, ['NativeBodyImportMinimal'])
+test('NativeLambdaCapturesPolyFunction', normal, compile, ['-dcore-lint'])
