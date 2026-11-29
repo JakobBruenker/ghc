@@ -77,6 +77,7 @@ import GHC.Tc.Gen.SourceTable (sourceRuleOwners)
 import GHC.Tc.Gen.SizeChange
   ( SctVerdict (..), SizeArg (..), SizePat (..), callGraph, extendedSct, sizeChange )
 import GHC.Tc.Types (TcGblEnv (..))
+import GHC.Tc.Types.Evidence (HsWrapper, TcEvBinds)
 import GHC.Tc.Utils.Monad (updGblEnv)
 import GHC.Types.Error
   ( Messages
@@ -126,7 +127,7 @@ import GHC.Types.Var.Set
   , mkVarSet
   )
 import GHC.Unit.External (ExternalPackageState (..))
-import GHC.Unit.Module (Module, moduleUnitId)
+import GHC.Unit.Module (Module, moduleUnit, moduleUnitId)
 import GHC.Utils.Error (mkMsgEnvelope)
 import GHC.Utils.Logger (DumpFormat (FormatText), logHasDumpFlag, putDumpFileMaybe')
 import GHC.Utils.Misc (equalLength)
@@ -424,8 +425,9 @@ data TopBinding = TopBinding
 -- See Note [Advisory totality report].
 data BindingCore = BindingCore
   { bc_coverage :: !(Maybe TotalityReason)
-  , bc_checked  :: !Bool
-    -- ^ The coverage check covered every match, so @patError@ is unreachable
+  , bc_checked  :: Bool
+    -- ^ The coverage check covered every match, so @patError@ is unreachable.
+    -- Lazy: only a call of @patError@ needs it.
   , bc_pairs    :: ![(Id, CoreExpr)]
   }
 
@@ -661,11 +663,20 @@ allMatchesChecked dflags = go
           groupChecked mg && and (gmapQ go node)
       | Just mg <- cast node :: Maybe (MatchGroup GhcTc (LHsCmd GhcTc)) =
           groupChecked mg && and (gmapQ go node)
+      | hasNoExpr node = True
       | otherwise = and (gmapQ go node)
 
     groupChecked :: MatchGroup GhcTc body -> Bool
     groupChecked (MG { mg_ext = MatchGroupTc { mg_origin = origin }, mg_alts = L _ alts }) =
       and [ isMatchContextPmChecked dflags origin (m_ctxt m) | L _ m <- alts ]
+
+-- | Parts of a typechecked binding that contain no source expression. The
+-- generic walks stop there, because types and evidence are large.
+hasNoExpr :: Data a => a -> Bool
+hasNoExpr node =
+  isJust (cast node :: Maybe Type) || isJust (cast node :: Maybe Coercion)
+    || isJust (cast node :: Maybe HsWrapper) || isJust (cast node :: Maybe TcEvBinds)
+    || isJust (cast node :: Maybe Var) || isJust (cast node :: Maybe SrcSpan)
 
 -- | The first source occurrence of a name in a binding.
 occurrenceSpan :: Name -> LHsBind GhcTc -> Maybe SrcSpan
@@ -678,6 +689,7 @@ occurrenceSpan nm bind = case sortBy leftmost_smallest (go bind) of
       | Just (L l e) <- (cast node :: Maybe (LHsExpr GhcTc))
       , Just v <- occVar e
       , sameBinder (idName v) = [locA l]
+      | hasNoExpr node = []
       | otherwise = concat (gmapQ go node)
 
     occVar :: HsExpr GhcTc -> Maybe Id
@@ -756,7 +768,7 @@ data WalkEnv = WalkEnv
   , we_aliases :: !(VarEnv Id)
   , we_known   :: !(VarEnv (DataCon, [Id]))
   , we_nodes   :: !(VarEnv NodeShape)
-  , we_checked :: !Bool
+  , we_checked :: Bool
   , we_bound   :: !VarSet
     -- ^ The variables that the top-level binding binds. Other free
     -- variables that are not top-level bindings are evidence bindings of
@@ -1189,8 +1201,8 @@ coreTyCons expr = case expr of
     altTcs _            = []
 
 -- | Is a TyCon not strictly positive? A local TyCon uses the analysis of the
--- whole module; an imported one gets its own SCC. The table is lazy, so each
--- TyCon is analysed at most once.
+-- whole module. The imported TyCons that the module reaches get their SCCs
+-- from one graph. The table is lazy, so each TyCon is analysed at most once.
 -- See Note [Positivity through type families and indices].
 nonPositiveTyCon :: FamInstEnvs -> Module -> NameSet -> [TyCon] -> TyCon -> Bool
 nonPositiveTyCon fam_envs this_mod local_non_pos universe = \tc ->
@@ -1198,29 +1210,46 @@ nonPositiveTyCon fam_envs this_mod local_non_pos universe = \tc ->
   where
     memo = mkNameEnv [ (tyConName tc, compute tc) | tc <- universe ]
     compute tc
-      | nameModule_maybe (tyConName tc) == Just this_mod = tyConName tc `elemNameSet` local_non_pos
-      | not (isAlgTyCon tc) || isClassTyCon tc || isAbstractTyCon tc || isFamilyTyCon tc = False
-      | otherwise = not (isStrictlyPositiveDatatype fam_envs (importedScc tc) tc)
+      | isLocal tc = tyConName tc `elemNameSet` local_non_pos
+      | not (isImportedData tc) = False
+      | otherwise = not (isStrictlyPositiveDatatype fam_envs (sccOf tc) tc)
 
-    -- The TyCons that are mutually recursive with an imported TyCon.
-    importedScc tc =
-      let fwd = reach tc
-      in extendNameSet (mkNameSet [ tyConName t | t <- fwd, tyConName tc `elem` map tyConName (reach t) ])
-                       (tyConName tc)
+    isLocal tc = nameModule_maybe (tyConName tc) == Just this_mod
+    isImportedData tc =
+      not (isLocal tc) && isAlgTyCon tc && not (isClassTyCon tc)
+        && not (isAbstractTyCon tc) && not (isFamilyTyCon tc)
 
-    reach start = go emptyNameSet [start] []
+    -- Each imported TyCon that the universe reaches, once, with the TyCons
+    -- that its constructors mention. A cycle of TyCons cannot leave a unit,
+    -- because the units do not depend on each other in a cycle, so the
+    -- search stays in the unit of each TyCon.
+    reached = go emptyNameSet (filter isImportedData universe)
       where
-        go _ [] acc = acc
-        go seen (t : ts) acc
-          | tyConName t `elemNameSet` seen = go seen ts acc
+        go _ [] = []
+        go seen (t : ts)
+          | tyConName t `elemNameSet` seen = go seen ts
           | otherwise =
-              let next = [ t'
-                         | dc <- tyConDataCons t
-                         , let (_, _, eq_spec, theta, orig_args, _) = dataConFullSig dc
-                         , ty <- eqSpecPreds eq_spec ++ theta ++ map scaledThing orig_args
-                         , t' <- reachableTyCons fam_envs ty
-                         , isAlgTyCon t', not (isClassTyCon t') ]
-              in go (extendNameSet seen (tyConName t)) (next ++ ts) (next ++ acc)
+              let next = [ t' | t' <- fieldTyCons t, isImportedData t', sameUnit t t' ]
+              in (t, next) : go (extendNameSet seen (tyConName t)) (next ++ ts)
+
+    sameUnit t t' = fmap moduleUnit (nameModule_maybe (tyConName t))
+                      == fmap moduleUnit (nameModule_maybe (tyConName t'))
+
+    fieldTyCons t =
+      [ t'
+      | dc <- tyConDataCons t
+      , let (_, _, eq_spec, theta, orig_args, _) = dataConFullSig dc
+      , ty <- eqSpecPreds eq_spec ++ theta ++ map scaledThing orig_args
+      , t' <- reachableTyCons fam_envs ty ]
+
+    scc_env = mkNameEnv
+      [ (tyConName t, names)
+      | scc <- stronglyConnCompFromEdgedVerticesUniq
+                 [ DigraphNode t (tyConName t) (map tyConName next) | (t, next) <- reached ]
+      , let ts = flattenSCC scc
+            names = mkNameSet (map tyConName ts)
+      , t <- ts ]
+    sccOf tc = fromMaybe (unitNameSet (tyConName tc)) (lookupNameEnv scc_env (tyConName tc))
 
 -- | Find the data and newtype declarations of the module that contain a
 -- non-strictly-positive recursive occurrence.
