@@ -3204,6 +3204,10 @@ A name of an earlier prompt command also has no import spec. It stays
 rejected too, because nameIsLocalOrFrom treats every interactive module as
 local. runTcInteractive puts the TyCons of earlier commands in the type
 environment, so the ATyCon case above handles them.
+
+GHC.Tc.Gen.SourceTable.nonBootGRE applies the same rule when GHC checks
+whether the types of a table are public. It sees only names of other
+modules, so it accepts every GRE without an import spec.
 -}
 
 -- | Check that an external 'TyCon' referenced by an early source-table

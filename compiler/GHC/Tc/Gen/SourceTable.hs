@@ -127,7 +127,7 @@ import GHC.Types.Name
   , mkInstTyCoOcc, mkSourceFstOcc, mkSourceSndOcc, mkSourceTableOcc, mkTyVarOcc, mkVarOcc, nameModule_maybe
   , nameOccName, nameSrcSpan, nameStableString, occNameString, setOccNameSpace, sourceTableTermOcc, stableNameCmp, tidyNameOcc, tvName )
 import GHC.Types.Name.Env (NameEnv, delFromNameEnv, elemNameEnv, extendNameEnv, extendNameEnv_C, isEmptyNameEnv, lookupNameEnv, mkNameEnv, nonDetNameEnvElts, plusNameEnv_C)
-import GHC.Types.Name.Reader (GlobalRdrEnv, gre_imp, isLocalGRE, is_decl, is_isboot, lookupGRE_Name)
+import GHC.Types.Name.Reader (GlobalRdrElt, GlobalRdrEnv, gre_imp, isLocalGRE, is_decl, is_isboot, lookupGRE_Name)
 import GHC.Types.Name.Set
   ( NameSet, elemNameSet, emptyNameSet, extendNameSet, extendNameSetList, filterNameSet
   , intersectNameSet, intersectsNameSet, isEmptyNameSet, minusNameSet, mkNameSet, nameSetElemsStable
@@ -4006,8 +4006,18 @@ publicCaseType env exported imported = visibleCaseType (\n -> if nameModule_mayb
 visibleCaseType :: (Name -> Bool) -> TyCon -> Bool
 visibleCaseType available tc = all available (tyConName tc : map dataConName (tyConDataCons tc))
 
+-- | Whether a name of another module is in scope through a non-boot GRE.
 ordinaryImport :: GlobalRdrEnv -> Name -> Bool
-ordinaryImport rdr_env name = maybe False (any ((== NotBoot) . is_isboot . is_decl) . gre_imp) (lookupGRE_Name rdr_env name)
+ordinaryImport rdr_env name = maybe False nonBootGRE (lookupGRE_Name rdr_env name)
+
+-- | Whether a GRE of another module comes from a checked definition. A GRE
+-- without an import spec names a top-level definition of a module that GHCi
+-- loaded with *M scope, or of an earlier prompt command.
+-- See Note [Source tables under GHCi module scope] in GHC.Tc.Module.
+nonBootGRE :: GlobalRdrElt -> Bool
+nonBootGRE gre = isEmptyBag imps || any ((== NotBoot) . is_isboot . is_decl) imps
+  where
+    imps = gre_imp gre
 
 rebuildSourceFamilyWith :: (TyCon -> TyCon) -> TyCon -> TyCon
 rebuildSourceFamilyWith subst_tc table
@@ -4989,7 +4999,7 @@ sourceTableTyCons local final_exports raw_binds = do
     publicTableTypes env exported table =
       let tables = sourceTableWithCallees table; rdr_env = tcg_rdr_env env; imported = ordinaryImport rdr_env
           not_boot n | nameModule_maybe n == Just (tcg_semantic_mod env) = n `elemNameSet` exported
-                     | Just gre <- lookupGRE_Name rdr_env n = any ((== NotBoot) . is_isboot . is_decl) (gre_imp gre)
+                     | Just gre <- lookupGRE_Name rdr_env n = nonBootGRE gre
                      | otherwise = True
           builtin tc = tc == listTyCon || isBoxedTupleTyCon tc || isKindTyCon tc
       in all (\tc -> builtin tc || publicCaseType env exported imported tc) (tablePromotedParents True tables) &&

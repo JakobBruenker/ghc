@@ -5,5 +5,7 @@ test('NativeGhciModuleScope', extra_files(['GhciScopeDefs.hs']),
      ghci_script, ['NativeGhciModuleScope.script'])
 test('NativeGhciLaterCommand', extra_files(['GhciScopeDefs.hs']),
      ghci_script, ['NativeGhciLaterCommand.script'])
+test('NativeGhciModuleScopeCallee', extra_files(['GhciScopeDefs.hs']),
+     ghci_script, ['NativeGhciModuleScopeCallee.script'])
 test('GhciPromptMainStock', extra_files(['GhciStockMain.hs']),
      ghci_script, ['GhciPromptMainStock.script'])
