@@ -1774,7 +1774,7 @@ tcDataConPatWithIndex index (L con_span con_name) data_con pat_ty_scaled
     tc_rep_fields mc subst refs pos ((Nothing, arg_ty) : args) (pat : pats)
       = setSrcSpanA (getLoc pat) $
         do { let orig_ty = scaleScaled (scaledMult pat_ty_scaled) (substScaledTy subst arg_ty)
-           ; co <- refine_rep_type (isRetainedVarPat (strip_par_pat pat)) refs (scaledThing orig_ty)
+           ; co <- refine_rep_type (isRetainedVarPat pat) refs (scaledThing orig_ty)
            ; let scaled_ty = Scaled (scaledMult orig_ty) (pSnd (coercionKind co))
                  wrap_pat (L loc checked) = L loc (mkHsWrapPat (mkWpCastN co) checked (scaledThing orig_ty))
            ; (pat', (pats', r)) <- tcConArg (RealDataCon data_con) penv (pos, pat, scaled_ty) $
@@ -1783,9 +1783,7 @@ tcDataConPatWithIndex index (L con_span con_name) data_con pat_ty_scaled
     tc_rep_fields mc subst refs pos ((Just template, arg_ty) : args) (pat : pats)
       = setSrcSpanA (getLoc pat) $
         do { let orig_ty = scaleScaled (scaledMult pat_ty_scaled) (substScaledTy subst arg_ty)
-                 as_pat  = case unLoc (strip_par_pat pat) of
-                             AsPat _ alias inner -> Just (alias, inner)
-                             _                   -> Nothing
+                 as_pat  = split_alias pat
            ; mb_field <- bind_rep_leaf id pat
            ; name <- case mb_field of
                Just (nm, _) -> pure nm
@@ -1824,7 +1822,7 @@ tcDataConPatWithIndex index (L con_span con_name) data_con pat_ty_scaled
                    cont [(idx, mkCoVarCo cv, isJust mb_alias)]
            ; pure (finish_idx_pat loc cv ev_binds checked, r) }
       | ConPat { pat_con = L _ cname, pat_args = PrefixCon x raw_subs }
-          <- unLoc (retainedConPat (strip_par_pat inner_pat))
+          <- unLoc (retainedConPat (strip_con_wrappers inner_pat))
       = do { cl <- tcLookupConLike cname
            ; case cl of
                RealDataCon index_con
@@ -1859,8 +1857,8 @@ tcDataConPatWithIndex index (L con_span con_name) data_con pat_ty_scaled
           let p = add_idx_proof cv eb checked
           in L loc $ maybe (AsPat noExtField (L (noAnnSrcSpan generatedSrcSpan) idx) (L loc p))
                            (const p) mb_alias
-        has_nested_subpats p = case unLoc (retainedConPat (strip_par_pat p)) of
-          ConPat { pat_args = PrefixCon _ subs } -> any (not . isRetainedVarPat . strip_par_pat) subs
+        has_nested_subpats p = case unLoc (retainedConPat (strip_con_wrappers p)) of
+          ConPat { pat_args = PrefixCon _ subs } -> any (not . isRetainedVarPat) subs
           _ -> False
         prep_sub sub_p (Scaled _ sub_ty) =
           do { mb_leaf <- bind_rep_leaf id sub_p
@@ -1870,24 +1868,47 @@ tcDataConPatWithIndex index (L con_span con_name) data_con pat_ty_scaled
                    do { unless (isNativeIndexType sub_ty) $
                           setSrcSpanA (getLoc sub_p) $
                             failWithTc (TcRnRetainedQuantificationError RetainedConstructorArguments)
-                      ; let sub_as = case unLoc (strip_par_pat sub_p) of
-                              AsPat _ a inp -> Just (a, inp)
-                              _             -> Nothing
+                      ; let sub_as = split_alias sub_p
                       ; nm <- maybe (newSysName (mkVarOcc "retained_sub")) (pure . unLoc . fst) sub_as
                       ; pure ( mkLocalId nm ManyTy sub_ty
                              , L (getLoc sub_p) (VarPat noExtField (noLocA nm))
                              , Just (fst <$> sub_as, maybe sub_p snd sub_as) ) } }
         rebuild_par_con (L l (ParPat px inp)) cn x subs = L l (ParPat px (rebuild_par_con inp cn x subs))
+        rebuild_par_con (L l (BangPat bx inp)) cn x subs = L l (BangPat bx (rebuild_par_con inp cn x subs))
+        rebuild_par_con (L l (SigPat sx inp sig)) cn x subs = L l (SigPat sx (rebuild_par_con inp cn x subs) sig)
         rebuild_par_con (L l _) cn x subs = L l (ConPat noExtField (noLocA cn) (PrefixCon x subs))
-        splice_nested prs (ParPat px (L l inp))     = ParPat px (L l (splice_nested prs inp))
-        splice_nested prs (AsPat ax a (L l inp))    = AsPat ax a (L l (splice_nested prs inp))
-        splice_nested prs (XPat (CoPat w inp ty))   = XPat (CoPat w (splice_nested prs inp) ty)
-        splice_nested prs p@(ConPat { pat_args = PrefixCon x subs }) =
-          p { pat_args = PrefixCon x [fromMaybe s (lookup i prs) | (i, s) <- zip [0 :: Int ..] subs] }
-        splice_nested _ p = p
+        splice_nested prs = under_checked_wrappers splice
+          where
+            splice p@(ConPat { pat_args = PrefixCon x subs }) =
+              p { pat_args = PrefixCon x [fromMaybe s (lookup i prs) | (i, s) <- zip [0 :: Int ..] subs] }
+            splice p = p
 
-    strip_par_pat (L _ (ParPat _ p)) = strip_par_pat p
-    strip_par_pat p                  = p
+    -- Look through the wrappers of a constructor pattern.
+    -- See Note [Wrappers of retained constructor patterns].
+    strip_con_wrappers (L _ (ParPat _ p))   = strip_con_wrappers p
+    strip_con_wrappers (L _ (BangPat _ p))  = strip_con_wrappers p
+    strip_con_wrappers (L _ (SigPat _ p _)) = strip_con_wrappers p
+    strip_con_wrappers p                    = p
+
+    -- Split an as-pattern below wrappers. Keep the wrappers on the inner pattern.
+    -- See Note [Wrappers of retained constructor patterns].
+    split_alias (L l (ParPat x p))   = fmap (L l . ParPat x) <$> split_alias p
+    split_alias (L l (BangPat x p))  = fmap (L l . BangPat x) <$> split_alias p
+    split_alias (L l (SigPat x p s)) = fmap (\q -> L l (SigPat x q s)) <$> split_alias p
+    split_alias (L _ (AsPat _ a p))  = Just (a, p)
+    split_alias _                    = Nothing
+
+    -- Apply a change to the checked constructor pattern under its wrappers.
+    -- See Note [Wrappers of retained constructor patterns].
+    under_checked_wrappers :: (Pat GhcTc -> Pat GhcTc) -> Pat GhcTc -> Pat GhcTc
+    under_checked_wrappers f = go
+      where
+        go (ParPat x (L l p))    = ParPat x (L l (go p))
+        go (BangPat x (L l p))   = BangPat x (L l (go p))
+        go (AsPat x a (L l p))   = AsPat x a (L l (go p))
+        go (SigPat x (L l p) s)  = SigPat x (L l (go p)) s
+        go (XPat (CoPat w p ty)) = XPat (CoPat w (go p) ty)
+        go p                     = f p
 
     bind_rep_leaf wrap (L l (ParPat x inp))  = bind_rep_leaf (wrap . L l . ParPat x) inp
     bind_rep_leaf wrap (L l (BangPat x inp)) = bind_rep_leaf (wrap . L l . BangPat x) inp
@@ -1907,15 +1928,14 @@ tcDataConPatWithIndex index (L con_span con_name) data_con pat_ty_scaled
                        ; later <- refine_rep_type keep_idx rest (pSnd (coercionKind co))
                        ; pure (mkTransCo co later) }
 
-    add_idx_proof cv eb (ParPat x (L l p))    = ParPat x (L l (add_idx_proof cv eb p))
-    add_idx_proof cv eb (AsPat x a (L l p))   = AsPat x a (L l (add_idx_proof cv eb p))
-    add_idx_proof cv eb p@(ConPat { pat_con_ext = ext })
-      = assertPpr (null (cpt_dicts ext) && null (cpt_tvs ext) && empty_ev (cpt_binds ext)) (ppr p) $
-          p { pat_con_ext = ext { cpt_dicts = [cv], cpt_binds = eb } }
+    add_idx_proof cv eb = under_checked_wrappers attach
       where
+        attach p@(ConPat { pat_con_ext = ext })
+          = assertPpr (null (cpt_dicts ext) && null (cpt_tvs ext) && empty_ev (cpt_binds ext)) (ppr p) $
+              p { pat_con_ext = ext { cpt_dicts = [cv], cpt_binds = eb } }
+        attach p = pprPanic "tcDataConPatWithIndex: not an index constructor" (ppr p)
         empty_ev ev@EvBinds{} = isEmptyTcEvBinds ev
         empty_ev TcEvBinds{}  = False
-    add_idx_proof _ _ p = pprPanic "tcDataConPatWithIndex: not an index constructor" (ppr p)
 
 {- Note [Wildcards in indexed GADT cases]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1949,6 +1969,32 @@ McBride & McKinna 2006; Cockx, Devriese & Piessens, ICFP 2014; GHC Proposal
    families (checking constrained family domains and rewriting family-free
    arguments under lexical nominal Givens when stuck) so a closed or open type
    family returning a dependent package matches directly.
+-}
+
+{- Note [Wrappers of retained constructor patterns]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A retained constructor field can wrap its constructor pattern in
+parentheses, bangs, type signatures and as-patterns, in any order and at
+any depth, as in MkD !(Succ _) _, MkD (m@(Succ _) :: Nat) _ or
+MkD (Succ !(Succ _)) _. Treat all of them in one way:
+
+* The source checks look through the wrappers: retainedConPat,
+  tcRetainedCon, strip_con_wrappers and split_alias. An as-pattern below
+  other wrappers becomes the outer alias, and the other wrappers stay on
+  the inner pattern. So tcConArg still checks each type signature.
+* tcConArg keeps the wrappers in the checked pattern. under_checked_wrappers
+  finds the checked ConPat below ParPat, BangPat, AsPat, SigPat and CoPat.
+  The index proof attaches to that ConPat.
+
+A bang on a constructor pattern has no effect, because the constructor
+match forces the field anyway. A bang on a variable field pattern keeps its
+demand (see bind_rep_leaf).
+
+A lazy pattern ~(Succ _) and a view pattern (f -> Succ _) are not
+wrappers. A lazy match cannot supply the Given that the field is Succ,
+because it does not force the field. GHC also rejects lazy GADT matches.
+A view pattern matches the result of f, not the field. Both give the
+existing GHC-83605 error.
 -}
 
 -- | Expose the ordinary constructor syntax of a selected retained pattern.

@@ -306,3 +306,4 @@ test('NativeClosedCallPartialTableWrong',
       extra_files(['../should_run/NativeClosedCallPartialTableProv.hs'])],
      multimod_compile_fail, ['NativeClosedCallPartialTableWrong', '-v0'])
 test('NativeClosedComputedPair', [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['../should_run/ComputedPair.hs', '../should_run/ComputedPairProof.hs', '../should_run/PairProjection.hs', 'NativeClosedComputedPairAlias.hs'])], multimod_compile_fail, ['NativeClosedComputedPair', '-v0 -fomit-interface-pragmas -fno-write-if-simplified-core -fenable-rewrite-rules -Wno-inline-rule-shadowing ' + config.ghc_th_way_flags])
+test('NativeRetainedFieldLazyPatternFail', normal, compile_fail, [''])
