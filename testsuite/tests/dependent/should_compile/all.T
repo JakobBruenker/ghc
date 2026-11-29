@@ -216,3 +216,6 @@ test('NativeIndexedAccumulator', normal, compile, ['-dcore-lint'])
 test('NativeIndexedCallbackAccum',
      [extra_files(['NativeIndexedCallbackAccumProv.hs'])],
      multimod_compile, ['NativeIndexedCallbackAccum', '-v0 -dcore-lint'])
+test('NativeUncalledColumn',
+     [extra_files(['NativeUncalledColumnProv.hs'])],
+     multimod_compile, ['NativeUncalledColumn', '-v0 -dcore-lint'])

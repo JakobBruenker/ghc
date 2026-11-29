@@ -5208,7 +5208,10 @@ checkNominalCoreShapeWithSct strict run_sct cct = do
           pure cct
 
 -- | Identify single-column nominal equations that stay ahead of final-Core
--- case certification when publishing module exports.
+-- case certification when publishing module exports. The matched column can
+-- be any visible argument. Otherwise 'sourceCaseTables' proposes a final-Core
+-- table for the owner instead, and when the final Core does not check that
+-- table, the owner is left with no equations.
 isSimpleNominalTable :: Id -> TyCon -> Bool
 isSimpleNominalTable owner table
   | finalCoreMapperOwner owner = False
@@ -5229,7 +5232,6 @@ isSimpleNominalTable owner table
       br0 : _ -> isJust $ do
         let pats0 = drop n_invis (coAxBranchLHS br0)
         col_idx <- findIndex isPromotedConPat pats0
-        guard (col_idx == 0 || (col_idx == 1 && n_vis == 2))
         let has_self = any (\b -> table `elementOfUniqSet` tyConsOfTypes [coAxBranchRHS b]) brs
         forM_ brs $ \br -> do
           let pats = drop n_invis (coAxBranchLHS br)
