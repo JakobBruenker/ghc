@@ -1,7 +1,7 @@
 {-# LANGUAGE DependentTypes #-}
 {-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
 -- The unfolding of nwrap exposes the call that the rule rewrites.
-module NativeClosedRuleWrap (nwrap) where
+module NativeClosedRuleWrap (nwrap (..)) where
 
 import NativeClosedRuleId (polyId)
 import NativeClosedRuleName (rname)

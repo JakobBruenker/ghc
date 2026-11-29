@@ -1,10 +1,8 @@
-NativeBodyExportClosedFail.hs:8:18: error: [GHC-68947]
-    • No checked equations are available for ‘halfP’ in a type.
-      Match a constructor-valued argument with one clause per constructor, using variables or wildcards for its fields.
-      Build the result from constructors, bound variables, or fully applied functions with checked equations.
-      In a recursive call, pass a field of the matched argument directly.
-      Bind any other arguments with variables and pass them unchanged in recursive calls.
-    • In the second argument of ‘Vec’, namely
-        ‘(halfP (Succ (Succ Zero)))’
-      In the type signature: one :: Vec Bool (halfP (Succ (Succ Zero)))
+NativeBodyExportClosedFail.hs:9:7: error: [GHC-83865]
+    • Couldn't match type: halfP (Succ (Succ Zero))
+                     with: Succ Zero
+      Expected: Vec Bool (halfP (Succ (Succ Zero)))
+        Actual: Vec Bool (Succ Zero)
+    • In the expression: True :> Nil
+      In an equation for ‘one’: one = True :> Nil
 
