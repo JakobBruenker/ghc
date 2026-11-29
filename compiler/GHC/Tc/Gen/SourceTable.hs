@@ -98,7 +98,7 @@ import GHC.Iface.Load (loadInterfaceForName)
 import qualified GHC.LanguageExtensions as LangExt
 import GHC.Settings (UnitSettings(unitSettings_ghcInternalUnitId))
 import GHC.Tc.Errors.Types (RetainedQuantificationError(..), TcRnMessage(..))
-import GHC.Tc.Gen.SizeChange (SctGraph, SizeArg (..), SizePat (..), callGraph, checkSctGraphs)
+import GHC.Tc.Gen.SizeChange (SctGraph, SizeArg (..), SizePat (..), basicSct, callGraph, checkSctGraphs)
 import GHC.Tc.Instance.Family (tcGetFamInstEnvs)
 import GHC.Tc.TyCl.Build (newImplicitBinder)
 import GHC.Tc.Types (SourceCheckState(..), SourceRuleUses(..), TcGblEnv(..), tcVisibleOrphanMods)
@@ -5300,7 +5300,7 @@ sourceTableTyCons local final_exports raw_binds = do
 
 -- See Note [Size-change termination] in GHC.Tc.Gen.SizeChange.
 buildCallSctGraph :: Int -> [CorePat] -> Int -> [CoreRhs] -> SctGraph
-buildCallSctGraph src pats dst args = callGraph src (map sizePat pats) dst (map sizeArg args)
+buildCallSctGraph src pats dst args = callGraph basicSct src (map sizePat pats) dst (map sizeArg args)
   where
     sizePat (PatVar v)        = SizeVar v
     sizePat (PatCon dc ts fs) = SizeCon dc ts (map sizePat fs)
