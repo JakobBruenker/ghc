@@ -58,6 +58,7 @@ import GHC.Core.Unfold.Make
 import GHC.Core.FVs
 import GHC.Core.Predicate
 import GHC.Core.TyCon
+import GHC.Core.DataCon ( dataConWrapId )
 import GHC.Core.Type
 import GHC.Core.Coercion
 import GHC.Core.Rules
@@ -1763,6 +1764,14 @@ ds_hs_wrapper hs_wrap
       k (\e -> Lam b (body (mkCoreApp e (Var b))))
     go (WpExistsPack schema witness) k =
       k (\e -> Pack schema witness e)
+    -- See Note [Checking against a qualified pair] in GHC.Tc.Utils.Unify.
+    go (WpQualifiedPack schema tm) k
+      | Just (tc, tys) <- splitTyConApp_maybe schema
+      , Just dc <- tyConSingleDataCon_maybe tc
+      = do { core_tm <- dsEvTerm tm
+           ; k $ \e -> mkCoreApps (Var (dataConWrapId dc)) (map Type tys ++ [core_tm, e]) }
+      | otherwise
+      = pprPanic "ds_hs_wrapper: qualified pair" (ppr schema)
 
 --------------------------------------
 dsTcEvBinds_s :: [TcEvBinds] -> ([CoreBind] -> DsM a) -> DsM a

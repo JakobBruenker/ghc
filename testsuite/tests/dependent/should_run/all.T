@@ -414,3 +414,5 @@ test('NativeRetainedRecordPayloadAnywhere', normal, compile_and_run, ['-dcore-li
 test('NativeCertifiedCallCase', normal, compile_and_run, ['-dcore-lint'])
 test('NativeCertifiedCallCaseImported', extra_files(['NativeCertifiedCallCaseProv.hs']), multimod_compile_and_run, ['NativeCertifiedCallCaseImported', '-dcore-lint'])
 test('NativeExistsPatSynArg', normal, compile_and_run, [''])
+test('NativeExistsQualifiedPack', normal, compile_and_run, [''])
+test('NativeExistsQualifiedPackDeep', normal, compile_and_run, [''])

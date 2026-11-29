@@ -482,19 +482,25 @@ tcCollectApp the_app res_ty
   = do { (fun, args) <- splitHsApps the_app
        ; tcApp the_app fun args res_ty }
 
--- | Peel leading implicit existential binders on an expected type into
--- 'WpExistsPack' wrappers before checking an introduction form.
--- See Note [Introducing an implicit existential] in GHC.Tc.Utils.Unify.
-peelCheckImplicitExists :: ExpType -> TcM (ExpType, HsWrapper)
-peelCheckImplicitExists expected@(Check orig_ty)
+-- | Peel leading implicit existential binders and qualified pairs on an
+-- expected type into 'WpExistsPack' and 'WpQualifiedPack' wrappers before
+-- checking an introduction form.
+-- See Note [Introducing an implicit existential] and
+-- Note [Checking against a qualified pair] in GHC.Tc.Utils.Unify.
+peelCheckImplicitExists :: CtOrigin -> ExpType -> TcM (ExpType, HsWrapper)
+peelCheckImplicitExists orig expected@(Check orig_ty)
   = do { view0 <- unwrapMetaView orig_ty
+       ; mb_pair <- matchQualifiedPair view0
        ; case view0 of
-           ExistsTy ImplicitExists _ _ ->
-             do { schema <- liftZonkM (zonkTcType view0)
-                ; (body_ty, wrap) <- peel schema
-                ; return (mkCheckExpType body_ty, wrap) }
+           _ | isJust mb_pair -> peel_checked view0
+           ExistsTy ImplicitExists _ _ -> peel_checked view0
            _ -> return (expected, idHsWrapper) }
   where
+    peel_checked view0
+      = do { schema <- liftZonkM (zonkTcType view0)
+           ; (body_ty, wrap) <- peel schema
+           ; return (mkCheckExpType body_ty, wrap) }
+
     peel cur_schema
       | ExistsTy ImplicitExists binder body <- coreFullView cur_schema
       = do { witness <- newFlexiTyVarTy (tyVarKind binder)
@@ -502,8 +508,14 @@ peelCheckImplicitExists expected@(Check orig_ty)
            ; (final_body, inner_wrap) <- peel next_schema
            ; return (final_body, mkWpExistsPack cur_schema witness <.> inner_wrap) }
       | otherwise
-      = return (cur_schema, idHsWrapper)
-peelCheckImplicitExists expected = return (expected, idHsWrapper)
+      = do { mb_pair <- matchQualifiedPair cur_schema
+           ; case mb_pair of
+               Just (c, a) ->
+                 do { ev <- emitWantedEvVar orig c
+                    ; (final_body, inner_wrap) <- peel a
+                    ; return (final_body, WpQualifiedPack cur_schema (EvExpr (evId ev)) <.> inner_wrap) }
+               Nothing -> return (cur_schema, idHsWrapper) }
+peelCheckImplicitExists _ expected = return (expected, idHsWrapper)
 
 -- | Check a lambda and introduce an implicit existential package when its
 -- payload is a visible function arrow.
@@ -513,7 +525,13 @@ tcLambdaExpr :: XLam GhcRn -> HsLamVariant -> MatchGroup GhcRn (LHsExpr GhcRn)
 tcLambdaExpr x lam_variant matches pat_tys expected
   | Check orig_ty <- expected
   = do { view0 <- unwrapMetaView orig_ty
+       ; mb_pair <- matchQualifiedPair view0
        ; case view0 of
+           -- See Note [Checking against a qualified pair] in GHC.Tc.Utils.Unify.
+           _ | isJust mb_pair
+             -> do { (expected', pack_wrap) <- peelCheckImplicitExists (matchesCtOrigin matches) expected
+                   ; lam_expr <- tcLambdaExpr x lam_variant matches pat_tys expected'
+                   ; return (mkHsWrap pack_wrap lam_expr) }
            ExistsTy ImplicitExists _ body0
              | Just _ <- splitVisibleFunTy_maybe (implicitPayloadType body0)
              -> do { schema <- liftZonkM (zonkTcType view0)
@@ -734,7 +752,7 @@ tcExpr expr@(ExplicitList _ exprs) res_ty
              -- An explicit list introduces an implicit existential package,
              -- as (:) does. See Note [Introducing an implicit existential]
              -- in GHC.Tc.Utils.Unify.
-             -> do { (res_ty', pack_wrap) <- peelCheckImplicitExists res_ty
+             -> do { (res_ty', pack_wrap) <- peelCheckImplicitExists (exprCtOrigin expr) res_ty
                    ; res_ty <- expTypeToType res_ty'
                    ; (coi, elt_ty) <- matchExpectedListTy res_ty
                    ; exprs' <- mapM (`tcCheckPolyExpr` elt_ty) exprs
@@ -793,9 +811,10 @@ tcExpr expr@(ExplicitTuple x tup_args boxity) res_ty
   = do { as_application <- case res_ty of
              Check expected | Boxed <- boxity -> do
                exp_view <- unwrapMetaView expected
+               mb_pair <- matchQualifiedPair exp_view
                return $ case exp_view of
                  ExistsTy ImplicitExists _ _ -> True
-                 _                           -> False
+                 _                           -> isJust mb_pair
              Infer _ | Boxed <- boxity
                -> snd <$> tcRetainedInferableArg (noLocA expr)
              _ -> return False
@@ -824,7 +843,7 @@ tcExpr expr@(ExplicitTuple x tup_args boxity) res_ty
 
   | otherwise
   = -- The tup_args are a mixture of Present and Missing (for tuple sections).
-    do { (res_ty', pack_wrap) <- peelCheckImplicitExists res_ty
+    do { (res_ty', pack_wrap) <- peelCheckImplicitExists (exprCtOrigin expr) res_ty
        ; known_tys <- case (boxity, res_ty') of
              (Boxed, Check expected)
                -> do { expected <- liftZonkM (zonkTcType expected)
@@ -1360,7 +1379,7 @@ tcExpr expr@(RecordCon { rcon_con = L loc qcon@(WithUserRdr _ con_name)
         [] -> missing_witness Nothing
 
     tc_ordinary_record con_like
-      = do { (res_ty', pack_wrap) <- peelCheckImplicitExists res_ty
+      = do { (res_ty', pack_wrap) <- peelCheckImplicitExists (exprCtOrigin expr) res_ty
         ; (con_expr, con_sigma) <- tcInferConLike con_like
         ; (con_wrap, con_tau)   <- topInstantiate orig con_sigma
               -- a shallow instantiation should really be enough for

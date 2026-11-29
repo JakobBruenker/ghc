@@ -19,7 +19,7 @@ module GHC.Tc.Utils.Env(
         tcLookupLocatedGlobal, tcLookupGlobal, tcLookupGlobalOnly,
         tcLookupTyCon, tcLookupClass,
         tcLookupDataCon, tcLookupPatSyn, tcLookupConLike,
-        isExistsPackName,
+        isExistsPackName, isQualifiedPairTyCon,
         tcLookupRecSelParent,
         tcLookupLocatedGlobalId, tcLookupLocatedTyCon,
         tcLookupLocatedClass, tcLookupAxiom,
@@ -336,8 +336,17 @@ tcLookupConLike qname@(WithUserRdr _ name) = do
 
 -- | Recognize the constructor supplied by the configured base unit.
 isExistsPackName :: Name -> TcM Bool
-isExistsPackName name
-  | nameOccName name == mkDataOcc "Pack"
+isExistsPackName = isGhcExistsName (mkDataOcc "Pack")
+
+-- | Recognize the qualified pair type constructor @(/\\)@ of the configured
+-- base unit. See Note [Checking against a qualified pair] in GHC.Tc.Utils.Unify.
+isQualifiedPairTyCon :: TyCon -> TcM Bool
+isQualifiedPairTyCon tc = isGhcExistsName (mkTcOcc "/\\") (tyConName tc)
+
+-- | Recognize a name that module GHC.Exists of the configured base unit defines.
+isGhcExistsName :: OccName -> Name -> TcM Bool
+isGhcExistsName occ name
+  | nameOccName name == occ
   , Just mod <- nameModule_maybe name
   , moduleName mod == mkModuleName "GHC.Exists"
   = do { dflags <- getDynFlags

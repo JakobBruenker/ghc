@@ -62,6 +62,7 @@ module GHC.Tc.Utils.Unify (
 
   -- Implicit existentials and Quick Look helpers
   tcSubTypeImplicitExists, unwrapMetaView, isPredicativeExistsTy,
+  matchQualifiedPair,
   qlUnify, qlMonoTcType, foldQLInstVars, anyFreeKappa,
   rejectNativeQuickLook, noQuickLookVars,
   matchExactPolytypeWitness, matchBarPackageWitnesses,
@@ -119,6 +120,7 @@ import qualified GHC.LanguageExtensions as LangExt
 
 import GHC.Builtin.WiredIn.Types
 import GHC.Types.Name
+import GHC.Unit.Module ( moduleName, mkModuleName )
 import GHC.Types.Name.Set ( extendNameSet )
 import GHC.Types.Id( idType, idInlineActivation )
 import GHC.Types.InlinePragma( isNeverActive )
@@ -2699,6 +2701,17 @@ tc_sub_type_deep fun_pos@(tc_fun, pos) ds_depth unify inst_orig ctxt ty_actual t
     -- Introduce an implicit existential package when expected under deep subsumption.
     -- See Note [Introducing an implicit existential].
     go1 ty_a ty_e@(ExistsTy ImplicitExists _ _)
+      = do { mb_pack <- tcSubTypeImplicitExists (tc_fun, pos) (Deep ds_depth)
+                          unify inst_orig ctxt ty_a ty_e
+           ; case mb_pack of
+               Just pack_wrap -> return pack_wrap
+               Nothing        -> just_unify ty_a ty_e }
+
+    -- Pack a qualified pair when expected under deep subsumption.
+    -- See Note [Checking against a qualified pair].
+    go1 ty_a ty_e@(TyConApp tc [_, _])
+      | getOccName tc == mkTcOcc "/\\"
+      , fmap moduleName (nameModule_maybe (tyConName tc)) == Just (mkModuleName "GHC.Exists")
       = do { mb_pack <- tcSubTypeImplicitExists (tc_fun, pos) (Deep ds_depth)
                           unify inst_orig ctxt ty_a ty_e
            ; case mb_pack of
@@ -6647,6 +6660,56 @@ unwrapMetaView ty@(TyVarTy tv)
            Nothing  -> return ty }
 unwrapMetaView ty = return ty
 
+-- | Split an expected qualified pair @c /\\ a@ of GHC.Exists under
+-- -XDependentTypes. See Note [Checking against a qualified pair].
+matchQualifiedPair :: TcType -> TcM (Maybe (TcType, TcType))
+matchQualifiedPair ty
+  | Just (tc, [c, a]) <- splitTyConApp_maybe ty
+  = do { enabled <- xoptM LangExt.DependentTypes
+       ; is_pair <- if enabled then isQualifiedPairTyCon tc else return False
+       ; return (if is_pair then Just (c, a) else Nothing) }
+  | otherwise
+  = return Nothing
+
+{- Note [Checking against a qualified pair]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Draft GHC proposal #473 (PR 473, head 72de21d16a, "Type inference" item 2)
+says: "When checking an expression e against a type C /\ ty, continue by
+checking e against ty, emitting C as a wanted." This is rule GenQualified in
+Fig. 11 of Eisenberg et al., "An Existential Crisis Resolved", ICFP 2021. The
+elaboration is Mk/\ @C @ty dict e'. The proposal is not accepted and can
+change.
+
+The type (/\) and its constructor MkCPair come from GHC.Exists in base. With
+-XDependentTypes (-XExistentialTypes enables it), these places pack an
+expected qualified pair:
+
+  * subsumption, at the same places as an implicit existential
+    (tcSubTypeImplicitExists and the deep subsumption worker);
+  * the introduction forms that call peelCheckImplicitExists in
+    GHC.Tc.Gen.Expr, and lambdas.
+
+To pack, emit a Wanted for C, check the expression against ty, and wrap the
+result in WpQualifiedPack (C /\ ty) ev. The desugarer makes the constructor
+application MkCPair @C @ty ev e. Packing under an implicit existential works
+because the peel continues with the instantiated body, for example
+KnownNat alpha /\ Vec alpha a.
+
+Do not pack when the actual type is already a qualified pair, an unfilled
+metavariable, or a sigma type whose body is a type variable. Unify the types
+instead, as in Note [Introducing an implicit existential]. Thus an existing
+pair passes through unchanged and is not forced.
+
+The draft also asks to open an inferred C /\ ty and to assume C anywhere in
+the innermost lambda or case (rule IGiven). This is not implemented. It
+needs Givens that arrive after their implication starts, and the draft's
+Ambiguity rule needs a new kind of Given in the solver. Use withEvidence,
+discardEvidence or a match on MkCPair to use the dictionary of a pair. Since
+the draft rules open a pair before they check it, the draft would unpack and
+repack an existing pair at a qualified pair type. Unification gives the same
+type.
+-}
+
 -- | Test whether an existential package has a predicative, family-free tau
 -- structure, allowing in-scope free type variables that 'check_ty_eq_rhs'
 -- validates separately.
@@ -6688,10 +6751,28 @@ tcSubTypeImplicitExists pos ds_flag unify inst_orig ctxt ty_actual ty_expected
   = return Nothing
   | otherwise
   = do { exp_view <- unwrapMetaView ty_expected
+       ; mb_pair  <- matchQualifiedPair exp_view
        ; case exp_view of
+           _ | Just (c, a) <- mb_pair  -> pack_qualified exp_view c a
            ExistsTy ImplicitExists _ _ -> pack_if_payload exp_view
            _                           -> return Nothing }
   where
+    -- See Note [Checking against a qualified pair].
+    pack_qualified schema c a =
+      do { act_view <- unwrapMetaView ty_actual
+         ; let is_sigma = isSigmaTy act_view
+               (_, _, raw_body) = tcSplitSigmaTy act_view
+         ; body_view <- unwrapMetaView raw_body
+         ; existing  <- matchQualifiedPair body_view
+         ; case body_view of
+             _ | isJust existing -> return Nothing
+             TyVarTy tv
+               | is_sigma || (isTcTyVar tv && isMetaTyVar tv)
+               -> return Nothing
+             _ -> do { ev <- emitWantedEvVar inst_orig c
+                     ; inner_wrap <- tc_sub_type_ds pos ds_flag unify inst_orig ctxt ty_actual a
+                     ; return (Just (WpQualifiedPack schema (EvExpr (evId ev)) <.> inner_wrap)) } }
+
     pack_if_payload exp_view =
       do { act_view0 <- unwrapMetaView ty_actual
          ; mb_inst <- if isSigmaTy act_view0

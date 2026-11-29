@@ -231,6 +231,7 @@ hsWrapperType wrap ty = prTypeType $ go wrap (ty,[])
     go (WpRetainedFun _ b w) = liftPRType $ \t ->
       mkDepFunTy b (hsWrapperType w (applyTypeToArgs t [Var b]))
     go (WpExistsPack schema _) = liftPRType $ \_ -> schema
+    go (WpQualifiedPack schema _) = liftPRType $ \_ -> schema
     go (WpCast co)        = liftPRType $ \_ -> coercionRKind co
     go (WpEvLam v)        = liftPRType $ \body ->
       if isNativeClassDictionaryId v && anyFreeVarsOfType (== v) body

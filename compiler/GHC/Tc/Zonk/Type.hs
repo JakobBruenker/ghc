@@ -1369,6 +1369,8 @@ zonkCoFn (WpRetainedFun force_eta b w) = noBinders $
   runZonkBndrT (WpRetainedFun force_eta <$> zonkIdBndrX b <*> zonkCoFn w) return
 zonkCoFn (WpExistsPack schema witness) = noBinders $
   WpExistsPack <$> zonkTcTypeToTypeX schema <*> zonkTcTypeToTypeX witness
+zonkCoFn (WpQualifiedPack schema ev) = noBinders $
+  WpQualifiedPack <$> zonkTcTypeToTypeX schema <*> zonkEvTerm ev
 zonkCoFn (WpCast co)   = WpCast <$> noBinders
                           (mapNativeIndexCastCoM zonkCoToCo co)
   -- See Note [Zonking nominal native index casts] in GHC.Core.Coercion.

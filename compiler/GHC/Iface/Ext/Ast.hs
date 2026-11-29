@@ -709,6 +709,8 @@ instance ToHie (LocatedA HsWrapper) where
           [toHie (L osp arg_wrap), toHie (L osp res_wrap)]
         (WpRetainedFun _ _ w) -> toHie (L osp w)
         (WpExistsPack _ _)  -> pure []
+        (WpQualifiedPack _ a) ->
+          concatMapM (toHie . C EvidenceVarUse . L osp) $ hieEvIdsOfTerm a
         (WpEvLam a) ->
           toHie $ C (EvidenceVarBind EvWrapperBind (mkScope osp) (getRealSpanA osp))
                 $ L osp a

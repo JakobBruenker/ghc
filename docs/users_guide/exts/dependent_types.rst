@@ -401,6 +401,16 @@ shared-type binder groups, and dot or bar delimiters:
   ``MkCPair``, ``infixr 2 /\``), ``discardEvidence :: (c /\ a) -> a``,
   ``withEvidence :: (c /\ a) -> (c => a -> r) -> r``, ``Witness(Witness)`` for
   erased witness tokens, ``withExists``, ``mapExists``, and ``uncurryExists``.
+- Checking an expression against ``c /\ t`` emits the constraint ``c``,
+  checks the expression against ``t``, and packs the dictionary with
+  ``MkCPair``. This also works below an implicit existential, as in
+  ``toVec :: List a -> exists n. KnownNat n /\ Vec n a``. A value that already
+  has a ``/\`` type passes through unchanged. GHC does not yet open an
+  inferred ``c /\ t`` and assume ``c``, as the draft proposal asks. Use
+  ``withEvidence``, ``discardEvidence`` or a match on ``MkCPair`` to use the
+  dictionary. Thus the draft's recursive equation
+  ``toVec (x : xs) = x :> toVec xs`` is rejected; write
+  ``toVec (x : xs) = withEvidence (toVec xs) (\v -> x :> v)``.
 - A pattern synonym type cannot have an existential result type
   (``GHC-61428``). An argument of existential type is allowed.
 - ``some (m n :: Nat) | Pair2 (Vec a m) (Vec a n)`` and

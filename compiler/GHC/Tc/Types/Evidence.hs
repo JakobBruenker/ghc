@@ -317,6 +317,11 @@ data HsWrapper
   -- Packs @e :: body[binder := witness]@ into @schema = ExistsTy ImplicitExists binder body@.
   | WpExistsPack TcType TcType
 
+  -- | @WpQualifiedPack schema ev[e] = MkCPair \@c \@a ev e@, where
+  -- @schema = c /\\ a@. See Note [Checking against a qualified pair] in
+  -- GHC.Tc.Utils.Unify.
+  | WpQualifiedPack TcType EvTerm
+
   deriving Data.Data
 
 -- | The Semigroup instance is a bit fishy, since @WpCompose@, as a data
@@ -574,6 +579,7 @@ hsWrapDictBinders wrap = go wrap
    go (WpLet   {})        = emptyBag
    go (WpRetainedFun {})  = emptyBag
    go (WpExistsPack {})   = emptyBag
+   go (WpQualifiedPack {}) = emptyBag
 
 collectHsWrapBinders :: HsWrapper -> ([Var], HsWrapper)
 -- Collect the outer lambda binders of a HsWrapper,
@@ -626,6 +632,7 @@ optSubTypeHsWrapper wrap
           WpCast co -> opt_co co ws
           w'        -> w' : ws
     opt1 w@(WpExistsPack {}) ws = w : ws
+    opt1 w@(WpQualifiedPack {}) ws = w : ws
 
     -----------------
     -- (WpTyLam a <.> WpTyApp a <.> w) = w
@@ -701,6 +708,7 @@ optSubTypeHsWrapper wrap
     not_in _ (WpLet {})   = False    -- Ditto
     not_in _ (WpRetainedFun {}) = False
     not_in v (WpExistsPack s w) = not (anyFreeVarsOfType (== v) s) && not (anyFreeVarsOfType (== v) w)
+    not_in _ (WpQualifiedPack {}) = False  -- Conservative
 
     not_in_submult :: TyVar -> SubMultCo -> Bool
     not_in_submult v = \case
@@ -1498,6 +1506,8 @@ pprHsWrapper wrap pp_thing_inside
                      help (\_ -> it True <+> ppr b) w False
     help it (WpExistsPack schema witness)
       = add_parens $ sep [text "pack" <> braces (ppr schema <> comma <+> ppr witness), it True]
+    help it (WpQualifiedPack schema ev)
+      = add_parens $ sep [text "MkCPair" <> braces (ppr schema <> comma <+> ppr ev), it True]
     help it (WpCast co)   = add_parens $ sep [it False, nest 2 (text "|>"
                                               <+> pprParendCo co)]
     help it (WpEvApp id)  = no_parens  $ sep [it True, nest 2 (ppr id)]
