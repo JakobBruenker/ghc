@@ -1,0 +1,8 @@
+:load *GhciScopeDefs.hs
+:set -XDependentTypes
+:{
+g :: Nat -> Type
+g x = Fin (Succ x)
+:}
+:type (FZ :: g Zero)
+:kind! g Zero

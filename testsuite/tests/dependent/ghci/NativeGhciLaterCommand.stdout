@@ -1,0 +1,3 @@
+(FZ :: g Zero) :: Fin (Succ Zero)
+g Zero :: *
+= Fin (Succ Zero)

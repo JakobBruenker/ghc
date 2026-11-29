@@ -3,3 +3,7 @@ test('T11786', normal, ghci_script, ['T11786.script'])
 test('T14238', normal, ghci_script, ['T14238.script'])
 test('NativeGhciModuleScope', extra_files(['GhciScopeDefs.hs']),
      ghci_script, ['NativeGhciModuleScope.script'])
+test('NativeGhciLaterCommand', extra_files(['GhciScopeDefs.hs']),
+     ghci_script, ['NativeGhciLaterCommand.script'])
+test('GhciPromptMainStock', extra_files(['GhciStockMain.hs']),
+     ghci_script, ['GhciPromptMainStock.script'])

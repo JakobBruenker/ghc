@@ -227,6 +227,7 @@ rnExports explicit_mod exports
         ; let real_exports
                  | explicit_mod = exports
                  | has_main
+                 , not (isInteractiveModule this_mod && xopt LangExt.DependentTypes dflags)
                           = Just [noLocA (IEVar Nothing
                                      (noLocA (IEName noExtField $ noLocA default_main)) Nothing)]
                         -- ToDo: the 'noLoc' here is unhelpful if 'main'
@@ -841,7 +842,8 @@ If the module has a main function in scope:
    This has the effect to mark the main function and all top level
    functions called directly or indirectly via main as 'used',
    and later on, unused top-level functions can be reported correctly.
-   There is no distinction between GHC and GHCi.
+   A module that GHCi loads gets the same header as in GHC.
+   A GHCi prompt module under DependentTypes does not, see below.
 If the module has several main functions in scope:
    Then generate a header as above. The ambiguity is reported later in
    module  `GHC.Tc.Module` function `check_main`.
@@ -852,6 +854,16 @@ If the module has NO main function:
    In GHC, however, the 'has-main-module' check in GHC.Tc.Module.checkMain
    fires, and we get the error:
       The IO action 'main' is not defined in module 'Main'
+
+Under DependentTypes, a GHCi prompt module gets no implicit header, also
+when a main function is in scope. Later prompt commands can use every
+top-level definition of the prompt module, so it exports all of them. The
+DependentTypes source-table finisher in GHC.Tc.Module publishes the
+equations of exported functions only. Thus a main function from a loaded
+module must not change which prompt definitions can occur in the types of
+later commands. Without DependentTypes, the prompt module gets the header
+as before, so -Wmissing-export-lists does not report prompt declarations
+when a main function is in scope.
 -}
 
 
