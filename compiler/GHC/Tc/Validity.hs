@@ -3503,8 +3503,9 @@ checkFamInstRhs selectors lhs_tc lhs_tys rhs
         && tv_set `subVarSet` mkVarSet (mapMaybe getTyVar_maybe lhs_tys)
       | otherwise = False
 
+   -- See Note [Termination of a forwarding type lambda].
    forwards_lambda _ tc _
-      | Just (_, False) <- closedFamilyScope_maybe lhs_tc
+      | Just _ <- closedFamilyScope_maybe lhs_tc
       , Just ax <- closedFamilyTyConCoAxiom_maybe lhs_tc
       , [branch] <- fromBranches (coAxiomBranches ax)
       , all isTyVarTy (coAxBranchLHS branch)
@@ -3655,7 +3656,10 @@ A synthesized beta type lambda such as '\n -> plus n n' or
 'type Stamped tag = \cell -> Stamp tag cell' lowers to a single-branch
 closed family whose LHS patterns are distinct type variables. One
 application of that family performs one beta-substitution step and does
-not match constructors.
+not match constructors. The payload family of a dependent sum has the same
+shape: 'some (n :: Nat) | isZT n' lowers to a family whose one branch is
+'isZT n'. The user wrote no family for it, so the size check must not ask
+for UndecidableInstances when the call cannot loop.
 
 Permit a family call in that single beta branch when every reachable
 target is a concrete closed family or type synonym, no reachable
