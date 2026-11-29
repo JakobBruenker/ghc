@@ -430,7 +430,7 @@ DepPluginsPackageDb:
 	libdir="$$('$(TEST_HC)' --print-libdir)"; \
 	ghc_ver="$$('$(TEST_HC)' --numeric-version)"; \
 	ar_cmd="$$('$(TEST_HC)' --info | sed -n 's/^ ,("ar command","\(.*\)")$$/\1/p')"; \
-	'$(PYTHON)' plugins_package_db/clone_plugin_pkg_db.py '$(TEST_HC)' "$$libdir" '$(GHC_PKG)' plug_db; \
+	'$(RUNGHC)' plugins_package_db/clone_plugin_pkg_db.hs '$(TEST_HC)' "$$libdir" '$(GHC_PKG)' plug_db; \
 	pflags="-v0 -clear-package-db -package-db plug_db"; \
 	mkdir -p api_o2 gen_lib obs_lib; \
 	$(HC_BASE) $$pflags -O2 -dynamic -package ghc NativePluginsGeneral.hs -outputdir api_o2 -o api_o2/api-check; \
