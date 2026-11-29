@@ -366,3 +366,7 @@ test('NativeTermSomeExists', normal, compile_and_run, [''])
 test('NativeOpaqueIntField', [extra_files(['NativeOpaqueIntFieldProvider.hs'])], multimod_compile_and_run, ['NativeOpaqueIntField', ''])
 test('NativeEtaReducedSeq', normal, compile_and_run, ['-fpedantic-bottoms'])
 test('NativeSumLargeElimPayload', normal, compile_and_run, [''])
+test('NativeClosedLargeElimCallback',
+     [req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['NativeClosedLargeElimCallbackProv.hs'])],
+     multimod_compile_and_run, ['NativeClosedLargeElimCallback', config.ghc_th_way_flags])

@@ -5429,7 +5429,12 @@ tcClosedCaseExecutableOwner nested rdr name args staging
                    (sourceCaseVisibleArity table == Just (length args) ||
                     (not nominal_prefix && any (isJust . bareClosedCallback) args))
           nested_case = nested && lengthIs args 2 && sourceCaseVisibleArity table == Just 2
-      owner <- if expect_eager || staged || nested_case then sourceTableOwner table else pure Nothing
+          -- The interpreter cannot return a type, so the family must reduce
+          -- a large elimination, even when the owner's code is loadable.
+          (_, _, final_kind) = splitPiTys (tyConResKind table)
+          type_result = tcIsLiftedTypeKind final_kind
+      owner <- if (expect_eager || staged || nested_case) && not type_result
+                 then sourceTableOwner table else pure Nothing
       case owner of
         Just fun
           | not (nameIsLocalOrFrom (tcg_semantic_mod env) (getName fun))
