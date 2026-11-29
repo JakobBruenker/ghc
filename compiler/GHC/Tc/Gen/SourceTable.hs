@@ -120,7 +120,7 @@ import GHC.Types.Id
   , idUnfolding, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isJoinId, isPrimOpId_maybe
   , mkLocalId, mkSysLocal, mkSysLocalM, mkVanillaGlobal, realIdUnfolding, setIdExported, setIdInfo, setIdType, setSourceMethodIds
   , sourceLiteralCons_maybe, sourceMethodAliases, sourceMethodDFunClass, sourceMethodTarget_maybe, sourceTableId_maybe )
-import GHC.Types.Id.Info (IdDetails(CheckedClosureSourceTableId, DFunId, RecSelId, SourceTableId, VanillaId, sel_sourceTable), SourceDFun(..), setSourceProofRuleInfo)
+import GHC.Types.Id.Info (IdDetails(CheckedClosureSourceTableId, DFunId, SourceTableId, VanillaId), SourceDFun(..), setSourceProofRuleInfo)
 import GHC.Types.InlinePragma (ActivationX(ActiveAfter, ActiveBefore), PhaseNum, isDefaultInlinePragma, isNeverActive, isOpaquePragma)
 import GHC.Types.Name
   ( Name, OccName, SourceProofArg(..), SourceProofArgs, SourceProofRule, isExternalName, isFieldOcc, isVarOcc
@@ -1245,7 +1245,7 @@ checkedMapWorkers _ env binds
     exported = availsToNameSet (tcg_exports env)
     local_rules = sourceRuleOwners (tcg_rules env)
     visible tc = tc == listTyCon || isBoxedTupleTyCon tc ||
-                 publicCaseType env exported (ordinaryImport (tcg_rdr_env env)) tc
+                 publicCaseType env (ordinaryImport (tcg_rdr_env env)) tc
     current_id v
       | nameModule_maybe (idName v) == Just (tcg_semantic_mod env) =
           case lookupTypeEnv (tcg_type_env env) (idName v) of
@@ -3847,49 +3847,18 @@ checkLocalRetainedWitnessExports env owners = do
         exported_tycons = tyConsOfTypes (exportedLargeElimInterfaceTypes exported (tcg_type_env env))
         emit span_nm owner mb_dep detail = setSrcSpan (nameSrcSpan span_nm) $
           addErr (TcRnOpenTypeEval owner mb_dep ("The dependent type needs this equation. " ++ detail ++ " to make it available."))
-        detailFor (hidden, True)  = "Export the constructors of " ++ occNameString (nameOccName hidden)
-        detailFor (hidden, False) = "Export " ++ occNameString (nameOccName hidden)
+    -- See Note [Export lists and published tables].
     forM_ owners $ \owner -> case sourceTableId_maybe owner of
       Just table
-        | Just (con, _) <- directRetainedWitnessType (varType owner) <|> retainedWitnessType (varType owner)
-        , let tc = dataConTyCon con, nameModule_maybe (tyConName tc) == Just (tcg_semantic_mod env)
-        , not (publicCaseType env exported (const False) tc) -> do
-            let name = idName owner
-                dep = listToMaybe (sortBy stableNameCmp [idName c | c <- owners, table `elem` sourceFamilyTyCons [varType c]])
-            emit (fromMaybe name dep) name dep ("Export the matched constructor " ++ occNameString (nameOccName (dataConName con)))
-        | isNominalStructuralSource owner, isJust (booleanSelector table)
-        , hidden : _ <- unexported_case_types exported table ->
-            emit (idName owner) (idName owner) Nothing ("Export the constructors of " ++ occNameString (nameOccName hidden))
         | SourceTableId _ _ NominalSourceTable <- idDetails owner, isLargeElimTable table
         , let name = idName owner; exposed = table `elementOfUniqSet` exported_tycons
         , name `elemNameSet` exported || exposed ->
-            -- See Note [Export lists and large-elimination tables].
+            -- See Note [Export lists and published tables].
             case unexportedLargeElimCallees env exported table of
               callee : _ -> emit name name Nothing ("Export " ++ occNameString (nameOccName callee))
               [] | exposed, not (name `elemNameSet` exported) -> emit name name Nothing ("Export " ++ occNameString (nameOccName name))
               [] -> pure ()
-        | SourceTableId _ _ NominalSourceTable <- idDetails owner, not (isLargeElimTable table)
-        , table `elementOfUniqSet` exported_tycons
-        , pair : _ <- unexported_value_table_types exported table ->
-            emit (idName owner) (idName owner) Nothing (detailFor pair)
-        | RecSelId { sel_sourceTable = Just ts } <- idDetails owner, ts == table
-        , isNothing (directRetainedWitnessType (varType owner))
-        , isNothing (retainedWitnessType (varType owner))
-        , table `elementOfUniqSet` exported_tycons
-        , pair : _ <- unexported_value_table_types exported table ->
-            emit (idName owner) (idName owner) Nothing (detailFor pair)
       _ -> pure ()
-  where
-    is_local n = nameModule_maybe n == Just (tcg_semantic_mod env)
-    unexported_case_types exported table = sortBy stableNameCmp
-      [tyConName tc | tc <- sourceEquationDatatypes (sourceTableWithCallees table)
-                    , is_local (tyConName tc), not (publicCaseType env exported (const False) tc)]
-    unexported_value_table_types exported table =
-      let tables = sourceTableWithCallees table
-      in map (, True) (sortBy stableNameCmp [tyConName tc | tc <- tablePromotedParents True tables
-                                                          , is_local (tyConName tc), not (publicCaseType env exported (const False) tc)]) ++
-         map (, False) (sortBy stableNameCmp [tyConName tc | tc <- sourceEquationDatatypes tables
-                                                           , is_local (tyConName tc), not (tyConName tc `elemNameSet` exported)])
 
 sourceTableWithCallees :: TyCon -> [TyCon]
 sourceTableWithCallees root = go emptyUniqSet [root]
@@ -3948,8 +3917,8 @@ isLargeElimTable :: TyCon -> Bool
 isLargeElimTable table =
   hasSourceTableAxiom False (const True) table && isLargeElimResultKind (tyConResKind table)
 
-{- Note [Export lists and large-elimination tables]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+{- Note [Export lists and published tables]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 An exported large elimination publishes its table, also when its domain
 type exports only some constructors, or none, and also when an equation
 names a type that the module does not export. Eisenberg's thesis (section
@@ -3959,6 +3928,14 @@ a name. GHC Proposal #378 does not cover this case. So an importer reduces
 `tf MkT` when the provider exports `T (MkT)` and hides `Hidden`. A hidden
 constructor can then appear in a normal form or an error message.
 
+Every published table follows the same rule: value tables, case tables,
+retained-witness tables, and the checked closure tables of
+GHC.Tc.Gen.SourceClosure. So recursive and non-recursive functions over
+indexed types behave alike. An equation can use a local type whatever the
+export list says, and an imported type whose name comes from a non-boot
+import, also when the import does not bring all its constructors into
+scope. publicCaseType and visibleCaseType check only the name of the type.
+
 A callee table is different. The interface contains the table of an
 exported function only, so a published equation must not call the table
 of a function that the module does not export. unexportedLargeElimCallees
@@ -3967,7 +3944,7 @@ lists these callees.
 
 -- | The functions whose tables a large elimination calls, but which the
 -- module does not export.
--- See Note [Export lists and large-elimination tables].
+-- See Note [Export lists and published tables].
 unexportedLargeElimCallees :: TcGblEnv -> NameSet -> TyCon -> [Name]
 unexportedLargeElimCallees env exported table = sortBy stableNameCmp hidden_callees
   where
@@ -4000,11 +3977,17 @@ sourceEquationDatatypes tables =
 isMonomorphicRetainedWitness :: Id -> Bool
 isMonomorphicRetainedWitness = isJust . directRetainedWitnessType . varType
 
-publicCaseType :: TcGblEnv -> NameSet -> (Name -> Bool) -> TyCon -> Bool
-publicCaseType env exported imported = visibleCaseType (\n -> if nameModule_maybe n == Just (tcg_semantic_mod env) then n `elemNameSet` exported else imported n)
+-- | Whether a published table can mention a datatype: a local one, or an
+-- imported one that passes the given test.
+-- See Note [Export lists and published tables].
+publicCaseType :: TcGblEnv -> (Name -> Bool) -> TyCon -> Bool
+publicCaseType env imported = visibleCaseType (\n -> nameModule_maybe n == Just (tcg_semantic_mod env) || imported n)
 
+-- | Whether a table can mention a datatype whose name passes the test.
+-- The export list and the scope of its constructors do not matter.
+-- See Note [Export lists and published tables].
 visibleCaseType :: (Name -> Bool) -> TyCon -> Bool
-visibleCaseType available tc = all available (tyConName tc : map dataConName (tyConDataCons tc))
+visibleCaseType available tc = available (tyConName tc)
 
 -- | Whether a name of another module is in scope through a non-boot GRE.
 ordinaryImport :: GlobalRdrEnv -> Name -> Bool
@@ -4285,7 +4268,7 @@ certifyEmbSpec strict final_exports env lookup_callee emb_callees (EmbSpec fun a
                 Nothing ->
                   makeSourceFamily (varName fun) fam_binders res_kind real_brs
               let exported = availsToNameSet (tcg_exports env)
-              -- See Note [Export lists and large-elimination tables].
+              -- See Note [Export lists and published tables].
               if final_exports && (not (idName fun `elemNameSet` exported) || not (null (unexportedLargeElimCallees env exported table)))
                 then pure Nothing else pure (Just (setIdType fun ty, table))
             _ -> pure Nothing
@@ -4874,7 +4857,6 @@ sourceTableTyCons local final_exports raw_binds = do
                       else sourceTableId_maybe actual
           ty <- liftZonkM (zonkTcType (varType actual))
           pure (table >>= \fam -> fam <$ guard (matchesSourceFamilyKind ty fam && tyConArity fam > 0))
-        exported = availsToNameSet (tcg_exports env)
         certifyNominal callee_pairs owner raw_rhs opt_rhs = do
           let owner_clean = isDefaultInlinePragma (idInlinePragma owner) && calleeClean owner && all (calleeClean . fst) callee_pairs
               allow_build = not rules || (final_exports && checks_final_core && build_clean && owner_clean)
@@ -4893,7 +4875,7 @@ sourceTableTyCons local final_exports raw_binds = do
               case mb_pub of
                 Nothing -> pure Nothing
                 Just (table, _)
-                  | final_exports && not (publicTableTypes env exported table) -> pure Nothing
+                  | final_exports && not (publicTableTypes env table) -> pure Nothing
                   | otherwise ->
                       pure $ Just (if rules && cct_used_build cct
                                      then setIdDetails owner (SourceTableId (idName owner) table FinalCoreSourceTable)
@@ -4905,7 +4887,7 @@ sourceTableTyCons local final_exports raw_binds = do
                     Just _  -> pure mb_ch
                     Nothing -> publishCertifiedCharacter owner opt_rhs
                   case mb_ch' of
-                    Just (o, tbl) | not final_exports || publicTableTypes env exported tbl -> pure (Just (o, tbl))
+                    Just (o, tbl) | not final_exports || publicTableTypes env tbl -> pure (Just (o, tbl))
                     _ -> pure Nothing
               | otherwise -> pure Nothing
         mkPlaceholderFamily owner = case splitCoreSignature (varType owner) of
@@ -4961,7 +4943,7 @@ sourceTableTyCons local final_exports raw_binds = do
                                   subst_env = mkNameEnv (zip (map tyConName ph_tcs) tied_tcs ++ zip (map tyConName raw_tcs) tied_tcs)
                                   subst_tc tc = fromMaybe tc (lookupNameEnv subst_env (tyConName tc))
                                   tied_tcs  = map (rebuildSourceFamilyWith subst_tc) raw_tcs
-                              if final_exports && not (all (publicTableTypes env exported) tied_tcs)
+                              if final_exports && not (all (publicTableTypes env) tied_tcs)
                                 then pure []
                                 else pure [ (if rules && cct_used_build cct
                                                then setIdDetails o (SourceTableId (idName o) tbl FinalCoreSourceTable)
@@ -4996,13 +4978,14 @@ sourceTableTyCons local final_exports raw_binds = do
             grp_set = mkNameSet [idName o | (o, _, _) <- group]
     snd <$> foldM stepScc (struct_names, structural) sccs
   where
-    publicTableTypes env exported table =
+    -- See Note [Export lists and published tables].
+    publicTableTypes env table =
       let tables = sourceTableWithCallees table; rdr_env = tcg_rdr_env env; imported = ordinaryImport rdr_env
-          not_boot n | nameModule_maybe n == Just (tcg_semantic_mod env) = n `elemNameSet` exported
+          not_boot n | nameModule_maybe n == Just (tcg_semantic_mod env) = True
                      | Just gre <- lookupGRE_Name rdr_env n = nonBootGRE gre
                      | otherwise = True
           builtin tc = tc == listTyCon || isBoxedTupleTyCon tc || isKindTyCon tc
-      in all (\tc -> builtin tc || publicCaseType env exported imported tc) (tablePromotedParents True tables) &&
+      in all (\tc -> builtin tc || publicCaseType env imported tc) (tablePromotedParents True tables) &&
          all (\tc -> builtin tc || not_boot (tyConName tc)) (sourceEquationDatatypes tables)
 
 {- Note [Size-change termination for nominal source tables]
@@ -5444,7 +5427,7 @@ sourceCaseTables nominal_owners binds = do
       can_struct = generates_code || no_code_structural
       exported = availsToNameSet (tcg_exports env); ruled = sourceRuleOwners (tcg_rules env)
       imported = ordinaryImport rdr_env
-      public = publicCaseType env exported imported
+      public = publicCaseType env imported
       eligible_case owner
         | Just kinds <- monomorphicEnumCaseKinds (varType owner) =
             all (maybe False (public . fst) . caseDatatype) kinds
@@ -5452,7 +5435,7 @@ sourceCaseTables nominal_owners binds = do
         | Just sig@(ConstructorCaseType _ tc _ domains pos _) <- constructorCaseType (varType owner)
         , not (isBinaryListCase sig || isTwoStructuralCase sig || isSizeListCase sig) =
             (pos == 1 && (tc == listTyCon || public tc)) || (isPermutingConstructorCase sig && public tc) ||
-            (nameModule_maybe (tyConName tc) == Just (tcg_semantic_mod env) && publicCaseType env exported (const False) tc) ||
+            nameModule_maybe (tyConName tc) == Just (tcg_semantic_mod env) ||
             (maybe False (\(_, dom, _) -> isRetainedCaseRoot dom tc) (splitCaseOperand pos domains) && public tc)
         | otherwise = False
       list_case_position o

@@ -68,7 +68,7 @@ import GHC.Driver.Plugins (hasActiveLatePlugins)
 import GHC.Hs.Utils (CollectFlag(CollNoDictBinders), collectHsBindBinders)
 import GHC.Tc.Errors.Types (RetainedQuantificationError(RetainedSourceRule), TcRnMessage(..))
 import GHC.Tc.Gen.SourceTable
-  ( hasSourceMethodRule, isNominalStructuralSource, ordinaryImport, publicCaseType
+  ( hasSourceMethodRule, isNominalStructuralSource, ordinaryImport
   , sourceEquationDatatypes, sourceTableCallees, sourceTableOwner, tidySourceAxBranch, visibleSourceMethodRules )
 import GHC.Tc.TyCl.Build (buildDataCon, newImplicitBinder, newTyConRepName)
 import GHC.Tc.Types (tcVisibleOrphanMods)
@@ -2125,7 +2125,9 @@ publishCheckedSourceClosures original_binds final_binds final_types = do
     rule_heads <- visibleClosureRuleHeads env
     let here = Just (tcg_mod env)
         exported = availsToNameSet (tcg_exports env)
-        public = publicCaseType env exported (\n -> isWiredInName n || ordinaryImport rdr_env n)
+        -- See Note [Export lists and published tables] in GHC.Tc.Gen.SourceTable.
+        public tc = let n = tyConName tc
+                    in nameModule_maybe n == here || isWiredInName n || ordinaryImport rdr_env n
         unoptimized = stripBreakpointTicks original_binds
         original = map (safeSimpleOptBind opts) unoptimized
         final = stripBreakpointTicks final_binds
@@ -2171,7 +2173,8 @@ sourceEarlyClosureTables group_owners definitions = do
           available name
             | nameModule_maybe name == here = maybe False isLocalGRE (lookupGRE_Name rdr_env name)
             | otherwise = isWiredInName name || ordinaryImport rdr_env name
-          public tc = all available (tyConName tc : map DC.dataConName (tyConDataCons tc))
+          -- See Note [Export lists and published tables] in GHC.Tc.Gen.SourceTable.
+          public tc = available (tyConName tc)
           orig_env = mkBindEnv (map (safeSimpleOptBind (initSimpleOpts dflags)) (nonDetNameEnvElts definitions))
           in_group_set = mkNameSet (map idName group_owners)
           lookupDef name = fst <$> lookupNameEnv definitions name
@@ -2464,19 +2467,15 @@ checkLocalIndexedLookupExports env = do
           lookupId nm = case lookupTypeEnv type_env nm of { Just (AnId v) -> Just v; _ -> Nothing }
       for_ candidates $ \(owner, table, helpers, companions) -> do
         let name = idName owner; all_families = table : companions
-            local_eq_types = [tc | tc <- sourceEquationDatatypes all_families, tc `notElem` all_families
-                                 , nameModule_maybe (tyConName tc) == Just (tcg_semantic_mod env)]
-            unexported_types = sortBy stableNameCmp [tyConName tc | tc <- local_eq_types, not (publicCaseType env exported (const False) tc)]
             in_iface = any (`elementOfUniqSet` exported_tycons) all_families
-            needs_pub = in_iface || name `elemNameSet` exported
             _ = lookupId
             local_hs = filter (\h -> nameModule_maybe h == Just (tcg_semantic_mod env)) helpers
             unexported_vals = filter (not . (`elemNameSet` exported)) (name : local_hs)
             emitErr detail = setSrcSpan (nameSrcSpan name) $
               addErr (TcRnOpenTypeEval name Nothing ("The dependent type needs this equation. " ++ detail ++ " to make it available."))
-        case unexported_types of
-          hidden : _ | needs_pub -> emitErr ("Export the constructors of " ++ occNameString (nameOccName hidden))
-          _ | in_iface, missing : _ <- unexported_vals -> emitErr ("Export " ++ occNameString (nameOccName missing))
+        -- See Note [Export lists and published tables] in GHC.Tc.Gen.SourceTable.
+        case unexported_vals of
+          missing : _ | in_iface -> emitErr ("Export " ++ occNameString (nameOccName missing))
           _ -> pure ()
         callee_owners <- traverse sourceTableOwner (fromMaybe [] (sourceTableCallees table))
         let imported_callees = [v | Just v <- callee_owners, nameModule_maybe (idName v) /= nameModule_maybe name]

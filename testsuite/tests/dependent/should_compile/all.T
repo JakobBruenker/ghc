@@ -201,7 +201,7 @@ test('NativeOpenTypeOperands', normal, compile, ['-dcore-lint'])
 test('NativeClosedCallBootRule', [req_interp, only_ways(['normal'])],
      compile, ['-O1 -package containers ' + config.ghc_th_way_flags])
 # An exported large elimination publishes its table, whatever the export
-# list says about its types. See Note [Export lists and large-elimination tables].
+# list says about its types. See Note [Export lists and published tables].
 test('NativeLargeElimHiddenConsRec', normal, compile, [''])
 test('NativeLargeElimHiddenConsCli', extra_files(['NativeLargeElimHiddenConsCli_Prov.hs']), multimod_compile, ['NativeLargeElimHiddenConsCli', '-v0'])
 test('NativeLargeElimSameModHiddenCons', normal, compile, [''])
@@ -223,3 +223,9 @@ test('NativeRetainedGivenCongruence', normal, compile, ['-dcore-lint'])
 test('NativeUnrecognizedModifiersFlag', normal, compile, ['-Werror -Wno-unrecognized-modifiers'])
 test('NativeNullaryForwardingFamily', normal, compile, [''])
 test('NativeModifierKindVariable', normal, compile, [''])
+test('NativeCheckedClosureLocalLookupFail', normal, compile, [''])
+test('NativeLocalBooleanResultAbstractFail', normal, compile, [''])
+test('NativePolyNestedHiddenCon', normal, compile, [''])
+test('NativeSameModHideLookupCon', normal, compile, [''])
+test('NativeSameModHideTermCon', normal, compile, [''])
+test('NativeSameModHideUCtxCon', normal, compile, [''])
