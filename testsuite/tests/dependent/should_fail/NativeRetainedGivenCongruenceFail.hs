@@ -22,3 +22,9 @@ badResult _ _ SameP = Refl
 
 badSwapped :: foreach (x :: Nat) (c :: Nat) (y :: Nat) -> Same x c -> twoArg x y :~: twoArg y c
 badSwapped _ _ _ SameP = Refl
+
+data IsSucc (n :: Nat) where
+  MkIsSucc :: IsSucc (S m)
+
+badGadt :: foreach (n :: Nat) -> IsSucc n -> isZ n :~: True
+badGadt _ MkIsSucc = Refl

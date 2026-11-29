@@ -39,3 +39,10 @@ okTwoArg _ _ _ SameP = Refl
 
 okNested :: foreach (x :: Nat) (c :: Nat) -> Same x c -> isZ (predN x) :~: isZ (predN c)
 okNested _ _ SameP = Refl
+
+data IsSucc (n :: Nat) where
+  MkIsSucc :: IsSucc (S m)
+
+-- A GADT match gives a Given that fixes the retained argument.
+okGadt :: foreach (x :: Nat) -> IsSucc x -> isZ x :~: False
+okGadt _ MkIsSucc = Refl

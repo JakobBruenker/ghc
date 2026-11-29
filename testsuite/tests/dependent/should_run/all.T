@@ -407,4 +407,7 @@ test('NativePromotedPayloadAnywhere',
 test('NativePromotedPayloadAnywhereO0',
      [omit_ways(ghci_ways), extra_files(['NativePromotedPayloadAnywhere.hs', 'NativePromotedPayloadAnywhereProv.hs'])],
      multimod_compile_and_run, ['NativePromotedPayloadAnywhere', '-dcore-lint'])
+test('NativeRetainedGivenSourceImported',
+     [omit_ways(ghci_ways), extra_files(['NativeRetainedPolyAndInlineGadtProvider.hs'])],
+     multimod_compile_and_run, ['NativeRetainedGivenSourceImported', '-O2 -dcore-lint'])
 test('NativeRetainedRecordPayloadAnywhere', normal, compile_and_run, ['-dcore-lint'])

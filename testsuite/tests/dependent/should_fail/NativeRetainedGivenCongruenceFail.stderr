@@ -23,3 +23,15 @@ NativeRetainedGivenCongruenceFail.hs:24:26: error: [GHC-05617]
     • In the expression: Refl
       In an equation for ‘badSwapped’: badSwapped _ _ _ SameP = Refl
 
+NativeRetainedGivenCongruenceFail.hs:30:22: error: [GHC-05617]
+    • Could not deduce ‘isZ n ~ True’
+      from the context: n ~ S m
+        bound by a pattern with constructor:
+                   MkIsSucc :: forall (m :: Nat). IsSucc (S m),
+                 in an equation for ‘badGadt’
+        at NativeRetainedGivenCongruenceFail.hs:30:11-18
+      Expected: isZ n :~: True
+        Actual: isZ n :~: isZ n
+    • In the expression: Refl
+      In an equation for ‘badGadt’: badGadt _ MkIsSucc = Refl
+

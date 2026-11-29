@@ -3949,11 +3949,11 @@ sides have the same head, prove every argument equal. This is forward
 congruence, even for a non-injective family. It also holds for the
 family of a source table, such as `T:isZ x ~ T:isZ c` with a Given
 `c ~ x`, and at any depth, such as `T:isZ (T:pred x) ~ T:isZ (T:pred c)`.
-The lifting step in the next paragraph still applies only to ordinary
-closed families.
 
 A Given can also fix an argument to a promoted constructor. Lift that
-Given through the family, then reduce the family axioms. Exclude targets
+Given through the family, then reduce the family axioms. This also holds
+for a source table: a GADT match can give `x ~ S m`, and then
+`T:isZ x` reduces to `False`. Exclude targets
 that mention the refined runtime index itself, and track refined indices
 across rounds so specialization always terminates. Compare the reduced
 endpoints up to generative constructors, checked synonyms and scoped
@@ -3982,8 +3982,8 @@ tryRetainedFamilyEquality ev lhs rhs
                  ; case sameFamily irreds of
                      Just result -> return (Just result)
                      Nothing -> do
-                       { (Reduction co1 lhs', tables1, uses1) <- specialize emptyVarSet irreds lhs left
-                       ; (Reduction co2 rhs', tables2, uses2) <- specialize emptyVarSet irreds rhs right
+                       { (Reduction co1 lhs', tables1, uses1) <- specialize emptyVarSet irreds lhs (congruent lhs)
+                       ; (Reduction co2 rhs', tables2, uses2) <- specialize emptyVarSet irreds rhs (congruent rhs)
                        ; return $ do
                            (mid_co, mid_uses) <- endpointProof irreds lhs' rhs'
                            guard (not (isReflCo co1 && isReflCo co2 && isReflCo mid_co))
@@ -3991,9 +3991,6 @@ tryRetainedFamilyEquality ev lhs rhs
                            pure (co, tables1 ++ tables2, uses1 ++ uses2 ++ mid_uses) } } }
   | otherwise = return Nothing
   where
-    left = family lhs
-    right = family rhs
-
     family (TyConApp tc args)
       | isJust (closedFamilyTyConCoAxiom_maybe tc)
       , not (saturatedSourceHead tc args)
@@ -4069,12 +4066,12 @@ tryRetainedFamilyEquality ev lhs rhs
             { (Reduction co_red ty', tables, uses) <-
                 rewriteFamilyAxiomsWithSourceProofs (ctEvLoc ev) (mkTyConApp tc targets)
             ; let step_co = mkTyConAppCo Nominal tc proofs `mkTransCo` co_red
-            ; (rest_redn, tables', uses') <- specialize seen' irreds ty' (family ty')
+            ; (rest_redn, tables', uses') <- specialize seen' irreds ty' (congruent ty')
             ; pure (step_co `mkTransRedn` rest_redn, tables ++ tables', uses ++ uses') }
           else do
             { let ty'     = mkTyConApp tc targets
                   step_co = mkTyConAppCo Nominal tc proofs
-            ; (rest_redn, tables', uses') <- specialize seen' irreds ty' (family ty')
+            ; (rest_redn, tables', uses') <- specialize seen' irreds ty' (congruent ty')
             ; pure (step_co `mkTransRedn` rest_redn, tables', uses') }
     specialize _ _ ty _ = pure (mkReflRedn Nominal ty, [], [])
 
