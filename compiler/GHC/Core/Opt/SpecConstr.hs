@@ -2373,6 +2373,46 @@ syntactically equal to the type of f's argument, and so may mention other
 variables, e.g. with a phantom type synonym (#5458)
   x::T b   with  type T b = Int
 
+Note [SpecConstr and runtime indices in types]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Under DependentTypes, a type can mention a term variable as a runtime index.
+Core Lint checks a binder type against the binders that come before it. At
+top level, it checks the binder types in program order. See
+Note [Opaque runtime index values] in GHC.Core.Type.
+
+SpecConstr puts all top-level binders in scope at the start (see initScEnv),
+and it puts a specialisation next to its function. Thus a call from a later
+binding can give a type argument that mentions a later top-level binder:
+
+    mapVec :: (a -> b) -> Vec a n -> Vec b n          -- comes first
+    col0   :: Cols                                    -- comes later
+    main   = ... mapVec @Bool @Bool @(T:field col0) not ...
+
+A specialisation for this call has the type
+    Vec Bool (T:field col0) -> Vec Bool (T:field col0)
+This binder comes before col0, so its type mentions a binder that is not in
+scope.
+
+So callToPat rejects a call pattern if the type of the specialisation
+mentions a term variable that the RULE does not quantify and that the type of
+the function does not mention. A variable in the type of the function is in
+scope at the function. A quantified variable becomes a binder of the
+specialisation. The check looks at the type of the call pattern and at the
+types of the quantified variables. It ignores coercion variables; see
+Note [SpecConstr and casts] for those.
+
+The check does not know the binding order. Thus it also rejects a pattern
+whose index is in scope at the function, for example an outer lambda binder
+of a local function. This loses a specialisation, but it is sound. A program
+without term variables in types gets the same specialisations as before.
+
+Cost: if the rejected call is the only seed of a recursive group, SpecConstr
+makes no specialisation for the group. An alternative is to replace such a
+type argument with a fresh type variable that the RULE quantifies, for example
+(forall n. mapVec @Bool @Bool @n not). That needs a fresh variable and a new
+check of the kinds of the later arguments. Do this if a dependent program
+needs the lost specialisation.
+
 Note [SpecConstr call patterns]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A "call patterns" that we collect is going to become the LHS of a RULE.
@@ -2681,11 +2721,19 @@ callToPat env bndr_occs call@(Call fn args con_env)
 
         -- Check for bad coercion variables: see Note [SpecConstr and casts]
         ; let bad_covars = filter isCoVar qids
+
+        -- Check for a runtime index that the specialisation cannot bind.
+        -- TODO: See Note [SpecConstr and runtime indices in types]
+        ; let fn_fvs       = tyCoVarsOfType (idType fn)
+              free_index v = isId v && not (isCoVar v) && is_in_scope v
+                             && not (v `elemVarSet` fn_fvs)
+              bad_index    = anyVarSet free_index $
+                             tyCoVarsOfTypes (exprType (mkApps (Var fn) pats) : map varType qvars)
         ; warnPprTrace (not (null bad_covars))
               "SpecConstr: bad covars"
               (ppr bad_covars $$ ppr call) $
 
-          if interesting && null bad_covars
+          if interesting && null bad_covars && not bad_index
           then do { let cp_res = CP { cp_qvars = qvars', cp_args = pats
                                     , cp_strict_args = concat cbv_ids }
 --                  ; pprTraceM "callToPatOut" $
