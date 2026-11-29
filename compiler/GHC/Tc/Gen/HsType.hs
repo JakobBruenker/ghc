@@ -6803,6 +6803,15 @@ checkExpectedKind mode hs_ty ty act_kind exp_kind
                     vis_req  = count isVisibleTyConBinder tc_bndrs
                     vis_got  = count (isVisibleTyConBinder . fst) (zip tc_bndrs args)
                 in failWithTc (TcRnArityMismatch (ATyCon tc) vis_req vis_got)
+           -- See Note [Unsaturated families without UnsaturatedTypeFamilies].
+           TyConApp tc args
+             | isTypeFamilyTyCon tc
+             , args `lengthLessThan` tyConArity tc
+             , isNothing (tcUnifyTys meta_bind [act_kind'] [exp_kind])
+             , isJust (tcUnifyTys meta_bind [toKindMatchableArrows act_kind']
+                                            [toKindMatchableArrows exp_kind])
+             -> do { enabled <- unsaturatedTypeFamiliesEnabled
+                   ; unless enabled $ reportWrittenPartialFamily tc args }
            _ -> pure ()
 
        ; if act_kind' `tcEqType` exp_kind
@@ -6826,6 +6835,10 @@ checkExpectedKind mode hs_ty ty act_kind exp_kind
       n_exp_invis_bndrs = invisibleBndrCount exp_kind
       n_act_invis_bndrs = invisibleBndrCount act_kind
       n_to_inst         = n_act_invis_bndrs - n_exp_invis_bndrs
+
+      meta_bind tv _
+        | isTyVar tv, isMetaTyVar tv = BindMe
+        | otherwise                  = DontBindMe
 
 
 -- tyr <- checkExpKind mode hs_ty ty (act_ki :: Kind) (exp_ki :: ExpKind)
@@ -6861,6 +6874,27 @@ The equations of the family need the same rule, in the patterns and in the
 right-hand side. A pattern such as Map f (x ': xs) keeps m as a pattern
 variable, and the recursive call Map f xs takes m from the kind of f. So the
 equation also matches the call Map Maybe '[Int], at m = Matchable.
+-}
+
+{- Note [Unsaturated families without UnsaturatedTypeFamilies]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Without UnsaturatedTypeFamilies, a type family must be saturated, as in
+stock GHC. The arrows of a family kind are unmatchable, and the arrows of an
+ordinary kind are matchable, so an unsaturated family at an ordinary kind,
+as in
+
+  type family Apply (f :: Type -> Type) x where Apply f x = f x
+  p :: Proxy (Apply Id Int)
+
+fails the kind check with a matchability mismatch. That message names
+Matchable and Unmatchable, which a module without the extension does not
+use. Stock GHC reports the arity of the family instead ("should have 1
+argument"). So when the kinds unify only after GHC erases their
+matchabilities, report the arity, with the same hint about the extension as
+'reportWrittenPartialFamily' in "GHC.Tc.Validity". GHC Proposal #242 asks for
+an error that suggests the extension, and the opt-in rule asks that a module
+without the extension behave as in stock GHC. When the kinds unify as they
+are, the validity check reports the arity later, as before.
 -}
 
 {- Note [Matchability forgetfulness in visible type applications]

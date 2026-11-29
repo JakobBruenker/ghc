@@ -7,6 +7,7 @@
 
 module GHC.Tc.Validity (
   Rank(..), UserTypeCtxt(..), checkValidType, checkValidMonoType,
+  reportWrittenPartialFamily,
   checkValidTheta, checkConstrainedSignature, checkAssociatedFamilyCoverage,
   checkStandaloneFamilyCoverage,
   checkValidInstance, checkValidInstHead, validDerivPred,

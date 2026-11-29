@@ -331,3 +331,4 @@ test('NativeBodyExportH2010Fail',
      [extra_files(['../should_compile/NativeBodyExportProv.hs'])],
      multimod_compile_fail, ['NativeBodyExportH2010Fail', '-v0'])
 test('NativeBodyExportSyntax', normal, compile_fail, [''])
+test('NativeUnsaturatedFamilyNoExt', normal, compile_fail, [''])
