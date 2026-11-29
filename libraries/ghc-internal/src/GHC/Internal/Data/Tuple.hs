@@ -1,7 +1,5 @@
 {-# LANGUAGE Trustworthy #-}
 {-# LANGUAGE NoImplicitPrelude #-}
-{-# LANGUAGE DependentTypes #-}
-{-# LANGUAGE ListTuplePuns #-}
 
 -----------------------------------------------------------------------------
 -- |
@@ -17,16 +15,14 @@
 --
 -----------------------------------------------------------------------------
 
--- An item `f (..)` exports the source equations of f.
--- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
 module GHC.Internal.Data.Tuple
   ( Solo (Solo, MkSolo)
   , getSolo
-  , fst (..)
-  , snd (..)
+  , fst
+  , snd
   , curry
   , uncurry
-  , swap (..)
+  , swap
   ) where
 
 import GHC.Internal.Tuple (Solo (..), getSolo)

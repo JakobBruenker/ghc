@@ -1,7 +1,5 @@
 {-# LANGUAGE NoImplicitPrelude #-}
 {-# LANGUAGE Trustworthy #-}
-{-# LANGUAGE DependentTypes #-}
-{-# LANGUAGE ListTuplePuns #-}
 
 {-# OPTIONS_HADDOCK not-home #-}
 
@@ -21,8 +19,6 @@
 --
 -----------------------------------------------------------------------------
 
--- An item `f (..)` exports the source equations of f.
--- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
 module GHC.Internal.Unicode (
         GeneralCategory (..), generalCategory,
         isAscii, isLatin1, isControl,
@@ -31,7 +27,7 @@ module GHC.Internal.Unicode (
         isLower, isLowerCase, isAlpha, isDigit,
         isOctDigit, isHexDigit, isAlphaNum,
         isPunctuation, isSymbol,
-        toUpper (..), toLower (..), toTitle (..)
+        toUpper, toLower, toTitle
     ) where
 
 import GHC.Internal.Base
