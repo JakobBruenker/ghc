@@ -1466,7 +1466,7 @@ main = do
     text <- newIORef " x\t" >>= readIORef
     observe "classify whitespace in a runtime string"
         [characterDecisionValue (CharacterDecision.spaceDecision c) | c <- text]
-    observe "Unicode code points from an exported Data.Char.toUpper equality"
+    observe "Unicode code points from an exported toUpper equality of dependent-base"
         (map fromEnum [UnicodeExport.p3 (Proxy @'é'), UnicodeExport.p3 (Proxy @'\x1e943')])
     observe "written character indices and a lazy later element"
         (RetainedCharacterClient.observeCharacters (error "forced the later character"))
