@@ -248,8 +248,8 @@ rnExports explicit_mod exports
         ; let final_ns = availsToNameSet final_avails
         ; dependent <- xoptM LangExt.DependentTypes
         ; let withheld = case rn_exports of
-                Just items | dependent -> withheldBodies this_mod items
-                _                      -> emptyNameSet
+                Just items | dependent -> Just (withheldBodies this_mod items)
+                _                      -> Nothing
 
         ; traceRn "rnExports: Exports:" (ppr final_avails)
 

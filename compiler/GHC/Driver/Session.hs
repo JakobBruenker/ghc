@@ -2424,6 +2424,7 @@ wWarningFlagsDeps = [minBound..maxBound] >>= \x -> case x of
   Opt_WarnCusks -> warnSpec x
   Opt_WarnNonPositiveDatatypes -> warnSpec x
   Opt_WarnNonTotalBindings -> warnSpec x
+  Opt_WarnExportedBodyUsesWithheld -> warnSpec x
 
 warningGroupsDeps :: [(Deprecation, FlagSpec WarningGroup)]
 warningGroupsDeps = map mk warningGroups

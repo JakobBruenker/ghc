@@ -255,3 +255,10 @@ test('NativePmcRetainedGivens', normal, compile, [''])
 test('NativeRetainedReflGiven', normal, compile, ['-dcore-lint'])
 test('NativePromotedRetainedField', normal, compile, ['-dcore-lint'])
 test('NativeNamedSiblingDeclField', extra_files(['../should_run/PackedVecLibrary.hs']), multimod_compile, ['NativeNamedSiblingDeclField', '-v0'])
+# See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
+test('NativeBodyExportWarn', [extra_files(['NativeBodyExportWarnProv.hs'])],
+     multimod_compile, ['NativeBodyExportWarn', '-v0'])
+test('NativeBodyExportWarnNone', normal, compile, [''])
+test('NativeBodyExportWarnNoList', [extra_files(['NativeBodyExportWarnProv.hs'])],
+     multimod_compile, ['NativeBodyExportWarnNoList', '-v0'])
+test('NativeBodyExportWarnH2010', normal, compile, [''])

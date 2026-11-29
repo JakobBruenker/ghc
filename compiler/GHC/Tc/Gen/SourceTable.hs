@@ -11,7 +11,7 @@ module GHC.Tc.Gen.SourceTable
   , finalCoreMappers, verifyFinalCoreMapper, failedFinalListTables, finalCoreSourceFamilies
   , isFinalCoreIdentity, indexedProjectionSource, isFinalCoreReverseWrapper
   , sourcePairBuilderField, sourceRuleOwners, sourceTableOccurrence, tcLookupSourceTableId
-  , withholdSourceBodies, isImportedTableWithoutEquations
+  , withholdSourceBodies, withheldBodyUses, sourceEquationOwnerOcc, isImportedTableWithoutEquations
   , sourceTableCallees, sourceTableDependencies, sourceTableTypeUses, sourceTableFamilyUse
   , sourceTableFamilyAppUse, sourceTableReferenceUse, sourceCaseKindUse, sourceCaseVisibleArity
   , isSourceConstructorCase, sourceTableOwner, monomorphicEnumCaseArity, groundFirstHead
@@ -125,7 +125,7 @@ import GHC.Types.Id.Info (IdDetails(CheckedClosureSourceTableId, DFunId, SourceT
 import GHC.Types.InlinePragma (ActivationX(ActiveAfter, ActiveBefore), PhaseNum, isDefaultInlinePragma, isNeverActive, isOpaquePragma)
 import GHC.Types.Name
   ( Name, OccName, SourceProofArg(..), SourceProofArgs, SourceProofRule, isExternalName, isFieldOcc, isVarOcc
-  , mkInstTyCoOcc, nameIsLocalOrFrom, mkSourceFstOcc, mkSourceSndOcc, mkSourceTableOcc, mkTyVarOcc, mkVarOcc, nameModule_maybe
+  , mkInstTyCoOcc, nameIsLocalOrFrom, mkSourceFstOcc, mkSourceSndOcc, mkSourceTableOcc, mkTyVarOcc, mkVarOcc, nameModule, nameModule_maybe
   , nameOccName, nameSrcSpan, nameStableString, occNameString, setOccNameSpace, sourceTableTermOcc, stableNameCmp, tidyNameOcc, tvName )
 import GHC.Types.Name.Env (NameEnv, delFromNameEnv, elemNameEnv, extendNameEnv, extendNameEnv_C, isEmptyNameEnv, lookupNameEnv, mkNameEnv, nonDetNameEnvElts, plusNameEnv_C)
 import GHC.Types.Name.Reader (GlobalRdrElt, GlobalRdrEnv, gre_imp, isLocalGRE, is_decl, is_isboot, lookupGRE_Name)
@@ -385,6 +385,22 @@ GHC implements the rule as follows.
   names. Record selectors, class methods and instance methods have no item
   that can carry `(..)`, so this rule does not apply to them.
 
+* A published table can call a function whose body is withheld: a local
+  function that the export list exports only as `g`, or an imported
+  function whose defining module withholds its body. An importer cannot
+  reduce the published body past this call. In a module with an export
+  list, `mkIface_` reports each such call with -Wexported-body-uses-withheld
+  (`withheldBodyUses` finds them), at the definition that makes the call: an
+  `f (..)` body, the table of an unexported function, or the table of an
+  instance method. The check runs on the final type environment, where
+  `withholdSourceBodies` runs, because GHC publishes some tables, such as
+  the tables of instance methods, only after the simplifier. The warning follows the reading of the thesis that
+  `f (..)` "also includes pred's implementation", with the functions that
+  the implementation calls. Idris 2 rejects such a definition ("public
+  export definitions cannot use private or export names");
+  -Werror=exported-body-uses-withheld gives that rule. A module without
+  -XDependentTypes withholds no body, so the warning does not apply to it.
+
 * A module without -XDependentTypes cannot write `f (..)`. It publishes the
   tables of its exported functions, as before. This follows the Opt-In
   Principle of #378: a module that does not opt in is not affected. So the
@@ -425,6 +441,45 @@ withholdSourceBodies withheld type_env
       mkFamilyTyCon (tyConName t) (tyConKind t) (tyConBinders t) 0 (tyConResKind t)
         (tyConFamilyResVar_maybe t) (ClosedTypeFamilyTyCon (CTF Nothing)) Nothing
         (tyConInjectivityInfo t)
+
+-- | The calls of published tables to functions whose bodies are withheld.
+-- Each element is the owner of a published table and the table of a
+-- function that it calls: a local function in the set, which the export list
+-- exports only by name, or an imported function whose defining module
+-- withholds its body. Importers cannot reduce the published body past such a
+-- call. See Note [Exporting function bodies].
+withheldBodyUses :: Module -> NameSet -> TypeEnv -> [(Name, TyCon)]
+withheldBodyUses this_mod withheld type_env =
+    [ (idName v, c) | (v, t) <- sortBy (\a b -> stableNameCmp (idName (fst a)) (idName (fst b))) published
+                    , c <- dedup (filter hidden (calls t)) ]
+  where
+    owners = [ (v, t) | AnId v <- typeEnvElts type_env
+                      , owns_table v
+                      , Just t <- [sourceTableId_maybe v] ]
+    withheld_tables = mkNameSet [ tyConName t | (v, t) <- owners, idName v `elemNameSet` withheld ]
+    published = [ (v, t) | (v, t) <- owners, not (idName v `elemNameSet` withheld) ]
+    hidden c = tyConName c `elemNameSet` withheld_tables || isImportedTableWithoutEquations this_mod c
+    dedup cs = [ c | (k, c) <- zip [0 :: Int ..] cs
+                   , tyConName c `notElem` map tyConName (take k cs) ]
+    owns_table v = case idDetails v of
+      SourceTableId {}               -> True
+      CheckedClosureSourceTableId {} -> True
+      _                              -> False
+    -- The source tables that the equations of a table call, also through
+    -- local families that are not source tables, such as case families.
+    calls t = go (unitNameSet (tyConName t)) (rhs_tycons t)
+      where
+        go _ [] = []
+        go seen (c : cs)
+          | tyConName c `elemNameSet` seen = go seen cs
+          | isJust (sourceTableTermOcc (nameOccName (tyConName c))) = c : go seen' cs
+          | nameIsLocalOrFrom this_mod (tyConName c) = go seen' (rhs_tycons c ++ cs)
+          | otherwise = go seen' cs
+          where seen' = extendNameSet seen (tyConName c)
+    rhs_tycons c = case closedFamilyTyConCoAxiom_maybe c of
+      Just ax -> sortBy (\a b -> stableNameCmp (tyConName a) (tyConName b)) $
+                 nonDetEltsUniqSet (tyConsOfTypes (map coAxBranchRHS (fromBranches (coAxiomBranches ax))))
+      Nothing -> []
 
 -- | True for an imported source table without equations. An importer never
 -- runs the owner of such a table. See Note [Exporting function bodies].

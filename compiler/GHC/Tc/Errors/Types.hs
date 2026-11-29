@@ -2092,6 +2092,10 @@ data TcRnMessage where
 
   -- | GHC could not execute an imported function during type elaboration.
   TcRnClosedTypeEval :: !Name -> !String -> TcRnMessage
+  -- | The exported body of the first function uses the second function,
+  -- whose body is not exported.
+  -- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
+  TcRnExportedBodyUsesWithheld :: !Name -> !Name -> TcRnMessage
   -- | The second name identifies a definition demanded by an open call.
   TcRnOpenTypeEval :: !Name -> !(Maybe Name) -> !String -> TcRnMessage
 

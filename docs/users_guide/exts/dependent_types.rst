@@ -692,6 +692,26 @@ importer are the same type. Inside ``Prev``, ``half`` reduces as usual.
   importer does not run the code of such a function in a type, and does not
   read its unfolding, unless the defining module exports it with ``(..)``.
 
+.. ghc-flag:: -Wexported-body-uses-withheld
+    :shortdesc: warn when an exported function body uses a function whose body is not exported
+    :type: dynamic
+    :reverse: -Wno-exported-body-uses-withheld
+    :category: warnings
+
+    :default: on
+    :since: 10.2
+
+    In a module that enables :extension:`DependentTypes` and has an export
+    list, warn when an exported body uses a function whose body is not
+    exported. An exported body is the body of an item ``f (..)``, of a
+    function that the module does not export, or of an instance method. The
+    function whose body is not exported is a local function that the export
+    list exports as ``g`` without ``(..)``, or an imported function whose
+    defining module exports it without ``(..)``. Importers cannot reduce a
+    call of ``f`` past the call of ``g``. Export ``g (..)`` to export its
+    body. Use ``-Werror=exported-body-uses-withheld`` to reject such
+    definitions, as Idris 2 does.
+
 Type-level ``let``, ``case``, lambdas, and the ``data`` herald
 --------------------------------------------------------------
 

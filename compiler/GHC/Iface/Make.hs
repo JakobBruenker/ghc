@@ -28,7 +28,16 @@ import GHC.StgToCmm.Types (CmmCgInfos (..))
 
 import GHC.Tc.Utils.TcType
 import GHC.Tc.Utils.Monad
-import GHC.Tc.Gen.SourceTable (sourceRuleOwners, withholdSourceBodies)
+import GHC.Tc.Gen.SourceTable (isImportedTableWithoutEquations, sourceEquationOwnerOcc, sourceRuleOwners, withheldBodyUses, withholdSourceBodies)
+import GHC.Tc.Errors.Types ( TcRnMessage(TcRnExportedBodyUsesWithheld) )
+import GHC.Driver.Errors ( printOrThrowDiagnostics )
+import GHC.Driver.Errors.Types ( GhcMessage(GhcTcRnMessage) )
+import GHC.Driver.Config.Diagnostic ( initDiagOpts, initPrintConfig )
+import GHC.Iface.Env ( lookupNameCache )
+import GHC.Core.TyCon ( tyConName )
+import GHC.Utils.Error ( mkMsgEnvelope )
+import GHC.Types.Error ( mkMessages )
+import GHC.Data.Bag ( listToBag )
 
 import GHC.Iface.Warnings
 import GHC.Iface.Decl
@@ -103,6 +112,7 @@ import Data.Ord
 import Data.IORef
 import qualified Data.Set as Set
 import Data.Traversable
+import Data.Foldable ( for_ )
 import Data.Word ( Word8 )
 
 {-
@@ -121,11 +131,11 @@ mkPartialIface :: HscEnv
                -> ModGuts
                -> IO PartialModIface
 mkPartialIface hsc_env core_prog mod_details mod_summary import_decls guts =
-  mkPartialIfaceWithRuleHeads hsc_env core_prog mod_details mod_summary import_decls guts emptyNameSet emptyNameSet
+  mkPartialIfaceWithRuleHeads hsc_env core_prog mod_details mod_summary import_decls guts emptyNameSet Nothing
 
 -- | Variant of 'mkPartialIface' preserving typechecked source-rule heads even
--- when interface pragmas are omitted. The last set contains the functions
--- whose bodies the export list withholds.
+-- when interface pragmas are omitted. The last argument contains the
+-- functions whose bodies the export list withholds ('tcg_withheld_bodies').
 -- See Note [Exporting function bodies] in "GHC.Tc.Gen.SourceTable".
 mkPartialIfaceWithRuleHeads
   :: HscEnv
@@ -135,7 +145,7 @@ mkPartialIfaceWithRuleHeads
   -> [ImportUserSpec]
   -> ModGuts
   -> NameSet
-  -> NameSet
+  -> Maybe NameSet
   -> IO PartialModIface
 mkPartialIfaceWithRuleHeads hsc_env core_prog mod_details mod_summary import_decls
   ModGuts{ mg_module       = this_mod
@@ -155,6 +165,43 @@ mkPartialIfaceWithRuleHeads hsc_env core_prog mod_details mod_summary import_dec
       self_recomp <- traverse (mkSelfRecomp hsc_env this_mod (ms_hs_hash mod_summary)) usages
       mkIface_ hsc_env this_mod core_prog hsc_src deps rdr_env import_decls fix_env warns self_trust
                 safe_mode self_recomp docs mod_details modBreaks source_rule_owners withheld_bodies
+
+-- | Warn about each published body that calls a function whose body the
+-- interface withholds: -Wexported-body-uses-withheld.
+-- See Note [Exporting function bodies] in "GHC.Tc.Gen.SourceTable".
+warnWithheldBodyUses :: HscEnv -> Module -> NameSet -> TypeEnv -> IO ()
+warnWithheldBodyUses hsc_env this_mod withheld type_env = do
+    let uses = withheldBodyUses this_mod withheld type_env
+        local_owners = mkNameEnv [ (tyConName t, idName v) | AnId v <- typeEnvElts type_env
+                                                           , Just t <- [sourceTableId_maybe v] ]
+        callee c = case lookupNameEnv local_owners (tyConName c) of
+          Just g -> pure g
+          Nothing | Just occ <- sourceEquationOwnerOcc (nameOccName (tyConName c))
+                  -> lookupNameCache (hsc_NC hsc_env) (nameModule (tyConName c)) occ
+          Nothing -> pure (tyConName c)
+    table_uses <- for uses $ \(f, c) -> do
+      g <- callee c
+      pure (nameSrcSpan f, f, g)
+    -- An instance method that reduces through the table of another function
+    -- publishes that table. See Note [Checked dictionary methods] in
+    -- GHC.Types.Id.
+    alias_uses <- fmap concat $ for [ d | AnId d <- typeEnvElts type_env ] $ \d ->
+      fmap concat $ for (sourceMethodAliases d) $ \(sel, target) -> do
+        hidden <- withheld_target target
+        pure [ (nameSrcSpan (idName d), sel, target) | hidden ]
+    let msgs = [ mkMsgEnvelope diag_opts loc neverQualify
+                   (GhcTcRnMessage (TcRnExportedBodyUsesWithheld f g))
+               | (loc, f, g) <- table_uses ++ alias_uses ]
+    printOrThrowDiagnostics (hsc_logger hsc_env) (initPrintConfig dflags) diag_opts
+      (mkMessages (listToBag msgs))
+  where
+    dflags = hsc_dflags hsc_env
+    diag_opts = initDiagOpts dflags
+    withheld_target target
+      | nameIsLocalOrFrom this_mod target = pure (target `elemNameSet` withheld)
+      | otherwise = lookupType hsc_env target >>= \case
+          Just (AnId v) | Just t <- sourceTableId_maybe v -> pure (isImportedTableWithoutEquations this_mod t)
+          _ -> pure False
 
 -- | Fully instantiate an interface. Adds fingerprints and potentially code
 -- generator produced information.
@@ -342,7 +389,7 @@ mkIface_ :: HscEnv -> Module -> CoreProgram -> HscSource
          -> ModDetails
          -> Maybe ModBreaks
          -> NameSet
-         -> NameSet
+         -> Maybe NameSet
          -> IO PartialModIface
 mkIface_ hsc_env
          this_mod core_prog hsc_src deps rdr_env import_decls fix_env src_warns
@@ -365,9 +412,10 @@ mkIface_ hsc_env
         withheld_bodies
   = do
     iface_rules <- traverse (coreRuleToIfaceRule hsc_env type_env) rules
+    for_ withheld_bodies $ \withheld -> warnWithheldBodyUses hsc_env this_mod withheld type_env
     let home_unit    = hsc_home_unit hsc_env
         semantic_mod = homeModuleNameInstantiation home_unit (moduleName this_mod)
-        entities = typeEnvElts (withholdSourceBodies withheld_bodies type_env)
+        entities = typeEnvElts (withholdSourceBodies (fromMaybe emptyNameSet withheld_bodies) type_env)
 
         simplified_core =
           if gopt Opt_WriteIfSimplifiedCore dflags

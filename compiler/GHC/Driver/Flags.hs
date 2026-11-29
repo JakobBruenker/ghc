@@ -1132,6 +1132,7 @@ data WarningFlag =
    | Opt_WarnCusks                                  -- ^ @since 10.2
    | Opt_WarnNonPositiveDatatypes                   -- ^ @since 10.2
    | Opt_WarnNonTotalBindings                       -- ^ @since 10.2
+   | Opt_WarnExportedBodyUsesWithheld               -- ^ @since 10.2
    deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Return the names of a WarningFlag
@@ -1263,6 +1264,7 @@ warnFlagNames wflag = case wflag of
   Opt_WarnCusks                                   -> "cusks" :| []
   Opt_WarnNonPositiveDatatypes                    -> "non-positive-datatypes" :| []
   Opt_WarnNonTotalBindings                        -> "non-total-bindings" :| []
+  Opt_WarnExportedBodyUsesWithheld                -> "exported-body-uses-withheld" :| []
 
 -- -----------------------------------------------------------------------------
 -- Standard sets of warning options
@@ -1414,7 +1416,8 @@ standardWarnings -- see Note [Documenting warning flags]
         Opt_WarnRuleLhsEqualities,
         Opt_WarnUnusableUnpackPragmas,
         Opt_WarnUnrecognisedModifiers,
-        Opt_WarnSemaphoreOpenFailure
+        Opt_WarnSemaphoreOpenFailure,
+        Opt_WarnExportedBodyUsesWithheld
       ]
 
 -- | Things you get with @-W@.

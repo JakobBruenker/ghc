@@ -660,8 +660,10 @@ data TcGblEnv
                 -- Nevertheless, it's convenient to accumulate them along
                 -- with the rest of the info from this module.
         tcg_exports :: [AvailInfo],     -- ^ What is exported
-        tcg_withheld_bodies :: NameSet,
-          -- ^ Local functions that the export list exports without their bodies.
+        tcg_withheld_bodies :: Maybe NameSet,
+          -- ^ In a module with -XDependentTypes and an export list, the local
+          -- functions that the export list exports without their bodies.
+          -- 'Nothing' in other modules, which withhold no body.
           -- See Note [Exporting function bodies] in "GHC.Tc.Gen.SourceTable".
         tcg_imports :: ImportAvails,
           -- ^ Information about what was imported from where, including

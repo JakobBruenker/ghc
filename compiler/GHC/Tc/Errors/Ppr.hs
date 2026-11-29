@@ -980,6 +980,14 @@ instance Diagnostic TcRnMessage where
       -> mkSimpleDecorated $ hang
            (text "Cannot evaluate" <+> quotes (ppr name) <+> text "in a type.")
            2 (vcat (map text (lines reason)))
+    TcRnExportedBodyUsesWithheld f g
+      -> mkSimpleDecorated $ vcat
+           [ text "The body of" <+> quotes (ppr f) <+> text "is exported, but it uses"
+               <+> quotes (ppr g) <> comma <+> text "whose body is not exported."
+           , text "Importers cannot reduce a call of" <+> quotes (ppr f) <+> text "past"
+               <+> quotes (ppr g) <> dot
+           , text "Export" <+> quotes (ppr g <+> text "(..)") <+> text "from"
+               <+> quotes (ppr (nameModule g)) <+> text "to export its body." ]
     TcRnUntickedPromotedThing thing
       -> mkSimpleDecorated $
          text "Unticked promoted" <+> what
@@ -2524,6 +2532,8 @@ instance Diagnostic TcRnMessage where
       -> ErrorWithoutFlag
     TcRnClosedTypeEval {}
       -> ErrorWithoutFlag
+    TcRnExportedBodyUsesWithheld {}
+      -> WarningWithFlag Opt_WarnExportedBodyUsesWithheld
     TcRnOpenTypeEval {}
       -> ErrorWithoutFlag
     TcRnUntickedPromotedThing {}
@@ -3249,6 +3259,8 @@ instance Diagnostic TcRnMessage where
     TcRnNoSourceCallback {}
       -> noHints
     TcRnClosedTypeEval {}
+      -> noHints
+    TcRnExportedBodyUsesWithheld {}
       -> noHints
     TcRnOpenTypeEval {}
       -> noHints
