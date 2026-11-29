@@ -2384,7 +2384,7 @@ main = do
             (DepBase.VCons 7 DepBase.VNil))
         , Quant.renderShowBox (Quant.MkShowBox (DepBase.Succ (DepBase.Succ DepBase.Zero))
             (DepBase.VCons True (DepBase.VCons False DepBase.VNil))) )
-    observe "eliminate @Pack existentials and disambiguate punned data heralds"
+    observe "eliminate Pack @w existentials and disambiguate punned data heralds"
         ( Quant.showAtPack Quant.packSample
         , Quant.proxyDataTag
         , Quant.useDataHeraldTag )
