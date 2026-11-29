@@ -50,7 +50,8 @@ mkThreeVecs = Pair Zero (Pair (Succ Zero) (Pair Zero (MkTriple3 VNil (VCons 7 VN
 mkPipeVecs :: PipeSomeVecs Int
 mkPipeVecs = Pair (Succ Zero) (Pair (Succ Zero) (MkPair2 (VCons 1 VNil) (VCons 2 VNil)))
 
--- foreach, ∏, and exists in required type argument position (infixexp2) without 'type':
+-- foreach and ∏ in required type argument position (infixexp2) without 'type'.
+-- exists is a variable in term syntax, so it needs 'type':
 witnessType :: forall (t :: Type) -> List Char
 witnessType _ = "rta"
 
@@ -61,7 +62,7 @@ rtaUnicodePi :: List Char
 rtaUnicodePi = witnessType (∏ (m n :: Nat) -> Vec Int (plus m n))
 
 rtaExists :: List Char
-rtaExists = witnessType (exists {k} (x :: k) (m n :: Nat). Pair2 (Proxy x) (Vec Int m))
+rtaExists = witnessType (type (exists {k} (x :: k) (m n :: Nat). Pair2 (Proxy x) (Vec Int m)))
 
 -- Cross-module open closure equation without -fwrite-source-equations:
 closureEq :: forall g a b (s :: Slot g a).

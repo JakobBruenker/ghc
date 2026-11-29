@@ -313,3 +313,4 @@ test('NativeClosedCallRuleInline',
 test('NativeClosedCallRuleLocal',
      [req_interp, req_rts_linker, only_ways(['normal']), extra_files(closed_rule_files)],
      multimod_compile_fail, ['NativeClosedCallRuleLocal', '-v0 -O1 ' + config.ghc_th_way_flags])
+test('NativeTypeVariableSomeFail', normal, compile_fail, [''])

@@ -53,11 +53,11 @@ source-equation publication. Place a ``No...`` flag or pragma (or
 :extension:`ListTuplePuns`) after :extension:`DependentTypes` to override any
 implied extension.
 
-These extensions enable ``foreach``, ``exists``, and ``some`` in types and in
-required type argument positions. With :extension:`UnicodeSyntax`, ``∏``
-(``U+220F``) is an alias for ``foreach``. Telescopes in ``forall``,
-``foreach``, ``exists``, and ``some`` accept shared-type binder groups such as
-``(m n p :: Nat)`` and ``{m n p :: Nat}``.
+These extensions enable ``foreach``, ``exists``, and ``some`` in types, and
+``foreach`` also in required type argument positions. With
+:extension:`UnicodeSyntax`, ``∏`` (``U+220F``) is an alias for ``foreach``.
+Telescopes in ``forall``, ``foreach``, ``exists``, and ``some`` accept
+shared-type binder groups such as ``(m n p :: Nat)`` and ``{m n p :: Nat}``.
 
 GHC compiles dependent definitions to a native dependent Core representation.
 Module interfaces record retained binders with scoped local identifier names.
@@ -92,8 +92,10 @@ Telescope binders in ``foreach`` follow the same syntactic rules as ``forall``:
   call arguments in the static subset without binding a name in ``t2``.
 - With :extension:`UnicodeSyntax`, ``∏`` (``U+220F``) stands for ``foreach`` in
   both ``∏ (n :: Nat) ->`` and ``∏ (n :: Nat).``.
-- Required type arguments accept ``foreach``, ``∏``, ``exists``, and ``some``
-  directly in term syntax without a ``type`` herald.
+- Required type arguments accept ``foreach`` and ``∏`` directly in term
+  syntax without a ``type`` herald. ``exists`` and ``some`` are ordinary
+  variables in term syntax, so write ``f (type (exists n. Vec Int n))`` or
+  ``f @(exists n. Vec Int n)``.
 
 Invisible ``foreach (n :: Nat).`` binders have specified visibility by default.
 Callers can omit the argument for inference or pass an explicit override with
@@ -714,10 +716,23 @@ remain ordinary identifiers::
     foreach x = x
 
 When :extension:`DependentTypes`, :extension:`ExistentialTypes`, or
-:extension:`ExtendedLet` is enabled, GHC reserves ``foreach``, ``exists``, and
-``some`` as keywords (and reserves ``∏`` when :extension:`UnicodeSyntax` is
-also enabled). With :ghc-flag:`-fwrite-ide-info`, ``.hie`` files record
-retained binder visibilities, runtime index references, and opaque call indices.
+:extension:`ExtendedLet` is enabled, GHC reserves ``foreach`` as a keyword
+(and reserves ``∏`` when :extension:`UnicodeSyntax` is also enabled).
+``exists`` and ``some`` are keywords only in type syntax. In term syntax they
+remain ordinary identifiers, so ``import Control.Applicative (some)`` and a
+function named ``exists`` keep working::
+
+    {-# LANGUAGE DependentTypes #-}
+    import Control.Applicative (some)
+    import GHC.Types (List)
+
+    digits :: Maybe (List Int)
+    digits = some Nothing
+
+A type variable cannot be named ``exists`` or ``some``.
+
+With :ghc-flag:`-fwrite-ide-info`, ``.hie`` files record retained binder
+visibilities, runtime index references, and opaque call indices.
 
 Primary diagnostic codes for dependent definitions and term promotion:
 

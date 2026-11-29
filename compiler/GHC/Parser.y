@@ -3226,12 +3226,8 @@ infixexp2 :: { ECP }
                                                       , hst_bndrs = bndrs
                                                       , hst_body = $4 })
                                       ; return $ ECP $ mkHsEmbTyPV (comb2 $1 $>) noEpTok ty } }
-        | 'exists' tv_bndrs1 exists_separator ctype
-                                {% do { ty <- mkHsExistsTelescope $1 $2 $3 $4
-                                      ; return $ ECP $ mkHsEmbTyPV (comb2 $1 $>) noEpTok ty } }
-        | 'some' some_bndrs1 some_separator ctype
-                                {% do { ty <- mkHsSomeTelescope $1 $2 $3 $4
-                                      ; return $ ECP $ mkHsEmbTyPV (comb2 $1 $>) noEpTok ty } }
+        -- 'exists' and 'some' are ordinary variables in term syntax.
+        -- See Note [Type-syntax keywords exists and some].
 
 infixexp :: { ECP }
         : exp10 { $1 }
@@ -4382,9 +4378,28 @@ varid :: { LocatedN RdrName }
         | 'interruptible'  { sL1n $1 $! mkUnqual varName (fsLit "interruptible")}
         | 'family'         { sL1n $1 $! mkUnqual varName (fsLit "family") }
         | 'role'           { sL1n $1 $! mkUnqual varName (fsLit "role") }
+        | 'exists'         { sL1n $1 $! mkUnqual varName (fsLit "exists") }
+        | 'some'           { sL1n $1 $! mkUnqual varName (fsLit "some") }
         -- If this changes relative to tyvarid, update 'checkRuleTyVarBndrNames'
         -- in GHC.Parser.PostProcess
         -- See Note [Parsing explicit foralls in Rules]
+        -- See Note [Type-syntax keywords exists and some]
+
+{- Note [Type-syntax keywords exists and some]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+With DependentTypes, the lexer gives ITexists and ITsome for exists and some.
+Type syntax uses them as keywords: ctype accepts exists and some telescopes,
+and tyvarid does not accept them. Term syntax uses them as ordinary
+variables: varid accepts them. Thus import Control.Applicative (some) and
+a local function exists keep working. GHC Proposal #378 (section 4.1) says
+that every Haskell program is a Dependent Haskell program. Its section 5
+names only forall "(and perhaps foreach)" as term-level variable names that
+Dependent Haskell takes away. So foreach stays a keyword in both syntaxes.
+
+A required type argument in term syntax can use an exists or some type only
+with the type herald, as in f (type (exists n. Vec n Int)). A visible type
+application f @(exists n. Vec n Int) uses type syntax.
+-}
 
 qvarsym :: { LocatedN RdrName }
         : varsym                { $1 }

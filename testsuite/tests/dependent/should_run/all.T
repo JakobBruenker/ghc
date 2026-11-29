@@ -299,3 +299,4 @@ test('NativeOptInRuntimeRepDisplay', normal, ghci_script, ['NativeOptInRuntimeRe
 test('NativeForallTypeArgument', normal, compile_and_run, [''])
 test('NativeReversedImplicitOrder', normal, compile_and_run, [''])
 test('NativeInvisibleFromResult', normal, compile_and_run, [''])
+test('NativeTermSomeExists', normal, compile_and_run, [''])

@@ -33,8 +33,8 @@ sumVec m n = zeroVec (plus m n)
 
 testT2T :: ([Int], [Int], Int, [Int])
 testT2T =
-  let e1 = idReq (exists {k} (x :: k). Proxy x) (Proxy @True)
-      s1 = idRep (some (m :: Nat) | Vec Int m) (Pair (Succ Zero) (VCons 17 VNil))
+  let e1 = idReq (type (exists {k} (x :: k). Proxy x)) (Proxy @True)
+      s1 = idRep (type (some (m :: Nat) | Vec Int m)) (Pair (Succ Zero) (VCons 17 VNil))
       c1 = case e1 of { (Proxy :: Proxy x) -> 1 :: Int }
       c2 = case s1 of { Pair _ xs -> vecToList xs }
   in ( vecToList (idReq (foreach (n :: Nat) -> Vec Int n) zeroVec (Succ (Succ Zero)))

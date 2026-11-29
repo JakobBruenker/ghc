@@ -1062,7 +1062,8 @@ checkRuleTyVarBndrNames bndrs
     check (L loc (Unqual occ)) = do
       dependent <- getBit DependentTypesBit
       let name = occNameFS occ
-      when (name `elem` [fsLit "family",fsLit "role"] || (dependent && name == fsLit "some")) $
+      when (name `elem` [fsLit "family",fsLit "role"]
+            || (dependent && name `elem` [fsLit "exists", fsLit "some"])) $
         addFatalError $ mkPlainErrorMsgEnvelope (locA loc) $
           PsErrParseErrorOnInput occ
     check _ = panic "checkRuleTyVarBndrNames"
