@@ -21,9 +21,6 @@ import NativeProposal378PatternsAndT2TProvider
 idReq :: forall (t :: Type) -> t -> t
 idReq _ x = x
 
-idRep :: foreach (t :: Type) -> t -> t
-idRep _ x = x
-
 zeroVec :: foreach (n :: Nat) -> Vec Int n
 zeroVec Zero     = VNil
 zeroVec (Succ k) = VCons 0 (zeroVec k)
@@ -34,11 +31,11 @@ sumVec m n = zeroVec (plus m n)
 testT2T :: ([Int], [Int], Int, [Int])
 testT2T =
   let e1 = idReq (type (exists {k} (x :: k). Proxy x)) (Proxy @True)
-      s1 = idRep (type (some (m :: Nat) | Vec Int m)) (Pair (Succ Zero) (VCons 17 VNil))
+      s1 = idReq (type (some (m :: Nat) | Vec Int m)) (Pair (Succ Zero) (VCons 17 VNil))
       c1 = case e1 of { (Proxy :: Proxy x) -> 1 :: Int }
       c2 = case s1 of { Pair _ xs -> vecToList xs }
   in ( vecToList (idReq (foreach (n :: Nat) -> Vec Int n) zeroVec (Succ (Succ Zero)))
-     , vecToList (idRep (∏ (m n :: Nat) -> Vec Int (plus m n)) sumVec (Succ Zero) (Succ Zero))
+     , vecToList (idReq (∏ (m n :: Nat) -> Vec Int (plus m n)) sumVec (Succ Zero) (Succ Zero))
      , c1
      , c2 )
 

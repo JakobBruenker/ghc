@@ -68,7 +68,7 @@ import GHC.Core.Dependent ( hasNativeDependentExpr, supportsQuickLookType )
 import GHC.Core.Utils (applyTypeToArgs)
 import GHC.Core.UsageEnv
 import GHC.Core.FamInstEnv    ( FamInstEnvs )
-import GHC.Core.Make (mkCoreApps, mkCoreConApps, rEC_CON_ERROR_ID, tYPE_ERROR_ID)
+import GHC.Core.Make (mkCoreConApps, rEC_CON_ERROR_ID, tYPE_ERROR_ID)
 import GHC.Core.ConLike
 import GHC.Core.DataCon
 import GHC.Core.Class(classTyCon)
@@ -91,7 +91,6 @@ import GHC.Types.Name.Env
 import GHC.Types.Name.Reader
 import GHC.Types.Name.Set (extendNameSet)
 import GHC.Types.SourceText (SourceText(NoSourceText))
-import GHC.Types.Literal (Literal(LitString))
 import GHC.Types.SrcLoc
 
 import GHC.Types.Var.Env (emptyVarEnv, mkInScopeSetList)
@@ -1294,6 +1293,12 @@ TypeRep witness variable (for example from `foreach (a :: Type)`), wrap that
 witness in Typeable's single-method dictionary so compound type arguments such
 as `ex5 (Maybe a)` resolve without forcing unused witnesses. An erased forall
 binder has no local TypeRep value, so `(type a)` still requires Typeable a.
+
+The ordinary Typeable solver supplies every other part of the witness. It
+reduces a type family first, so FT False gives the TypeRep of Int. A type
+with no TypeRep, such as Vec n Int for a runtime index n, a stuck family
+or a polytype, has no Typeable instance. GHC rejects such an argument at
+compile time. It never binds a witness that throws when the program uses it.
 Identify TypeRep from the selector's result so that aliases work and a
 locally declared type with the same name keeps its ordinary meaning.
 
@@ -3486,62 +3491,30 @@ instCallWithLocalTypeReps :: HsExpr GhcRn -> LHsWcType GhcRn -> TcType
                           -> [TcType] -> TcThetaType -> TcM HsWrapper
 instCallWithLocalTypeReps expr written arg args theta = do
   reps <- collect_reps emptyUniqSet emptyUniqSet (collect_names (hswc_body written))
-  arg_zonked <- liftZonkM (zonkTcType arg)
-  let rep_tv_set = mkVarSet [ tv | (_, _, t) <- reps, Just tv <- [getTyVar_maybe t] ]
-      free_tvs   = filter isTyVar (tyCoVarsOfTypeList arg_zonked)
-      needs_lazy_rep = has_non_typeable_form arg_zonked
-                       && all (`elemVarSet` rep_tv_set) free_tvs
-  if null reps && not needs_lazy_rep
+  if null reps
     then instCall (exprCtOrigin expr) args theta
     else do
       mapM_ (\(v_id, _, _) -> tcEmitBindingUsage (singleUsageUE v_id)) reps
       typeableClass <- tcLookupKnownKeyClass typeableClassKey
-      selector <- tcLookupKnownOccId typeRepIdOcc
       let cls_tc = classTyCon typeableClass
           dc     = tyConSingleDataCon cls_tc
-      extra_given <- if needs_lazy_rep
-        then do
-          arg_kind <- liftZonkM (zonkTcType (typeKind arg_zonked))
-          let (_, rep_ty) = tcSplitPhiTy $
-                piResultTys (idType selector) [arg_kind, arg_zonked]
-              err_expr = mkCoreApps (Core.Var tYPE_ERROR_ID)
-                           [ Core.Type liftedRepTy
-                           , Core.Type rep_ty
-                           , Core.Lit (LitString (bytesFS (fsLit "TypeRep is not available for quantified or family type"))) ]
-          g <- newEvVar (mkTyConApp cls_tc [arg_kind, arg_zonked])
-          pure [(g, mkGivenEvBind g (EvExpr (mkCoreConApps dc [Core.Type arg_kind, Core.Type arg_zonked, err_expr])))]
-        else pure []
       givens <- newEvVars [ mkTyConApp cls_tc [v_kind, v_ty]
                           | (_, v_kind, v_ty) <- reps ]
-      let all_givens = map fst extra_given ++ givens
-      (ev_binds, wrap) <- checkConstraints (UnifyForAllSkol arg) [] all_givens $
+      (ev_binds, wrap) <- checkConstraints (UnifyForAllSkol arg) [] givens $
                             instCall (exprCtOrigin expr) args theta
       let given_binds =
-            map snd extra_given ++
             [ mkGivenEvBind g
                 (EvExpr (mkCoreConApps dc [Core.Type v_kind, Core.Type v_ty, Core.Var v_id]))
             | (g, (v_id, v_kind, v_ty)) <- zip givens reps ]
       ev_binds' <- case ev_binds of
         TcEvBinds binds -> do
           mapM_ (addTcEvBind binds) given_binds
-          addNeededEvIds binds (mkVarSet all_givens)
+          addNeededEvIds binds (mkVarSet givens)
           pure ev_binds
         EvBinds binds ->
           pure (EvBinds (listToBag given_binds `unionBags` binds))
       pure (mkWpLet ev_binds' <.> wrap)
   where
-    has_non_typeable_form :: Type -> Bool
-    has_non_typeable_form ty = case coreFullView ty of
-      DepFunTy{}  -> True
-      ExistsTy{}  -> True
-      ForAllTy{}  -> True
-      TermVarTy{} -> True
-      TermAppTy{} -> True
-      TyConApp tc tys -> isTypeFamilyTyCon tc || any has_non_typeable_form tys
-      AppTy f a   -> has_non_typeable_form f || has_non_typeable_form a
-      FunTy _ ma mult a r -> any has_non_typeable_form [ma, mult, a, r]
-      CastTy t _  -> has_non_typeable_form t
-      _           -> False
     collect_names :: Data a => a -> [Name]
     collect_names x
       | Just (w :: WithUserRdr Name) <- cast x = [unwrapUserRdr w]
