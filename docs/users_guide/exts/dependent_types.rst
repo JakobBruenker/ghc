@@ -252,6 +252,10 @@ container, function type, or ``Type``::
     ghci> toList (fill 2)
     [True,True]
 
+A ``let`` statement at the GHCi prompt does not certify a large elimination,
+so a later type cannot reduce its calls. Write the definition in declaration
+form, without ``let``, to use it in types.
+
 Dependent definitions require an explicit value signature. Signatures allow
 outer and inner erased ``forall`` binders, visible and invisible ``foreach``
 binders, unannotated and wildcard ``foreach`` binders, ``Type`` domains,

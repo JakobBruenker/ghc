@@ -4640,11 +4640,33 @@ lead to duplicate "perhaps you meant..." suggestions (e.g. T5564).
 We don't bother with the tcl_th_bndrs environment either.
 -}
 
+{- Note [Large eliminations in GHCi let statements]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A declaration at the GHCi prompt goes through tcRnDeclsi, so the
+source-table finisher certifies its large eliminations. A `let` statement
+goes through tcRnStmt, which never runs the finisher. So after
+`let { g :: Nat -> Type; g x = Fin (Succ x) }`, a later type cannot reduce
+`g Zero` or use `g` unapplied. The User's Guide documents this limit, and
+the declaration form is the workaround.
+
+sourceTableTyCons needs owners with external Names: it names each table
+from its owner and looks the owner up in the type environment. The
+binds of a `let` statement bind internal Ids. tcRnStmt externalises
+them only after type checking, and the typechecked binds still mention
+the internal Ids. Two ways to remove the limit:
+  B1. Rename the statement binds to the externalised Ids before
+      certification, and add the new tables to the interactive context
+      with the bound Ids.
+  B2. Give sourceTableTyCons a statement variant that makes external
+      Names for the tables of local owners.
+-}
+
 -- | The returned [Id] is the list of new Ids bound by this statement. It can
 -- be used to extend the InteractiveContext via extendInteractiveContext.
 --
 -- The returned TypecheckedHsExpr is of type IO [ Any ], a list of the bound
 -- values, coerced to Any.
+-- TODO: See Note [Large eliminations in GHCi let statements].
 tcRnStmt :: HscEnv -> GhciLStmt GhcPs
          -> IO (Messages TcRnMessage, Maybe ([Id], LHsExpr GhcTc, FixityEnv))
 tcRnStmt hsc_env rdr_stmt
