@@ -35,6 +35,10 @@ Dependent types
     Enable first-class existential quantification (``exists``,
     `GHC Proposal #473`_).
 
+    This extension follows the current text of draft proposal #473
+    (pull request head ``72de21d16a``). The proposal is not accepted.
+    Its design, and thus this extension, can change.
+
 .. extension:: ExtendedLet
     :shortdesc: Enable local let bindings in types and local type synonyms in terms.
 
@@ -397,6 +401,8 @@ shared-type binder groups, and dot or bar delimiters:
   ``MkCPair``, ``infixr 2 /\``), ``discardEvidence :: (c /\ a) -> a``,
   ``withEvidence :: (c /\ a) -> (c => a -> r) -> r``, ``Witness(Witness)`` for
   erased witness tokens, ``withExists``, ``mapExists``, and ``uncurryExists``.
+- A pattern synonym type cannot have an existential result type
+  (``GHC-61428``). An argument of existential type is allowed.
 - ``some (m n :: Nat) | Pair2 (Vec a m) (Vec a n)`` and
   ``some (m n :: Nat). Pair2 (Vec a m) (Vec a n)`` desugar right-associatively
   to nested ``GHC.Sigma.Sigma`` pairs in any type position.

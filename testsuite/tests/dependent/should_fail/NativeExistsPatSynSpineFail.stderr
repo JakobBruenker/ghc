@@ -1,0 +1,12 @@
+NativeExistsPatSynSpineFail.hs:11:1: error: [GHC-61428]
+    The type of pattern synonym ‘P’ cannot have an existential result type.
+      The result type is ‘exists (a :: *). Maybe a’.
+
+NativeExistsPatSynSpineFail.hs:14:1: error: [GHC-61428]
+    The type of pattern synonym ‘Q’ cannot have an existential result type.
+      The result type is ‘exists (a :: *) | Maybe a’.
+
+NativeExistsPatSynSpineFail.hs:17:1: error: [GHC-61428]
+    The type of pattern synonym ‘R’ cannot have an existential result type.
+      The result type is ‘Hidden’.
+

@@ -335,3 +335,4 @@ test('NativeBodyExportH2010Fail',
 test('NativeBodyExportSyntax', normal, compile_fail, [''])
 test('NativeUnsaturatedFamilyNoExt', normal, compile_fail, [''])
 test('NativeRetainedNestedListFail', normal, compile_fail, [''])
+test('NativeExistsPatSynSpineFail', normal, compile_fail, [''])

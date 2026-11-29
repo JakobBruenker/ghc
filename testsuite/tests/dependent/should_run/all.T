@@ -413,3 +413,4 @@ test('NativeRetainedGivenSourceImported',
 test('NativeRetainedRecordPayloadAnywhere', normal, compile_and_run, ['-dcore-lint'])
 test('NativeCertifiedCallCase', normal, compile_and_run, ['-dcore-lint'])
 test('NativeCertifiedCallCaseImported', extra_files(['NativeCertifiedCallCaseProv.hs']), multimod_compile_and_run, ['NativeCertifiedCallCaseImported', '-dcore-lint'])
+test('NativeExistsPatSynArg', normal, compile_and_run, [''])

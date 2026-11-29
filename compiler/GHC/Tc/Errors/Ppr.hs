@@ -1175,6 +1175,11 @@ instance Diagnostic TcRnMessage where
           2 (text "The argument is" <+> quotes (ppr kind) <> dot)
       ExistsPackInvalidContext ->
         text "Use GHC.Exists.Pack in an explicit existential application or a sole case alternative with a fresh type variable or _ for the witness, followed by a payload pattern."
+    TcRnExistsInPatSynType name ty
+      -> mkSimpleDecorated $
+           hang (text "The type of pattern synonym" <+> quotes (ppr name)
+                   <+> text "cannot have an existential result type.")
+              2 (text "The result type is" <+> quotes (ppr ty) <> dot)
     TcRnTypeCaseContext
       -> mkSimpleDecorated $
            text "A type case needs a supported position in a top-level type synonym, a closed type family equation RHS, a top-level value signature, or a constructor field."
@@ -2576,6 +2581,7 @@ instance Diagnostic TcRnMessage where
     TcRnTypeCaseIndexApartness{} -> ErrorWithoutFlag
     TcRnExistentialBinderKind{} -> ErrorWithoutFlag
     TcRnExistsPack{} -> ErrorWithoutFlag
+    TcRnExistsInPatSynType{} -> ErrorWithoutFlag
     TcRnTypeCaseContext{} -> ErrorWithoutFlag
     TcRnTypeLambdaContext{}
       -> ErrorWithoutFlag
@@ -3308,6 +3314,7 @@ instance Diagnostic TcRnMessage where
     TcRnTypeCaseIndexApartness{} -> noHints
     TcRnExistentialBinderKind{} -> noHints
     TcRnExistsPack{} -> noHints
+    TcRnExistsInPatSynType{} -> noHints
     TcRnTypeCaseContext{} -> noHints
     TcRnTypeLambdaContext{}
       -> noHints

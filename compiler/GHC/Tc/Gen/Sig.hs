@@ -67,7 +67,7 @@ import GHC.Core.Unify ( matchBindTv, tcMatchRetainedTyX_BM )
 import GHC.Core.Type
 import GHC.Core.Multiplicity
 import GHC.Core.Predicate
-import GHC.Core.TyCo.Rep( Type(DepFunTy), mkNakedFunTy )
+import GHC.Core.TyCo.Rep( Type(DepFunTy, ExistsTy), mkNakedFunTy )
 import GHC.Core.TyCon( isTypeFamilyTyCon )
 
 import GHC.Types.Var
@@ -465,6 +465,7 @@ tcPatSynSig name sig_ty@(L _ (HsSig{sig_bndrs = hs_outer_bndrs, sig_body = hs_ty
        -- Now do validity checking
        ; checkValidType ctxt $
          build_patsyn_type implicit_bndrs univ_bndrs req ex_bndrs prov body_ty
+       ; checkPatSynExistsSpine name body_ty
 
        -- Neither argument types nor the return type may be representation polymorphic.
        -- This is because, when creating a matcher:
@@ -514,6 +515,43 @@ tcPatSynSig name sig_ty@(L _ (HsSig{sig_bndrs = hs_outer_bndrs, sig_body = hs_ty
     --  would work; but it doesn't seem worth duplicating the code.)
     mk_naked_phi_ty :: [TcPredType] -> TcType -> TcType
     mk_naked_phi_ty theta body = foldr (mkNakedFunTy unmatchableDataConTy invisArgTypeLike) body theta
+
+-- | Reject an existential result type in a pattern synonym type.
+-- See Note [Existential types in pattern synonym types].
+checkPatSynExistsSpine :: Name -> Type -> TcM ()
+checkPatSynExistsSpine name body_ty
+  | ExistsTy {} <- coreFullView res_ty
+  = failWithTc (TcRnExistsInPatSynType name res_ty)
+  | otherwise
+  = return ()
+  where
+    (_, _, res_ty) = tcSplitFunTys body_ty
+
+{- Note [Existential types in pattern synonym types]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Draft GHC proposal #473 (PR 473, head 72de21d16a, "Proposed Change
+Specification" 3.5) says: "Existential quantification is not allowed in the
+top-level "spine" of a GADT data constructor type, nor in a pattern synonym
+type. Arguments of existential type are fine." The proposal is not accepted
+and can change.
+
+The sentence does not say clearly whether the rule for pattern synonyms
+applies to the spine or to the whole type. We use the spine reading. It is
+the same rule as for GADT constructors, and the next sentence permits
+arguments of existential type. Thus we reject
+
+  pattern P :: exists a. Maybe a
+  pattern Q :: Int -> (exists a | Maybe a)
+
+and we accept
+
+  pattern R :: (exists a. Maybe a) -> T
+
+The check uses the zonked body after the outer quantifiers and contexts.
+It splits the argument arrows and looks through type synonyms at the result.
+Both the dot form and the bar form are rejected. A type without ExistsTy is
+not affected, so a program without ExistentialTypes keeps its behaviour.
+-}
 
 ppr_tvs :: [TyVar] -> SDoc
 ppr_tvs tvs = braces (vcat [ ppr tv <+> dcolon <+> ppr (tyVarKind tv)

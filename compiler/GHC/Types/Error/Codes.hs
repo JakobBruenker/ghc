@@ -583,6 +583,7 @@ type family GhcDiagnosticCode c = n | n -> c where
   GhcDiagnosticCode "TcRnTypeCasePattern"                           = 55789
   GhcDiagnosticCode "TcRnExistentialBinderKind"                    = 97230
   GhcDiagnosticCode "TcRnExistsPack"                               = 27432
+  GhcDiagnosticCode "TcRnExistsInPatSynType"                       = 61428
   GhcDiagnosticCode "TcRnTypeCaseContext"                           = 97233
   GhcDiagnosticCode "TcRnNestedTypeCasePattern"                     = 78416
   GhcDiagnosticCode "TcRnTypeCaseIndexApartness"                    = 79642
