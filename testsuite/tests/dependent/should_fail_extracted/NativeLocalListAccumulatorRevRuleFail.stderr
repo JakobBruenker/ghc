@@ -1,12 +1,8 @@
 NativeLocalListAccumulatorRevRuleFail.hs:13:19: error: [GHC-83865]
-    • Couldn't match type: NativeLocalListAccumulatorRevRuleFail.U:rev
-                             xs
-                           ++ '[x]
-                     with: NativeLocalListAccumulatorRevRuleFail.U:rev (x : xs)
-      Expected: NativeLocalListAccumulatorRevRuleFail.U:rev (x : xs)
-                :~: (NativeLocalListAccumulatorRevRuleFail.U:rev xs ++ '[x])
-        Actual: NativeLocalListAccumulatorRevRuleFail.U:rev (x : xs)
-                :~: NativeLocalListAccumulatorRevRuleFail.U:rev (x : xs)
+    • Couldn't match type: rev xs ++ '[x]
+                     with: rev (x : xs)
+      Expected: rev (x : xs) :~: (rev xs ++ '[x])
+        Actual: rev (x : xs) :~: rev (x : xs)
     • In the expression: Refl
       In an equation for ‘reverseStep’: reverseStep _ _ = Refl
 

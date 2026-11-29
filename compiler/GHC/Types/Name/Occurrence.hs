@@ -68,6 +68,7 @@ module GHC.Types.Name.Occurrence (
         mkSuperDictSelOcc, mkSuperDictAuxOcc,
         mkLocalOcc, mkMethodOcc, mkInstTyTcOcc,
         mkInstTyCoOcc, mkEqPredCoOcc, mkSourceTableOcc, sourceTableTermOcc,
+        uninterpretedTermOcc,
         mkSourceFstOcc, mkSourceSndOcc,
         mkTyConRepOcc,
 
@@ -1081,6 +1082,18 @@ mkSourceTableOcc occ
 mkSourceFstOcc, mkSourceSndOcc :: OccName -> OccName
 mkSourceFstOcc = mk_simple_deriv tcName "P1:"
 mkSourceSndOcc = mk_simple_deriv tcName "P2:"
+
+-- | Recover the function's spelling from the occurrence of its opaque
+-- family @U:f@. See Note [Printing source table names] in "GHC.Types.Name".
+uninterpretedTermOcc :: OccName -> Maybe OccName
+uninterpretedTermOcc occ
+  | isTcOcc occ
+  , let bs = bytesFS (occNameFS occ)
+  , BS.length bs > 2
+  , BS.index bs 0 == 85 -- 'U'
+  , BS.index bs 1 == 58 -- ':'
+  = Just (mkVarOccFS (mkFastStringByteString (BS.drop 2 bs)))
+  | otherwise = Nothing
 
 -- | Recover the source function's spelling from its family occurrence.
 sourceTableTermOcc :: OccName -> Maybe OccName

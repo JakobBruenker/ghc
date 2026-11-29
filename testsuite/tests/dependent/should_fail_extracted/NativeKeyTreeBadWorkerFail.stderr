@@ -1,19 +1,15 @@
 NativeKeyTreeBadWorkerFail.hs:24:20: error: [GHC-83865]
-    • Couldn't match type: NativeKeyTreeBadWorkerFail.U:nodesLoop
-                             (mapValues f t)
-                     with: NativeKeyTreeBadWorkerFail.U:nodesLoop t
-      Expected: NativeKeyTreeBadWorkerFail.U:nodesLoop (mapValues f t)
-                :~: NativeKeyTreeBadWorkerFail.U:nodesLoop t
-        Actual: NativeKeyTreeBadWorkerFail.U:nodesLoop (mapValues f t)
-                :~: NativeKeyTreeBadWorkerFail.U:nodesLoop (mapValues f t)
-      Note: ‘NativeKeyTreeBadWorkerFail.U:nodesLoop’ is a non-injective type family.
+    • Couldn't match type: nodesLoop (mapValues f t)
+                     with: nodesLoop t
+      Expected: nodesLoop (mapValues f t) :~: nodesLoop t
+        Actual: nodesLoop (mapValues f t) :~: nodesLoop (mapValues f t)
+      Note: ‘nodesLoop’ is a non-injective type family.
     • In the expression: Refl
       In an equation for ‘nodesMapLoop’: nodesMapLoop _ _ = Refl
     • Relevant bindings include
         nodesMapLoop :: foreach (f :: a -> b)
                         -> foreach (t :: Tree k a)
-                           -> NativeKeyTreeBadWorkerFail.U:nodesLoop (mapValues f t)
-                              :~: NativeKeyTreeBadWorkerFail.U:nodesLoop t
+                           -> nodesLoop (mapValues f t) :~: nodesLoop t
           (bound at NativeKeyTreeBadWorkerFail.hs:24:1)
 
 NativeKeyTreeBadWorkerFail.hs:33:12: error: [GHC-83865]

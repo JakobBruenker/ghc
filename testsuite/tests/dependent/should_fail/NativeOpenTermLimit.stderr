@@ -1,7 +1,7 @@
 NativeOpenTermLimit.hs:5:6: error: [GHC-83865]
-    • Couldn't match expected type: GHC.Internal.Base.U:id a
-                  with actual type: GHC.Internal.Base.U:id a0
-      Note: ‘GHC.Internal.Base.U:id’ is a non-injective type family.
+    • Couldn't match expected type: id a
+                  with actual type: id a0
+      Note: ‘id’ is a non-injective type family.
       The type variable ‘a0’ is ambiguous
     • In the ambiguity check for ‘x’
       To defer the ambiguity check to use sites, enable AllowAmbiguousTypes

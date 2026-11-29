@@ -916,13 +916,16 @@ pprExternal debug sty uniq mod user_qual raw_occ pp_sort is_builtin
 A diagnostic prints the family for a certified source function with the
 function's occurrence. Use that occurrence for qualification and for the
 choice between infix and prefix syntax. For example, print the family T:+
-as `n M.+ m` or `(M.+)`. Dumps and debug output keep the family occurrence.
+as `n M.+ m` or `(M.+)`. The opaque family U:f of a call without checked
+equations prints in the same way, so U:pm Zero prints as pm Zero. Dumps and
+debug output keep the family occurrence.
 See Note [Names of finite source functions] in GHC.Rename.Env.
 -}
 
 occNameForPpr :: Bool -> PprStyle -> OccName -> OccName
 occNameForPpr debug sty occ
   | PprUser{} <- sty, not debug, Just term <- sourceTableTermOcc occ = term
+  | PprUser{} <- sty, not debug, Just term <- uninterpretedTermOcc occ = term
   | otherwise = occ
 
 -- | Test whether the occurrence prints as an operator in this context.

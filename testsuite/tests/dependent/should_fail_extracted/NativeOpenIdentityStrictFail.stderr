@@ -1,8 +1,7 @@
 NativeOpenIdentityStrictFail.hs:19:16: error: [GHC-83865]
-    • Couldn't match expected type: NativeOpenIdentityOmitted.U:identity
-                                      a
-                  with actual type: NativeOpenIdentityOmitted.U:identity a0
-      Note: ‘NativeOpenIdentityOmitted.U:identity’ is a non-injective type family.
+    • Couldn't match expected type: Omitted.identity a
+                  with actual type: Omitted.identity a0
+      Note: ‘Omitted.identity’ is a non-injective type family.
       The type variable ‘a0’ is ambiguous
     • In the ambiguity check for ‘missingBody’
       To defer the ambiguity check to use sites, enable AllowAmbiguousTypes

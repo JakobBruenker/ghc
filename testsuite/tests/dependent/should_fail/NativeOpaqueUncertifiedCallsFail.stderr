@@ -1,7 +1,6 @@
 NativeOpaqueUncertifiedCallsFail.hs:16:10: error: [GHC-83865]
-    • Couldn't match type ‘NativeOpaqueUncertifiedCallsFail.U:pm Zero’
-                     with ‘Int’
-      Expected: NativeOpaqueUncertifiedCallsFail.U:pm Zero :~: Int
+    • Couldn't match type ‘pm Zero’ with ‘Int’
+      Expected: pm Zero :~: Int
         Actual: Int :~: Int
     • In the expression: Refl
       In an equation for ‘opaque’: opaque = Refl
