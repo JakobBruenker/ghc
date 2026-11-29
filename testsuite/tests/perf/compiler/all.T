@@ -856,8 +856,9 @@ test ('MultilineStringsPerf',
 
 test('QuickLookOrdinaryChain',
      [ collect_compiler_stats('bytes allocated', 5),
-       pre_cmd('$PYTHON genQuickLookOrdinaryChain.py > QuickLookOrdinaryChain.hs'),
-       extra_files(['genQuickLookOrdinaryChain.py']) ],
+       pre_cmd('{compiler} --run genQuickLookOrdinaryChain.hs > QuickLookOrdinaryChain.hs'),
+       extra_files(['genQuickLookOrdinaryChain.hs']),
+       req_interp ],
      compile, ['-fno-code'])
 
 test ('T24984',
