@@ -1102,6 +1102,13 @@ substRetainedValues MkNabla{ nabla_tm_st = ts } = go (16 :: Int)
 isRetainedId :: Var -> Bool
 isRetainedId v = isId v && isNativeIndexId v
 
+-- | A nominal equality, boxed or primitive.
+isNominalEqualityPred :: PredType -> Bool
+isNominalEqualityPred ty
+  | isEqClassPred ty                             = True
+  | Just (Nominal, _, _) <- getEqPredTys_maybe ty = True
+  | otherwise                                    = False
+
 -- | All Givens of the type oracle.
 inertGivenPreds :: InertSet -> [PredType]
 inertGivenPreds inert
@@ -2350,10 +2357,10 @@ generateInhabitingPatterns _    []     _ nabla = pure [nabla]
 generateInhabitingPatterns mode (x:xs) n nabla
   -- See Note [Retained equalities in uncovered patterns].
   | let pred_ty = idType x
-  , isEqClassPred pred_ty
-  , anyFreeVarsOfType (\v -> isId v && isNativeIndexId v) pred_ty
+  , isNominalEqualityPred pred_ty
   = do { -- addTyCts substitutes the constructor facts of the retained Ids.
-         result <- runMaybeT (addTyCts nabla (unitBag pred_ty))
+         -- The inhabitation test then tests the variables whose types change.
+         result <- addPhiCts nabla (unitBag (PhiTyCt pred_ty))
        ; maybe (pure []) (generateForScrutinee mode x xs n) result }
   | otherwise = generateForScrutinee mode x xs n nabla
 
@@ -2381,13 +2388,18 @@ generateForScrutinee mode x xs n nabla = do
       -> generateInhabitingPatterns mode xs n nabla
       -- When some constructors are impossible or when we don't care for a
       -- minimal cover (Note [Case split inhabiting patterns]), do a case split.
+      -- Also split a retained Id that a later equality argument mentions.
+      -- See Note [Retained equalities in uncovered patterns].
       | not (isEmptyPmAltConSet neg) || mode == CaseSplitTopLevel
+        || (any (mentioned_by_evidence . idType) xs && isRetainedId x)
       -> try_instantiate x xs n nabla
       -- Else don't do a case split on this var, just print a wildcard.
       -- But try splitting for the remaining vars, of course
       | otherwise
       -> generateInhabitingPatterns mode xs n nabla
   where
+    mentioned_by_evidence ty = isNominalEqualityPred ty && anyFreeVarsOfType (== x) ty
+
     -- Tries to instantiate a variable by possibly following the chain of
     -- newtypes and then instantiating to all ConLikes of the wrapped type's
     -- minimal residual COMPLETE set.
@@ -2464,10 +2476,15 @@ generateForScrutinee mode x xs n nabla = do
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A candidate for zipWithExact may assign [] to xs and (:) to ys.
 Its final argument is evidence for sourceLength xs ~ sourceLength ys.
-Add this predicate to the type oracle. addTyCts specialises it with the
-constructor facts already chosen for its arguments. Ask the type oracle if
-the candidate is inhabited before counting it towards the limit on reported
-counterexamples. See Note [Retained constructor values in the type oracle]
+A dependent case elaborates to a lambda with coercion arguments of the
+same kind, such as co :: n' ~# 'Succ m after a match on VCons.
+Add the predicate of each equality argument to the type oracle, and test
+again the variables whose types change, such as a later Fin n. addTyCts
+specialises the predicate with the constructor facts already chosen for its
+arguments. A retained Id that a later equality argument mentions is split
+into its constructors even without negative information, so that each
+candidate has these facts. Ask the type oracle if the candidate is inhabited
+before counting it towards the limit on reported counterexamples. See Note [Retained constructor values in the type oracle]
 and Note [Retained constructor matrices] in GHC.Tc.Gen.Match.
 -}
 

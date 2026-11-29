@@ -283,8 +283,10 @@ Constructor equations can match one or more ``foreach`` columns, including
 nested constructor patterns (such as ``S (S k)``) and catch-all ``_`` fallback
 rows. Later GADT or value arguments can distinguish equations or refute
 impossible constructor combinations without writing absurd clauses. GHC checks
-pattern coverage and redundancy with the standard warnings and rejects guards on
-retained constructor equations::
+pattern coverage and redundancy with the standard warnings
+(:ghc-flag:`-Wincomplete-patterns` and :ghc-flag:`-Woverlapping-patterns`), as
+for any other function. A missing equation makes the function partial; it is
+not an error. GHC rejects guards on retained constructor equations::
 
     fromListExact :: foreach (n :: Nat) -> [a] -> Maybe (Vec a n)
     fromListExact Z     []       = Just VNil
@@ -292,12 +294,28 @@ retained constructor equations::
     fromListExact (S _) []       = Nothing
     fromListExact (S n) (x : xs) = VCons x <$> fromListExact n xs
 
+An equation can omit a combination of constructors when a later argument has
+no possible constructors for it. The later argument must have a constructor
+pattern in at least one equation. In the following function, the rows
+``Z (S _)`` and ``(S _) Z`` are impossible, because ``Refl`` needs ``m ~ n``::
+
+    zipSame :: foreach (m n :: Nat) -> Vec a m -> Vec b n -> m :~: n -> Vec (a, b) m
+    zipSame Z     Z     VNil         VNil         Refl = VNil
+    zipSame (S m) (S n) (VCons x xs) (VCons y ys) Refl = VCons (x, y) (zipSame m n xs ys Refl)
+
+If no equation matches, the function evaluates these arguments from left to
+right before it reports the pattern-match failure. Thus ``zipSame Z (S Z) VNil
+(VCons 1 VNil) undefined`` evaluates ``undefined``, as an empty ``case`` on the
+proof would do. A wildcard or a lazy pattern in every equation does not
+evaluate its argument; then GHC reports the rows as missing.
+
 Source ``case`` expressions refine a named local retained index (or checked
 function-application scrutinee) when GHC checks the result type, and refine
 referenced local bindings whose types mention that index. Dependent ``case``
 branches accept flat and nested constructor patterns and catch-all ``_``
-fallback rows. GHC rejects guards and Template Haskell quotations in dependent
-``case`` expressions.
+fallback rows. A ``case`` can omit a constructor that the context refutes, such
+as ``Z`` after a match on a ``VCons`` of type ``Vec n a``. GHC rejects guards
+and Template Haskell quotations in dependent ``case`` expressions.
 
 Calls to ``foreach`` functions accept constructor arguments with fields
 (including ``S n``, ``S (S n)``, and indexed or existential GADT constructors),

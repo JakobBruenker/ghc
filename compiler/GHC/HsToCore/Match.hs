@@ -996,8 +996,11 @@ matchWrapper ctxt scrs (MG { mg_alts = L _ matches
 
         ; eqns_info   <- zipWithM mk_eqn_info matches matches_nablas
 
+        -- See Note [Implicit absurd clauses of retained matches] in
+        -- GHC.HsToCore.Pmc.Utils.
+        ; let forced = retainedAbsurdForcedVars new_vars matches
         ; result_expr <- discard_warnings_if_skip_pmc origin $
-                         matchEquations ctxt new_vars eqns_info rhs_ty
+                         matchEquationsForcing forced ctxt new_vars eqns_info rhs_ty
 
         ; return (new_vars, result_expr) }
   where
@@ -1073,12 +1076,25 @@ on the user-written case statement).
 matchEquations  :: HsMatchContextRn
                 -> [Id] -> [EquationInfo] -> Type
                 -> DsM CoreExpr
-matchEquations ctxt vars eqns_info rhs_ty
+matchEquations = matchEquationsForcing []
+
+-- | Like 'matchEquations', but force the given variables, from left to
+-- right, before the pattern-match failure.
+-- See Note [Implicit absurd clauses of retained matches] in GHC.HsToCore.Pmc.Utils.
+matchEquationsForcing :: [Id] -> HsMatchContextRn
+                      -> [Id] -> [EquationInfo] -> Type
+                      -> DsM CoreExpr
+matchEquationsForcing forced ctxt vars eqns_info rhs_ty
   = do  { match_result <- match (map mkMatchId vars) rhs_ty eqns_info
 
         ; fail_expr <- mkFailExpr ctxt rhs_ty
 
-        ; extractMatchResult match_result fail_expr }
+        ; let force v body = mkDefaultCase (Var v) (mkWildValBinder (idMult v) (idType v)) body
+        ; case forced of
+            [] -> extractMatchResult match_result fail_expr
+            -- Do not share the failure in a let: a forced variable can be
+            -- linear, and each failure point uses it at most once.
+            _  -> runMatchResult (foldr force fail_expr forced) match_result }
 
 -- | @matchSimply@ is a wrapper for 'match' which deals with the
 -- situation where we want to match a single expression against a single

@@ -1,5 +1,4 @@
 {-# LANGUAGE DataKinds, DependentTypes, GADTs, TypeOperators #-}
-{-# OPTIONS_GHC -Wno-incomplete-patterns #-}
 module NativeAbsurdForEachLazyWitness where
 import Data.Type.Equality ((:~:))
 data Nat = Zero | Succ Nat

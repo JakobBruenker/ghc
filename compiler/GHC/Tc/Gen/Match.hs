@@ -124,7 +124,7 @@ import GHC.Types.Basic( VisArity, RecFlag(NonRecursive), TypeOrKind(TypeLevel), 
 import GHC.Data.Bag ( listToBag, unionBags )
 import GHC.Data.FastString ( fsLit )
 import GHC.Data.Pair ( pSnd )
-import GHC.Data.Maybe ( MaybeT, catMaybes, firstJustsM, fromMaybe, isJust, isNothing, liftMaybeT, runMaybeT )
+import GHC.Data.Maybe ( MaybeT, catMaybes, fromMaybe, isJust, isNothing, liftMaybeT, runMaybeT )
 
 import qualified GHC.Data.List.NonEmpty as NE
 import Data.Data ( Data, cast, gmapQ, gmapT )
@@ -1021,7 +1021,10 @@ tcDependentCaseWithMotiveNorm spec (Check result_ty) matches@(MG { mg_alts = L l
               checked <- tcRetainedConEntryWithEnv lex_env [] arg_tys plan
                            (mkCheckExpType (generalize result_ty)) matches'
               mapM_ (tcEmitBindingUsage . scaleUE ManyTy . singleUsageUE) captures
-              let fun     = HsLam noAnn LamSingle checked
+              -- The checked alternatives keep their contexts. LamCases makes
+              -- the pattern-match checker treat them as case alternatives.
+              -- See Note [Refuting absurd foreach branches via GADT indices].
+              let fun     = HsLam noAnn LamCases checked
                   idx_arg = noLocA (HsVar noExtField (noLocA index))
                   args    = map (noLocA . HsVar noExtField . noLocA) captures
                   applied = foldl' (\f a -> HsApp noExtField (noLocA f) a)
@@ -1107,7 +1110,7 @@ tcDependentCaseWithMotiveNorm spec (Check result_ty) matches@(MG { mg_alts = L l
               checked' | strict, MG { mg_alts = L gloc rows } <- checked
                        = checked { mg_alts = L gloc (map protect_row rows) }
                        | otherwise = checked
-              motive     = HsLam noAnn LamSingle checked'
+              motive     = HsLam noAnn LamCases checked'
               alias_arg  = noLocA (HsVar noExtField (noLocA alias))
               ev_args    = zipWith (\g co -> if isCoVar g
                                              then evCoercion (mkCoCast (mkCoVarCo g) (mkSubCo co))
@@ -1123,6 +1126,9 @@ tcDependentCaseWithMotiveNorm spec (Check result_ty) matches@(MG { mg_alts = L l
   where
     case_error :: TcM a
     case_error = failWithTc (TcRnRetainedQuantificationError RetainedCasePatterns)
+    generated_case = case mg_ext matches of
+      (Generated {}, _) -> True
+      _                 -> False
 
     check_common_preconditions = do
       when (retainedCaseHasQuote matches) $
@@ -1164,13 +1170,16 @@ tcDependentCaseWithMotiveNorm spec (Check result_ty) matches@(MG { mg_alts = L l
           cons         = [c | (c, _, _) <- alt_triples]
           unique_cons  = nub cons
           constructors = [(\(c, fs, _) -> (c, fs)) <$> mb | mb <- raw_cons]
-      unless (check_no_dup [] alt_triples) case_error
-      if has_fb
-        then unless (length unique_cons < length domain_cons
-                     && all (`elem` domain_cons) unique_cons) case_error
-        else unless ((allow_empty_dom || not (null unique_cons))
-                     && unique_cons `equalLength` domain_cons
-                     && all (`elem` domain_cons) unique_cons) case_error
+      -- The pattern-match checker decides the coverage of a written case.
+      -- A generated node of a lowered nested case keeps the full check.
+      -- See Note [Refuting absurd foreach branches via GADT indices].
+      unless (all (`elem` domain_cons) unique_cons) case_error
+      when generated_case $ do
+        unless (check_no_dup [] alt_triples) case_error
+        if has_fb
+          then unless (length unique_cons < length domain_cons) case_error
+          else unless ((allow_empty_dom || not (null unique_cons))
+                       && unique_cons `equalLength` domain_cons) case_error
       pure constructors
 
     prepare_motive_alts mb_call_spec keep_case_ctxt shared_names constructors =
@@ -1865,161 +1874,6 @@ tcRetainedVarGroupMatches herald ctxt mctxt arity invis_pat_tys ty
     rewrite_one shared_nm (L vloc (VarPat x (L nloc _))) = L vloc (VarPat x (L nloc shared_nm))
     rewrite_one shared_nm w = bindRetainedWildcard shared_nm w
 
--- | Verify that every omitted @foreach@ constructor tuple is refuted either by
--- declared equality constraints or by an uninhabited GADT/equality value
--- column in the telescope. When an inspected value column becomes uninhabited,
--- synthesize an absurd @Match@ whose RHS is an empty @case@ on that argument.
--- See Note [Refuting absurd foreach branches via GADT indices].
-synthAbsurdMatrixRows
-  :: Bool
-  -> [(Int, Id)]
-  -> [[DataCon]]
-  -> ([DataCon] -> TcM (Maybe ([(Int, Id, (DataCon, [Id]))], LMatch GhcRn (LHsExpr GhcRn))))
-  -> [ExpPatType]
-  -> [RetainedConArg]
-  -> SrcSpanAnnA
-  -> MatchGroupAnn
-  -> [LMatch GhcRn (LHsExpr GhcRn)]
-  -> TcM [([(Int, Id, (DataCon, [Id]))], LMatch GhcRn (LHsExpr GhcRn))]
-synthAbsurdMatrixRows _ _ [] _ _ _ _ _ _ = pure []
-synthAbsurdMatrixRows require_witness cols missing_tups on_missing pat_tys plan loc ext_ann matches = do
-  let con_pat dc = nlConPatName (dataConName dc)
-                     (replicate (dataConSourceArity dc) nlWildPatName)
-      col_ids = map snd cols
-      mentions_any = anyFreeVarsOfType (`elem` col_ids)
-      predicates = [varType d | RetainedConDict d <- plan, isCoverageEquality (varType d)]
-      has_dep_preds = any mentions_any predicates
-  zero_cache <- sequence
-    [ do { mb <- tcRetainedConScaled (Scaled (idMult idx_id) (varType idx_id)) (con_pat dc)
-         ; pure ((col_i, dc), mb) }
-    | (k, (col_i, idx_id)) <- zip [0..] cols
-    , dc <- nub [tup !! k | tup <- missing_tups]
-    , dataConSourceArity dc == 0 ]
-  level <- getTcLevel
-  ct_loc <- getCtLocM PatCheckOrigin Nothing
-  ambient <- if has_dep_preds
-             then filter (isCoverageEquality . varType) <$> getLexicalGivens
-             else pure []
-  let satisfiable tys = do
-        givens <- newEvVars tys
-        tcCheckGivens (emptyInertSet level) (listToBag (ambient ++ givens))
-  mb_outer <- if has_dep_preds then satisfiable predicates else pure Nothing
-  mb_inspected <- case matches of
-    [] -> pure Nothing
-    L _ first_match : _ -> do
-      mb_arg_tys <- fmap sequence (mapM read_pat_ty [pty | (arg, pty) <- zip plan pat_tys, isRetainedRuntimeArg arg])
-      case mb_arg_tys of
-        Nothing -> pure Nothing
-        Just arg_tys -> do
-          let runtime_plan = [(col_i, arg) | (col_i, arg) <- zip [0..] plan, isRetainedRuntimeArg arg]
-              erased_count = length (filter (not . isRetainedRuntimeArg) plan)
-              vis_columns =
-                zip [erased_count ..]
-                  [ (col_i, arg, sty)
-                  | ((col_i, arg), sty) <- zip runtime_plan arg_tys
-                  , isRetainedSourceArg arg ]
-              vis_rows = [drop erased_count (filter isVisArgLPat (hsLMatchPats m)) | m <- matches]
-          if not (all (`equalLength` vis_columns) vis_rows)
-            then pure Nothing
-            else do
-              let inspected =
-                    [ (vis_idx, sty)
-                    | ((vis_idx, (_, RetainedConValue, Scaled _ sty)), col_pats) <-
-                        zip vis_columns (transpose vis_rows)
-                    , any isRetainedConPat col_pats ]
-              non_empty_orig <- case mb_outer of
-                Nothing -> pure []
-                Just outer -> filterM (\(_, sty) -> not . isEmptyTy <$> tcNormalise outer sty) inspected
-              pure (Just (m_ctxt first_match, vis_columns, inspected, non_empty_orig))
-  let resolve_col (col_i, idx_id, dc)
-        | dataConSourceArity dc == 0
-        = pure ((col_i, idx_id,) <$> join (lookup (col_i, dc) zero_cache))
-        | otherwise
-        = fmap (col_i, idx_id,) <$>
-            tcRetainedConScaled (Scaled (idMult idx_id) (varType idx_id)) (con_pat dc)
-      check_one tup = do
-        mb_resolved <- fmap sequence $
-          mapM resolve_col [(col_i, idx_id, dc) | ((col_i, idx_id), dc) <- zip cols tup]
-        case mb_resolved of
-          Nothing -> on_missing tup
-          Just inst_cols -> do
-            cvs <- forM inst_cols $ \(_, idx_id, (dc, fields)) -> do
-              cv <- newEvVar (mkNomEqPred (TermVarTy idx_id)
-                                          (retainedConIndex (varType idx_id) dc fields))
-              pure (idx_id, mkCoVarCo cv)
-            let transport_ty ty = foldM step (mkNomReflCo ty) cvs
-                  where
-                    step acc (idx_id, co) =
-                      let cur = pSnd (coercionKind acc)
-                      in if anyFreeVarsOfType (== idx_id) cur
-                         then mkTransCo acc <$> tcRetainedCoercion idx_id co cur
-                         else pure acc
-                find_direct inspected = firstJustsM
-                  [ do { co <- transport_ty sty
-                       ; Reduction _ dom <- runTcSEqualities
-                           (rewriteFamilyAxioms ct_loc (pSnd (coercionKind co)))
-                       ; pure (if isEmptyTy dom then Just vis_idx else Nothing) }
-                  | (vis_idx, sty) <- inspected
-                  , mentions_any sty ]
-                find_under_local local non_empty_orig = firstJustsM
-                  [ do { spec <- pSnd . coercionKind <$> transport_ty sty
-                       ; ref  <- tcNormalise local spec
-                       ; pure (if isEmptyTy ref then Just vis_idx else Nothing) }
-                  | (vis_idx, sty) <- non_empty_orig ]
-                mk_row first_ctxt vis_columns witness_vis_idx = do
-                  imp_name <- newSysName (mkVarOcc "impossible")
-                  let inst_map = [(col_i, dc) | (col_i, _, (dc, _)) <- inst_cols]
-                      erased_pats = replicate (length (filter (not . isRetainedRuntimeArg) plan)) nlWildPatName
-                  vis_pats <- forM vis_columns $ \(vis_idx, (col_i, _, Scaled mult _)) ->
-                    case lookup col_i inst_map of
-                      Just dc -> pure (con_pat dc)
-                      Nothing
-                        | vis_idx == witness_vis_idx -> pure (nlVarPat imp_name)
-                        | isManyTy mult              -> pure nlWildPatName
-                        | otherwise                  -> nlVarPat <$> newSysName (mkVarOcc "unused")
-                  let empty = MG (Generated OtherExpansion SkipPmc, ext_ann) (L loc [])
-                      rhs   = noLocA (HsCase CaseAlt (nlHsVar imp_name) empty)
-                  pure (Just (inst_cols, mkSimpleMatch first_ctxt (noLocA (erased_pats ++ vis_pats)) rhs))
-            if require_witness
-              then case mb_inspected of
-                Nothing -> on_missing tup
-                Just (first_ctxt, vis_columns, inspected, non_empty_orig) -> do
-                  direct <- find_direct inspected
-                  witness <- case (direct, mb_outer) of
-                    (Just _, _) -> pure direct
-                    (Nothing, Just _) | not (null non_empty_orig) -> do
-                      specialised <- mapM (fmap (pSnd . coercionKind) . transport_ty) predicates
-                      mb_local <- satisfiable specialised
-                      maybe (pure Nothing) (`find_under_local` non_empty_orig) mb_local
-                    _ -> pure Nothing
-                  maybe (on_missing tup) (mk_row first_ctxt vis_columns) witness
-              else do
-                dict_res <- if has_dep_preds
-                  then case mb_outer of
-                    Nothing -> pure (Left False)
-                    Just _ -> do
-                      specialised <- mapM (fmap (pSnd . coercionKind) . transport_ty) predicates
-                      maybe (Left True) (Right . Just) <$> satisfiable specialised
-                  else pure (Right Nothing)
-                case dict_res of
-                  Left True  -> pure Nothing
-                  Left False -> on_missing tup
-                  Right mb_local -> case mb_inspected of
-                    Nothing -> on_missing tup
-                    Just (first_ctxt, vis_columns, inspected, non_empty_orig) -> do
-                      direct <- find_direct inspected
-                      witness <- case (direct, mb_local) of
-                        (Just _, _)       -> pure direct
-                        (Nothing, Just l) -> find_under_local l non_empty_orig
-                        (Nothing, Nothing) -> pure Nothing
-                      maybe (on_missing tup) (mk_row first_ctxt vis_columns) witness
-  catMaybes <$> mapM check_one missing_tups
-  where
-    read_pat_ty (ExpFunPatTy et) = do
-      Scaled m t <- readScaledExpType et
-      Just . Scaled m <$> liftZonkM (zonkTcType t)
-    read_pat_ty _ = pure Nothing
-
 {- Note [Refuting absurd foreach branches via GADT indices]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 In single-column and N-column @foreach@ pattern matrices (GHC Proposal #281;
@@ -2029,17 +1883,22 @@ GADT or propositional equality parameter uninhabited (for example @Fin 'Zero@
 or @'Zero :~: 'Succ k@), either directly after family reduction or under
 declared equality Givens such as @(n ~ sourceLength xs) => Fin n %1 -> a@.
 
-'synthAbsurdMatrixRows' hoists per-matrix invariants (inspected value columns,
-lexical equality Givens, outer inert sets, and zero-arity constructor lookups)
-across all omitted tuples. For each omitted tuple, it transports inspected
-value argument types along the hypothetical nominal constructor proofs, reduces
-family axioms, and tests 'isEmptyTy' directly and under specialised equality
-Givens. When an inspected value column becomes uninhabited, it synthesizes an
-equation that binds that column (and any linear siblings) to fresh variables
-and eliminates the witness with an empty @HsCase@ (@case impossible of {}@).
-'checkRetainedRows' then typechecks the synthesized equation under the branch's
-transported 'CoPat' types so Core receives a well-typed strict elimination and
-PMC sees full @foreach@ constructor coverage.
+The type checker does not decide the coverage of these matrices. It checks
+only the equations that the program writes. A missing equation is ordinary
+partiality, as in Eisenberg's thesis (Def. E.25, make_exhaustive): the
+pattern-match checker reports it with -Wincomplete-patterns, and the
+desugarer adds the usual failure branch, which keeps Core alternatives
+exhaustive. The pattern-match checker also refutes the omitted tuples. See
+Note [Retained constructor values in the type oracle] in
+GHC.HsToCore.Pmc.Solver. When no equation matches, the desugarer first
+forces the inspected value arguments. See Note [Implicit absurd clauses of
+retained matches] in GHC.HsToCore.Pmc.Utils.
+
+A dependent case elaborates to a lambda that is applied to the index. The
+lambda is a LamCases lambda, so that the pattern-match checker reports a
+missing alternative with -Wincomplete-patterns, as for a case. Only the
+generated nodes of a lowered nested case still need one alternative for
+each constructor ('resolve_case_rows').
 
 When all @foreach@ columns use variable or wildcard patterns and only later
 GADT columns discriminate, 'tcRetainedVarGroupMatches' shares one runtime 'Id'
@@ -2121,41 +1980,14 @@ tcRetainedMatrixMatchesWithEnv
   -> MatchGroup GhcRn (LHsExpr GhcRn)
   -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
 tcRetainedMatrixMatchesWithEnv lex_env is_split cols invis_pat_tys pat_tys plan rhs_ty
-                        group@(MG { mg_alts = L loc matches, mg_ext = (_, ext_ann) })
+                        group@(MG { mg_alts = L loc matches })
   = setSrcSpanA loc $
     do { rows <- zipWithM constructors [1..] matches
        ; let exh_flags      = [grhssIsExhaustive (m_grhss (unLoc m)) | m <- matches]
              has_fallback   = or [isNothing r && exh | (r, exh) <- zip rows exh_flags]
-             non_fb_matches = [(m, exh) | (Just _, m, exh) <- zip3 rows matches exh_flags]
-             one_col_exh    = [dc | (Just [Just (dc, _)], True) <- zip rows exh_flags]
              one_col_all    = [dc | Just [Just (dc, _)] <- rows]
-             check_one_dup _ [] = True
-             check_one_dup seen ((Just [Just (dc, _)], exh) : rest)
-               | dc `elem` seen = False
-               | exh            = check_one_dup (dc : seen) rest
-               | otherwise      = check_one_dup seen rest
-             check_one_dup seen (_ : rest) = check_one_dup seen rest
-       ; if is_one_col
-         then do
-           { let dom = domain_cons (snd (head cols))
-           ; unless (all (`elem` dom) one_col_all) coverage_error
-           ; if has_fallback
-             then when (not (any (has_value_pattern . fst) non_fb_matches)
-                        && (not (check_one_dup [] (zip rows exh_flags))
-                            || length (nub one_col_exh) == length dom)) $
-                    failWithTc (TcRnRetainedQuantificationError RetainedMatrixDuplicate)
-             else unless (any has_value_pattern matches
-                          || check_one_dup [] (zip rows exh_flags)) coverage_error }
-         else unless (any has_value_pattern matches) $
-                void (foldM unique_row [] (zip3 rows matches exh_flags))
-       ; let expected
-               | is_one_col, null matches, isEmptyTy (varType (snd (head cols))) = []
-               | otherwise = mapM (domain_cons . snd) cols
-             missing_tups
-               | has_fallback = []
-               | otherwise    = filter (\tup -> not (any (covers tup) rows)) expected
-       ; synthesized <- synthAbsurdMatrixRows is_one_col cols missing_tups on_missing
-                          pat_tys plan loc ext_ann matches
+       ; when is_one_col $
+           unless (all (`elem` domain_cons (snd (head cols))) one_col_all) coverage_error
        ; let row_columns Nothing = []
              row_columns (Just cells) =
                [ (col_idx, idx_id, cell)
@@ -2163,15 +1995,12 @@ tcRetainedMatrixMatchesWithEnv lex_env is_split cols invis_pat_tys pat_tys plan 
              allow_linear = is_one_col && not has_fallback
        ; checkRetainedRows lex_env allow_linear is_one_col is_split (length matches)
            invis_pat_tys pat_tys plan rhs_ty group
-           (zip (map row_columns rows) matches) synthesized }
+           (zip (map row_columns rows) matches) [] }
   where
     is_one_col   = lengthIs cols 1
     is_two_col   = lengthIs cols 2
     source_cols  = [length (filter isRetainedSourceArg (take c plan)) | (c, _) <- cols]
     col_indices  = map snd cols
-    plan_columns = retainedColumnNames plan
-    has_value_pattern (L _ (Match { m_pats = L _ pats })) =
-      or [not (isRetainedVarPat pat) | (Nothing, pat) <- zip plan_columns (filter isVisArgLPat pats)]
 
     domain_cons index = case splitTyConApp_maybe (coreFullView (varType index)) of
       Just (tc, _) -> runtimeTyConDataCons tc
@@ -2230,33 +2059,6 @@ tcRetainedMatrixMatchesWithEnv lex_env is_split cols invis_pat_tys pat_tys plan 
                                                then pure Nothing
                                                else Just <$> resolve idx p)
                                     col_indices ps }
-
-    covers _ Nothing = True
-    covers tup (Just cells) =
-      and [maybe True ((== dc) . fst) cell | (dc, cell) <- zip tup cells]
-
-    unique_row seen (Nothing, _, _) = pure seen
-    unique_row seen (row@(Just cells), L match_loc match, exh)
-      = setSrcSpanA match_loc $
-        do { let covered_by_row =
-                   sequence [ maybe (domain_cons idx) (pure . fst) cell
-                            | (idx, cell) <- zip col_indices cells ]
-           ; when (not (null covered_by_row)
-                   && all (\tup -> any (covers tup) seen) covered_by_row) $
-               do { ps <- row_patterns match
-                  ; let dup_loc
-                          | [_, second_p] <- ps = getLoc second_p
-                          | otherwise = maybe match_loc getLoc (find (not . fallback_pattern) (reverse ps))
-                  ; setSrcSpanA dup_loc $
-                      failWithTc (TcRnRetainedQuantificationError RetainedMatrixDuplicate) }
-           ; pure (if exh then row : seen else seen) }
-
-    on_missing [one] | is_one_col =
-      failWithTc (TcRnRetainedQuantificationError (RetainedMissingEquation (dataConName one)))
-    on_missing [one, two] =
-      failWithTc (TcRnRetainedQuantificationError
-        (RetainedMissingConstructorPair (dataConName one) (dataConName two)))
-    on_missing _ = coverage_error
 
 -- | Refine one later retained column without moving the ordinary patterns.
 tcRetainedLaterMatches :: (Int, Id) -> [ExpPatType] -> [ExpPatType]
@@ -2359,7 +2161,17 @@ checkRetainedRows (mb_motive_alias, capture_aliases) allow_linear allow_empty is
                              body = case names of
                                [n] -> L (getLoc first_arg) (HsCase CaseAlt (nlHsVar n) cases)
                                _   -> L row_loc (HsLam noAnn LamCases cases)
-                             outer = first { m_pats  = L pats_loc (erased_ps ++ bindRetainedConFields fields con_pat : map nlVarPat names)
+                             -- The inner dispatch forces the first operand at
+                             -- once when the first row matches it with a
+                             -- constructor. Show this with a bang, so that the
+                             -- failure of the outer group forces it too.
+                             -- See Note [Implicit absurd clauses of retained
+                             -- matches] in GHC.HsToCore.Pmc.Utils.
+                             operand_pat i nm
+                               | i == (0 :: Int), isRetainedConPat first_arg
+                               = noLocA (BangPat noExtField (nlVarPat nm))
+                               | otherwise = nlVarPat nm
+                             outer = first { m_pats  = L pats_loc (erased_ps ++ bindRetainedConFields fields con_pat : zipWith operand_pat [0..] names)
                                            , m_grhss = unguardedGRHSs (locA row_loc) body noAnn }
                        ; pure (row, L row_loc outer, Just (names, map (unLoc . snd) (cur : same))) }
                _ -> setSrcSpanA row_loc argument_error
@@ -2527,8 +2339,14 @@ checkRetainedRows (mb_motive_alias, capture_aliases) allow_linear allow_empty is
                  withRetainedRowGivens (PatSkol (RealDataCon first_con) (m_ctxt match))
                    (map (snd . snd) cvs) rt_plan arg_cos check
            ; let Match { m_pats = L pats_loc checked_pats, m_grhss = grhss } = checked
-                 generated pat@(L l _) | strict && isJust operands = L l (LazyPat noExtField pat)
-                                       | otherwise                 = pat
+                 -- A banged operand is forced at once by the inner dispatch.
+                 -- See Note [Implicit absurd clauses of retained matches] in
+                 -- GHC.HsToCore.Pmc.Utils.
+                 generated pat@(L l _) | strict && isJust operands, not (banged pat)
+                                       = L l (LazyPat noExtField pat)
+                                       | otherwise = pat
+                 banged (L l (XPat (CoPat _ p _))) = isBangedLPat (L l p)
+                 banged p                          = isBangedLPat p
                  wrap_column (column, argument, _) co (Scaled _ ty) pat@(L pat_loc inner)
                    | Just (index, cv) <- lookup column cvs
                    , let binds | column == fst (last cvs) = ev_binds

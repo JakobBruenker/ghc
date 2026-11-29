@@ -5436,11 +5436,9 @@ data RetainedQuantificationError
   | RetainedStaging
   | RetainedConstructorCoverage
   | RetainedMatrixCoverage
-  | RetainedMatrixDuplicate
   | RetainedMatrixFallback
   | RetainedMatrixPattern
   | RetainedLaterConstructorPattern
-  | RetainedMissingConstructorPair Name Name
   | RetainedCasePatterns
   | RetainedCaseQuotation
   | RetainedConstructorQuotation
@@ -5476,7 +5474,6 @@ data RetainedQuantificationError
   | RetainedRecordUpdate
   | RetainedRecordUpdateWitness Name FieldLabelString [FieldLabelString]
   | RetainedUncoveredConstructors Name [Name]
-  | RetainedMissingEquation Name
   | RetainedTypeOperandContext (Maybe Type)
   | RetainedSelectorReceiver
   | RetainedConstructorResult Type

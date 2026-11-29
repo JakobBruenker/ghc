@@ -3871,14 +3871,9 @@ pprRetainedQuantificationError reason = case reason of
           case expected of
             Just ty -> text "The expected type here is" <+> quotes (ppr ty) <> dot
             Nothing -> text "Give the expression a type signature or pass it to a function that expects a type representation."]
-  RetainedMissingEquation con ->
-    vcat [ text "Missing equation for the retained constructor" <+> quotes (ppr con) <> dot
-         , text "To omit this equation, match on a later argument whose type has no possible constructors in this branch." ]
   RetainedUncoveredConstructors con missing ->
     vcat [ text "The pattern" <+> quotes (ppr con) <+> text "does not cover this retained argument."
          , text "Missing constructors:" <+> pprWithCommas (quotes . ppr) missing ]
-  RetainedMatrixDuplicate ->
-    text "This retained constructor pair is matched by an earlier equation."
   RetainedMatrixFallback ->
     text "A retained constructor matrix permits only one final equation with bare variables or wildcards in both selected index columns."
   RetainedLaterConstructorPattern ->
@@ -3887,10 +3882,6 @@ pprRetainedQuantificationError reason = case reason of
     vcat [text "The first index column requires constructor patterns with variables or wildcards as fields."
          ,text "The second index column also accepts bare variables or wildcards."
          ,text "One final equation can use bare variables or wildcards in both columns."]
-  RetainedMissingConstructorPair first second ->
-    vcat [ text "Missing equation for the retained constructor pair" <+>
-             parens (ppr first <> comma <+> ppr second) <> dot
-         , text "Add an equation for this pair or a final equation that covers it." ]
   RetainedCasePatterns ->
     text "Dependent case refinement requires one unguarded match for each constructor, with variables or wildcards as fields."
   RetainedCaseQuotation ->

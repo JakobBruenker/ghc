@@ -1,5 +1,4 @@
 {-# LANGUAGE DataKinds, DependentTypes, GADTs, ListTuplePuns, TypeOperators #-}
-{-# OPTIONS_GHC -Wno-incomplete-patterns #-}
 module NativeAbsurdForEachZipBad where
 import Data.Type.Equality ((:~:) (Refl))
 data Nat = Zero | Succ Nat

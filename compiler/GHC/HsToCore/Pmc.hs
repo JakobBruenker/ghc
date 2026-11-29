@@ -194,12 +194,19 @@ pmcMatches origin ctxt arg_tys vars matches = {-# SCC "pmcMatches" #-}
         tracePm "}: " (ppr (cr_uncov result))
         formatReportWarnings ReportEmptyCase ctxt display_vars result
         return []
-      Just matches -> do
+      Just matches_ne -> do
         matches <- {-# SCC "desugarMatches" #-}
-                   dontDoPmc $ desugarMatches vars matches
+                   dontDoPmc $ desugarMatches vars matches_ne
         tracePm "desugared matches" (ppr matches)
-        result  <- {-# SCC "checkMatchGroup" #-}
+        result0 <- {-# SCC "checkMatchGroup" #-}
                    unCA (checkMatchGroup matches) missing
+        -- See Note [Implicit absurd clauses of retained matches] in
+        -- GHC.HsToCore.Pmc.Utils.
+        result  <- case retainedAbsurdForcedVars vars (NE.toList matches_ne) of
+          []     -> pure result0
+          forced -> do
+            uncov <- addPhiCtsNablas (cr_uncov result0) (listToBag (map PhiNotBotCt forced))
+            pure result0 { cr_uncov = uncov }
         tracePm "}: " (ppr (cr_uncov result))
         ({-# SCC "formatReportWarnings" #-}
           formatReportWarnings ReportMatchGroup ctxt display_vars result)
