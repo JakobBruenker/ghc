@@ -526,11 +526,12 @@ DepPluginsPackageDb:
 	grep -Fq 'Native dependent Core cannot enter late plugins' neg_late/out.log
 
 # 8. Plugin package DB exercising the dependent-obs-eq plugin.
+#    The recipe builds dependent-obs-eq only in the dynamic way. Every compile
+#    that uses it is dynamic, and GHC loads the plugin from the shared library.
 DepObsEqPackageDb:
 	@set -euo pipefail; \
 	libdir="$$('$(TEST_HC)' --print-libdir)"; \
 	ghc_ver="$$('$(TEST_HC)' --numeric-version)"; \
-	ar_cmd="$$('$(TEST_HC)' --info | sed -n 's/^ ,("ar command","\(.*\)")$$/\1/p')"; \
 	'$(RUNGHC)' plugins_package_db/clone_plugin_pkg_db.hs '$(TEST_HC)' "$$libdir" '$(GHC_PKG)' plug_db; \
 	pflags="-v0 -clear-package-db -package-db plug_db"; \
 	mkdir -p obs_lib; \
@@ -541,8 +542,7 @@ DepObsEqPackageDb:
 	o_unit="dependent-obs-eq-0.1.0.0"; \
 	o_so="libHS$${o_unit}-ghc$${ghc_ver}.so"; \
 	o_mods="$(DEPENDENT_OBS_EQ_DIR)/src/Dependent/ObsEq.hs $(DEPENDENT_OBS_EQ_DIR)/src/Dependent/Plugin/ObsEq.hs"; \
-	$(HC_BASE) $$pflags -O0 -XGHC2024 -dynamic-too --make -this-unit-id "$$o_unit" -package base -package containers -package ghc -package time -i"$(DEPENDENT_OBS_EQ_DIR)/src" -odir obs_lib -hidir obs_lib $$o_mods; \
-	"$$ar_cmd" rcs "obs_lib/libHS$${o_unit}.a" $$(find obs_lib -name '*.o' | sort); \
+	$(HC_BASE) $$pflags -O0 -XGHC2024 -dynamic -osuf dyn_o -hisuf dyn_hi --make -this-unit-id "$$o_unit" -package base -package containers -package ghc -package time -i"$(DEPENDENT_OBS_EQ_DIR)/src" -odir obs_lib -hidir obs_lib $$o_mods; \
 	$(HC_BASE) $$pflags -shared -dynamic -no-hs-main -package base -package containers -package ghc -package time "-optl-Wl,-soname,$$o_so" $$(find obs_lib -name '*.dyn_o' | sort) -o "obs_lib/$$o_so" 2>/dev/null; \
 	printf 'name: dependent-obs-eq\nversion: 0.2.0.0\nid: %s\nkey: %s\nexposed: True\nexposed-modules: Dependent.ObsEq Dependent.Plugin.ObsEq\nhidden-modules: Dependent.ObsEq.Domain Dependent.ObsEq.Internal Dependent.Plugin.ObsEq.Rewrite\nimport-dirs: "%s/obs_lib"\nlibrary-dirs: "%s/obs_lib"\ndynamic-library-dirs: "%s/obs_lib"\nhs-libraries: HS%s\ndepends: %s %s %s %s\n' \
 	  "$$o_unit" "$$o_unit" "$$PWD" "$$PWD" "$$PWD" "$$o_unit" "$$base_id" "$$cont_id" "$$ghc_id" "$$time_id" | '$(GHC_PKG)' --package-db plug_db register - >/dev/null; \
