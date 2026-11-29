@@ -55,7 +55,9 @@ import GHC.Hs
 import GHC.HsToCore.Binds (dsTopLHsBinds)
 import GHC.HsToCore.Errors.Types (DsMessage (..))
 import GHC.HsToCore.Monad (initDs)
+import GHC.HsToCore.Types (DsGblEnv (..))
 import GHC.Tc.Types (TcGblEnv (..))
+import GHC.Tc.Utils.Monad (updGblEnv)
 import GHC.Types.Basic (RecFlag (..))
 import GHC.Types.Error
   ( Messages
@@ -172,6 +174,16 @@ enabling -Wincomplete-patterns globally would fail under -Werror. Function
 hasUncoveredPatterns runs GHC's pattern-match checker on each candidate
 binding in a private DsM state with incomplete-pattern flags enabled and
 inspects the resulting DsMessages in memory without emitting warnings.
+
+The private check enables every exhaustiveness flag that GHC has for a match
+context ('exhaustiveWarningFlag' in GHC.HsToCore.Pmc.Utils), including
+-Wincomplete-patterns-rec-upd for record updates. It also removes the
+COMPLETE sets of the module and of its imports ('ds_complete_matches'). GHC
+does not verify a COMPLETE pragma, so the pragma is not evidence: with
+`{-# COMPLETE A #-}` on `data T = A | B`, `f A = Zero` fails on `B`. The
+check still knows the constructors of every data type
+('vanillaCompleteMatchTC' in GHC.HsToCore.Pmc.Solver). A match on a pattern
+synonym is then always incomplete.
 -}
 
 -- | Advisory totality classification for one top-level binding.
@@ -295,13 +307,14 @@ checkModuleTotality hsc_env tcg_env = do
   return all_msgs
 
 -- | Enable pattern-match exhaustiveness checks in a local 'DynFlags' copy.
+-- See Note [Advisory structural totality report].
 enablePmcFlags :: DynFlags -> DynFlags
 enablePmcFlags dflags =
-  wopt_set
-    (wopt_set
-      (wopt_set (gopt_unset dflags Opt_Hpc) Opt_WarnIncompletePatterns)
-      Opt_WarnIncompleteUniPatterns)
-    Opt_WarnIncompleteRecordSelectors
+  foldl' wopt_set (gopt_unset dflags Opt_Hpc)
+    [ Opt_WarnIncompletePatterns
+    , Opt_WarnIncompleteUniPatterns
+    , Opt_WarnIncompleteRecordSelectors
+    , Opt_WarnIncompletePatternsRecUpd ]
 
 -- | Order top-level bindings deterministically by source span and name.
 compareTopBinding :: TopBinding -> TopBinding -> Ordering
@@ -790,10 +803,13 @@ classifySingle pmc_hsc_env tcg_env this_mod resolve (status_env, arity_env) is_c
                       Nothing -> arity_env
   pure (status_env', arity_env')
 
--- | Run GHC's pattern-match checker privately on one binding to detect missing cases.
+-- | Run GHC's pattern-match checker privately on one binding to detect missing
+-- cases. The check does not use COMPLETE pragmas.
+-- See Note [Advisory structural totality report].
 hasUncoveredPatterns :: HscEnv -> TcGblEnv -> LHsBind GhcTc -> IO Bool
 hasUncoveredPatterns pmc_hsc_env tcg_env lbind = do
-  (msgs, mb_res) <- initDs pmc_hsc_env tcg_env (dsTopLHsBinds [lbind])
+  (msgs, mb_res) <- initDs pmc_hsc_env tcg_env $
+    updGblEnv (\env -> env { ds_complete_matches = [] }) (dsTopLHsBinds [lbind])
   let warns = bagToList (getWarningMessages msgs)
       errs  = bagToList (getErrorMessages msgs)
   pure (isNothing mb_res || not (null errs) || any isIncompleteDiag warns)

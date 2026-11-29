@@ -982,10 +982,11 @@ the warning group :ghc-flag:`-Wtotality`, or the dump flag
     never fails compilation under :ghc-flag:`-Werror`, and it does not alter
     Core conversion, optimization, or ``.hi`` interface files.
 
-    GHC recomputes the top-level call graph across signed and unsigned bindings,
-    checks pattern-match coverage privately without requiring
-    :ghc-flag:`-Wincomplete-patterns`, and classifies each binding into one of
-    two categories:
+    GHC recomputes the top-level call graph across signed and unsigned bindings
+    and checks pattern-match coverage privately without requiring
+    :ghc-flag:`-Wincomplete-patterns`. The coverage check also covers record
+    updates, and it does not use ``COMPLETE`` pragmas, because GHC does not
+    verify them. GHC classifies each binding into one of two categories:
 
     - ``checked-structural``: exhaustive unguarded equations over closed,
       strictly positive first-order algebraic types, calling only
