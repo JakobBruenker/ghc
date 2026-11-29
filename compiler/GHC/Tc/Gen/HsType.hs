@@ -3871,7 +3871,8 @@ tcTermAppInType mode rn_ty exp_kind
                                     else act
                               | otherwise = act
                         case executable of
-                          Just owner -> run_or_generic $ setSrcSpanA loc (run_closed_tree (RunClosedFunction owner) args)
+                          Just owner -> run_or_generic $ setSrcSpanA loc $
+                            run_closed_tree_or (Just family_call) (RunClosedFunction owner) args
                           Nothing
                             | ordinary_call, isNothing staging, any (isJust . bareClosedCallback) args -> do
                                 table <- tcLookupTyCon name
@@ -4095,13 +4096,24 @@ tcTermAppInType mode rn_ty exp_kind
           checkExpKind mode rn_ty result result_kind exp_kind
       | otherwise = Nothing
 
-    run_closed_tree root args = do
+    run_closed_tree = run_closed_tree_or Nothing
+
+    -- See Note [Type results of executable source calls].
+    run_closed_tree_or type_result root args = do
       hint <- closedCallResultHint ordinary_call exp_kind
       (kind, value) <- tcPlanClosedTree mode ordinary_call hint root args
-      checkClosedCallExpectedKind rn_ty exp_kind kind
-      observe <- prepareClosedCallResult kind value
-      result <- observe
-      checkExpKind mode rn_ty result kind exp_kind
+      planned <- liftZonkM (zonkTcType kind)
+      case type_result of
+        Just family | isTypeLikeKind planned -> family
+        _ -> do
+          checkClosedCallExpectedKind rn_ty exp_kind kind
+          observe <- prepareClosedCallResult kind value
+          result <- observe
+          checkExpKind mode rn_ty result kind exp_kind
+
+    family_call = do
+      mapM_ checkNominalCallback val_args_only
+      tc_app_ty_generic mode rn_ty exp_kind
 
     partial_source_callback fun args
       | isJust (mode_complete_type_arg mode)
@@ -5559,6 +5571,25 @@ decodes the result via "GHC.Tc.Gen.ClosedEval" (see Note [Closed literal type
 evaluation] in "GHC.Tc.Gen.ClosedEval"). Empty promoted lists default their
 element kind to 'Natural' only when surrounding operands and expected kinds
 leave it unconstrained.
+-}
+
+{- Note [Type results of executable source calls]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An imported source family such as T:. can have an executable owner. Then
+'tcClosedCaseExecutableOwner' sends a call with closed callbacks to the
+closed evaluator. The result kind of the owner can be a type variable, as in
+(.) :: (b -> c) -> (a -> b) -> a -> c. The operands decide it. For example,
+with finSucc :: Nat -> Type, the call
+
+  (finSucc . succN) Zero
+
+has the result kind Type. The closed evaluator cannot return a type, because
+a type has no runtime value. 'tcPlanClosedTree' finds the result kind before
+any code runs. When this kind is a sort, use the family application
+T:. finSucc succN Zero. The solver reduces it with the checked equations of
+T:., as for (Fin . succN) Zero, where the operand Fin already selects the
+family application. Thus the result kind, not the spelling of the operands,
+selects the path.
 -}
 
 {- Note [Source opaque call indices]
