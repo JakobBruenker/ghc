@@ -49,6 +49,7 @@ import GHC.Core.TyCon
 import GHC.Core.TyCo.Rep
   ( Coercion(..), MCoercion(MRefl), Type(TermVarTy), UnivCoProvenance(SubMultProv)
   , UnivCoDeps(NoUnivCoDeps), scaledThing )
+import GHC.Core.TyCo.FVs (noFreeVarsOfType)
 import GHC.Core.Type
   ( FunTyFlag(FTF_T_T), Kind, Type, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isOneTy
   , mkAppTy, mkTyConApp, mkTyVarTy
@@ -205,7 +206,7 @@ openReadbackM local_families indexed limit obtain local origin visible expected 
     readApplication used neutral = case neutral of
       Rigid v
         | Just f <- origin v
-        , isJust (repGetTyVar_maybe f) || isTermVarOrigin f
+        , callback_origin f
         , varType v `eqType` typeKind f -> pure (f, used)
       Applied head_neutral field@(Suspension _ operand _) -> do
         (f, used') <- readApplication used head_neutral
@@ -219,8 +220,10 @@ openReadbackM local_families indexed limit obtain local origin visible expected 
       _ -> opaque
       where
         opaque = lift (throwE (ReadbackOpaque (Neutral neutral)))
-        isTermVarOrigin (TermVarTy _) = True
-        isTermVarOrigin _             = False
+        -- See Note [Readback of a rigid callback application].
+        callback_origin f = isJust (repGetTyVar_maybe f) || is_term_var f || noFreeVarsOfType f
+        is_term_var (TermVarTy _) = True
+        is_term_var _             = False
 
     readField (rev_tys, used) (kind, field) = do
       (ty, used') <- readback used kind field
@@ -235,6 +238,14 @@ the application has a rigid head. Recover that variable and check each
 argument at the domain of its arrow. The result is the ordinary type
 application f x. Its head stays unmatchable. This also handles a curried
 callback or an argument that is itself a neutral application.
+
+A closed operand of a function kind, such as T:finSucc, has that type as its
+origin, so f x reads back as T:finSucc x. Readback accepts such an origin only
+when it has no free type or term variables. So the operand cannot capture a
+binder of the callee, and the result mentions only the operand and the
+read-back arguments. Each step also checks an unmatchable, unrestricted arrow
+in the kind of the head, and the argument at its domain. So T:finSucc x is a
+well-kinded application, and the solver can reduce it.
 
 Reading a constructor field to build a source type uses the same
 reduction budget and constructor visibility checks as the rest of the

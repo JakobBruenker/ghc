@@ -395,8 +395,12 @@ function has checked equations, GHC also accepts a type constructor or a
 promoted data constructor at such a parameter and eta-expands it. For example,
 with ``compM :: (Nat -> Type) -> (Nat -> Nat) -> Nat -> Type`` and
 ``compM f g x = f (g x)``, the type ``compM Fin Succ Zero`` reduces to
-``Fin (Succ Zero)``. A call that GHC evaluates without checked equations does
-not get this conversion.
+``Fin (Succ Zero)``. A call that GHC evaluates without checked equations gets
+the same conversion. Its function-valued operands stay opaque during the
+evaluation, and the result applies them. For example, with
+``applyN :: (Nat -> Nat) -> Nat -> Nat`` and ``applyN f n = f n``, the type
+``applyN Succ Zero`` reduces to ``Succ Zero``, and ``flip f2 Zero Zero`` reduces
+to the call ``f2 Zero Zero``.
 
 Nonrecursive local ``let`` and ``where`` bindings in the static subset unfold
 their definitions in dependent types while keeping lazy runtime sharing. This

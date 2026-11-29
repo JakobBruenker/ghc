@@ -4421,6 +4421,33 @@ tc_app_ty_with_head mode rn_ty exp_kind fun_ty
   where
     (hs_fun_ty, hs_args) = splitHsAppTys rn_ty
 
+-- | Check an operand at an expected kind. At an unmatchable arrow kind, a
+-- matchable head such as Fin or Succ becomes an eta family.
+-- See Note [Matchability forgetfulness in visible type applications].
+tcCheckUnmatchableOperand :: TcTyMode -> LHsType GhcRn -> TcKind -> TcM TcType
+tcCheckUnmatchableOperand mode arg expected = do
+  mb_forgot <- case tcSplitFunTy_maybe expected of
+    Just (ma, _, _)
+      | ma `tcEqType` unmatchableDataConTy
+      , has_forgetful_head arg -> do
+          (arg_ty, arg_kind) <- tc_infer_lhs_type mode arg
+          let orig = TypeEqOrigin { uo_actual    = arg_kind
+                                  , uo_expected  = expected
+                                  , uo_thing     = Just (HsTypeRnThing (unLoc arg))
+                                  , uo_invisible = Nothing }
+          tcForgetMatchabilityArrows orig arg_ty arg_kind expected
+    _ -> pure Nothing
+  case mb_forgot of
+    Just forgotten -> pure forgotten
+    Nothing        -> tc_check_lhs_type mode arg expected
+  where
+    has_forgetful_head (L _ (HsParTy _ inner))   = has_forgetful_head inner
+    has_forgetful_head (L _ (HsAppTy _ f _))     = has_forgetful_head f
+    has_forgetful_head (L _ (HsAppKindTy _ f _)) = has_forgetful_head f
+    has_forgetful_head (L _ (HsTyVar _ _ (L _ (WithUserRdr _ nm)))) =
+      isTyConName nm || isTyVarName nm || isDataConName nm
+    has_forgetful_head _ = False
+
 -- | Check named rigid operands and attempt pure symbolic reduction.
 -- See Note [Open source calls] in GHC.Tc.Gen.OpenTypeEval.
 tcTryOpenTypeCall
@@ -4449,7 +4476,7 @@ tcTryOpenTypeCall mode name fun (tvs, domains, result_tpl, wrap) exp_ty_args arg
                                 hs_ki_arg (tyVarKind mv)
             discardResult (unifyKind Nothing (mkTyVarTy mv) ki_arg)
     let exp_doms = map (Subst.substTy subst) domains
-    ops <- zipWithM (\arg kd -> setSrcSpanA (getLoc arg) (tc_check_lhs_type mode arg kd)) args exp_doms
+    ops <- zipWithM (\arg kd -> setSrcSpanA (getLoc arg) (tcCheckUnmatchableOperand mode arg kd)) args exp_doms
     pure (mvs, Subst.substTy subst result_tpl, ops)
   ty_args0  <- liftZonkM (zonkTcTypes (mkTyVarTys meta_tvs))
   res_k1    <- liftZonkM (zonkTcType res_k0)
@@ -6174,30 +6201,11 @@ tcInferTyApps_nosat index_level expected_kind mode orig_hs_ty fun orig_hs_args
            ; case owner of
                Nothing -> tc_check_lhs_type mode arg expected
                Just (defaults, _) -> check_arrows defaults arg expected }
-      | otherwise = do
-          mb_forgot <- case (mode_tyki mode, tcSplitTyConApp_maybe fun, tcSplitFunTy_maybe expected) of
-            (TypeLevel, Just (tc, _), Just (ma, _, _))
-              | isSourceFamilyName (tyConName tc)
-              , ma `tcEqType` unmatchableDataConTy
-              , is_tycon_app_hs_ty arg -> do
-                  (arg_ty, arg_kind) <- tc_infer_lhs_type mode arg
-                  let orig = TypeEqOrigin { uo_actual    = arg_kind
-                                          , uo_expected  = expected
-                                          , uo_thing     = Just (HsTypeRnThing (unLoc arg))
-                                          , uo_invisible = Nothing }
-                  tcForgetMatchabilityArrows orig arg_ty arg_kind expected
-            _ -> pure Nothing
-          case mb_forgot of
-            Just forgotten -> pure forgotten
-            Nothing        -> tc_check_lhs_type mode arg expected
-
-    is_tycon_app_hs_ty (L _ (HsParTy _ inner))  = is_tycon_app_hs_ty inner
-    is_tycon_app_hs_ty (L _ (HsAppTy _ f _))    = is_tycon_app_hs_ty f
-    is_tycon_app_hs_ty (L _ (HsAppKindTy _ f _)) = is_tycon_app_hs_ty f
-    -- See Note [Matchability forgetfulness in visible type applications].
-    is_tycon_app_hs_ty (L _ (HsTyVar _ _ (L _ (WithUserRdr _ nm)))) =
-      isTyConName nm || isTyVarName nm || isDataConName nm
-    is_tycon_app_hs_ty _ = False
+      | TypeLevel <- mode_tyki mode
+      , Just (tc, _) <- tcSplitTyConApp_maybe fun
+      , isSourceFamilyName (tyConName tc)
+      = tcCheckUnmatchableOperand mode arg expected
+      | otherwise = tc_check_lhs_type mode arg expected
 
     -- This slot supplies the kind for a wildcard or an exact annotation.
     -- See Note [Primitive family pattern binders] in GHC.Core.Type.

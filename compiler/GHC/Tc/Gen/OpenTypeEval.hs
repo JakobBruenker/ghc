@@ -250,6 +250,10 @@ observeOpenType local_call indexed instantiated result_kind operands
       | isLiftedTypeKind (typeKind ty)
       , noFreeVarsOfType ty, isTyFamFree ty
       = Just (OpenGroundType ty)
+      -- See Note [Ground type operands of local calls].
+      | Just (FTF_T_T, _, mult, _, _) <- splitFunTy_maybe (typeKind ty)
+      , isManyTy mult, noFreeVarsOfType ty
+      = Just (OpenGroundType ty)
       | otherwise = Nothing
 
     -- Reflect the same unmatchable applications that readback can produce.
@@ -270,7 +274,7 @@ observeOpenType local_call indexed instantiated result_kind operands
       pure (final, mkApps head_expr (reverse revArgs))
     -- See Note [Ground type operands of local calls].
     buildOperand (OperandState symbols origins) (OpenGroundType ty) = do
-      symbol <- freshSymbol liftedTypeKind
+      symbol <- freshSymbol (typeKind ty)
       pure (OperandState symbols (extendVarEnv origins symbol ty), Var symbol)
     buildOperand state (OpenConstructor con erased fields) = do
       (state', revFields) <- foldM buildArgument (state, []) fields
@@ -306,6 +310,16 @@ Readback can return that exact type. Evaluation cannot inspect the
 source type or treat it as a runtime constructor. A case demanding
 its value remains stuck. Keep runtime literal evaluation on the
 ordinary imported-code path.
+
+A closed operand of a function kind is opaque in the same way. Examples are
+an unsaturated family such as T:finSucc, a partial application such as
+T:f2 Zero, and the eta family that stands for Fin or Succ at an unmatchable
+arrow. The callee can apply the operand, as in apply f x = f x. Readback
+turns the application of its symbol into the application of the operand,
+T:finSucc x (see Note [Readback of a rigid callback application] in
+"GHC.Core.OpenWhnf"). The solver then reduces this application with the
+equations of the operand. Such an operand can contain a family, because the
+observer never looks inside it.
 -}
 
 -- | A demanded external definition was unavailable to the observer.
