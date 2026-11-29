@@ -323,3 +323,4 @@ test('NativeNewtypeRetainedFieldCase', normal, compile_fail, [''])
 test('NativeNewtypeRetainedFieldIface',
      [extra_files(['NativeNewtypeRetainedFieldIfaceProv.hs'])],
      multimod_compile_fail, ['NativeNewtypeRetainedFieldIface', '-v0'])
+test('NativeNewtypeRetainedSig', normal, compile_fail, [''])

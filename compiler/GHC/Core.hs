@@ -3898,11 +3898,12 @@ isNewtypeRetainedDomain ty = maybe False isNewTyCon (tyConAppTyCon_maybe ty)
 
 {- Note [No newtype domains for retained binders]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-A retained constructor field cannot have a newtype domain:
+A retained binder cannot have a newtype domain:
 
   newtype Wrap = MkWrap Nat
   data Box where
     MkBox :: foreach (w :: Wrap) -> Proxy w -> Box
+  f :: foreach (w :: Wrap) -> Proxy w -> Int
 
 The implementation cannot transport such an index:
 
@@ -3910,11 +3911,15 @@ The implementation cannot transport such an index:
   the defining module cannot load its interface.
 * A match such as MkBox (MkWrap n) p fails in CorePrep at -O0, and the
   simplifier makes the field evidence fail Core Lint.
+* A call f (MkWrap (Succ Zero)) Proxy in another module fails in CorePrep
+  at -O0.
 
-So reject the domain where the constructor is written. The interface reader
-uses the same field predicate. The User's Guide lists newtype foreach domains
-as unsupported. GHC Proposal #378 does not require newtype indices, so this is
-a restriction of the implementation.
+So reject the domain where the constructor or the signature is written.
+The interface reader uses the same field predicate. The User's Guide lists
+newtype foreach domains as unsupported. GHC Proposal #378 does not require
+newtype indices, so this is a restriction of the implementation. In a
+signature, a newtype instance of a data family has the family as its head,
+so this rule does not apply to it.
 -}
 
 -- | Identify the ordinary siblings that need the indexed proof representation.
