@@ -893,10 +893,13 @@ tcPrepareClosedResult name result_kind = do
           any (\v -> (isDataConWorkId v || isDataConWrapId v)
                      && nameIsLocalOrFrom (tcg_semantic_mod gbl_env) (idName v))
               (exprSomeFreeVarsList (const True) full_expr)
+        -- Load the byte code of home dependencies, not their objects.
+        -- See Note [Code for closed calls in types] in GHC.Driver.Downsweep.
+        hsc_env_load = hscUpdateFlags (`gopt_set` Opt_UseBytecodeRatherThanObjects) hsc_env
         hsc_env_bco =
           if null local_bco_binds
-            then hsc_env
-            else hsc_env { hsc_IC = extendInteractiveContextWithIds (hsc_IC hsc_env) (map fst local_bco_binds) }
+            then hsc_env_load
+            else hsc_env_load { hsc_IC = extendInteractiveContextWithIds (hsc_IC hsc_env) (map fst local_bco_binds) }
     unless (null local_bco_names) $
       updTcRef (tcg_source_check gbl_env) (\s -> s { scs_evaluated_uses = extendNameSetList (scs_evaluated_uses s) local_bco_names })
     compiled <- tryMostM $ liftIO $ do

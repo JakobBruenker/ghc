@@ -7,6 +7,11 @@ HC_BASE = '$(TEST_HC)' $(TEST_HC_OPTS) -package-env -
 DEPENDENT_BASE_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-base) $(abspath $(TOP)/../../../dependent-base) $(abspath $(TOP)/../../../../dependent-base) $(abspath $(TOP)/../../../../../dependent-base) $(abspath $(TOP)/../../../../../../dependent-base)))
 DEPENDENT_OBS_EQ_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-obs-eq) $(abspath $(TOP)/../../../dependent-obs-eq) $(abspath $(TOP)/../../../../dependent-obs-eq) $(abspath $(TOP)/../../../../../dependent-obs-eq) $(abspath $(TOP)/../../../../../../dependent-obs-eq)))
 
+# A no-change rebuild compiles a closed-call dependency again, because
+# GHC keeps its byte code in memory only ([Missing bytecode]). The checks
+# of no-change rebuilds below allow these lines only. See
+# Note [Code for closed calls in types] in GHC.Driver.Downsweep.
+
 .PHONY: DepRecompHomeRules DepRecompScopedDictionary DepRecompTypeLambda \
         DepRecompSourceUpgrade DepRecompMapRules DepRecompLocalOpen \
         DepRecompImplicitExistential DepRecompClosedEval \
@@ -86,7 +91,7 @@ DepRecompTypeLambda:
 	( cd tl_recomp && \
 	  $(HC_BASE) -v0 -fomit-interface-pragmas --make -no-link Ordinary.hs && \
 	  $(HC_BASE) -v1 -fomit-interface-pragmas --make -no-link Ordinary.hs > warm.log 2>&1 && \
-	  ! grep -Fq 'Compiling ' warm.log && \
+	  ! grep 'Compiling ' warm.log | grep -vFq '[Missing bytecode]' && \
 	  sed 's/ -> Either a b)/ -> Either b a)/' ../TypeLambda.hs > TypeLambda.hs && \
 	  ! $(HC_BASE) -v1 -fomit-interface-pragmas --make -no-link Ordinary.hs > changed.log 2>&1 && \
 	  grep -Fq 'Compiling Ordinary' changed.log && \
@@ -361,7 +366,7 @@ DepIfaceGadtFieldsMutate:
 	( cd gf_warm && \
 	  $(HC_BASE) -v1 -O2 --make -no-link WarmClientMethod.hs WarmClientStep.hs > init.log 2>&1 && \
 	  $(HC_BASE) -v1 -O2 --make -no-link WarmClientMethod.hs WarmClientStep.hs > noop.log 2>&1 && \
-	  ! grep -Fq 'Compiling ' noop.log && \
+	  ! grep 'Compiling ' noop.log | grep -vFq '[Missing bytecode]' && \
 	  cp ../iface_binary_mutate/WarmRules2.hs WarmRules.hs && \
 	  ! $(HC_BASE) -v1 -O2 --make -no-link WarmClientMethod.hs > rej1.log 2>&1 && \
 	  grep -Fq '[GHC-83605]' rej1.log && \
@@ -565,13 +570,13 @@ DepObsEqPackageDb:
 	$(HC_BASE) $$pflags -O2 -dynamic --make -package base -package ghc-experimental -package dependent-obs-eq -fplugin-opt=Dependent.Plugin.ObsEq:policy=assume -XGHC2024 -i -iobs_prov -odir obs_ass -hidir obs_ass plugins_package_db/BareReflAssume.hs -o obs_ass/prog 2>/dev/null && ./obs_ass/prog; \
 	! $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/BareReflFalseAssume.hs > obs_neg/brfa.log 2>&1 && tr '\n' ' ' < obs_neg/brfa.log | grep -Eq 'Observational equivalence refuted.*<bottom#'
 
-# Under -fno-code, the dependency objects that a closed call needs are
-# temporary, also with -fwrite-interface. Only the .hi files go to -hidir.
+# Under -fno-code, a dependency of a closed call gets only byte code, also
+# with -fwrite-interface. Only the .hi files go to -hidir.
 NativeClosedCallNoCodeObjects:
 	@set -euo pipefail; \
 	$(HC_BASE) -v0 --make -fno-code -outputdir nc_plain NativeClosedCallDependencyCode.hs; \
-	test -z "$$(find . -name '*.o' -o -name '*.dyn_o')"; \
+	test -z "$$(find . -name '*.o' -o -name '*.dyn_o' -o -name '*.gbc')"; \
 	$(HC_BASE) -v0 --make -fno-code -fwrite-interface -outputdir nc_wif NativeClosedCallDependencyCode.hs; \
-	test -z "$$(find . -name '*.o' -o -name '*.dyn_o' -o -name '*.dyn_hi')"; \
+	test -z "$$(find . -name '*.o' -o -name '*.dyn_o' -o -name '*.dyn_hi' -o -name '*.gbc')"; \
 	test -f nc_wif/NativeClosedCallDependencyCodeProv.hi; \
 	test -f nc_wif/Main.hi

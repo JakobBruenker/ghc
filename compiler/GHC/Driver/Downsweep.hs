@@ -117,6 +117,7 @@ import qualified Data.List.NonEmpty as NE
 import qualified Data.Map as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
+import qualified GHC.LanguageExtensions as LangExt
 import Data.Time
 import Data.Bifunctor (first)
 import GHC.Generics ( Generic, Generically(..) )
@@ -1464,21 +1465,14 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
                  -- to by the user. But we need them, so we patch their locations in
                  -- the ModSummary with temporary files.
                  --
-               let user_hi = (ml_hi_file_ospath ms_location, ml_dyn_hi_file_ospath ms_location)
-                   user_o  = (ml_obj_file_ospath ms_location, ml_dyn_obj_file_ospath ms_location)
                ((hi_file, dyn_hi_file), (o_file, dyn_o_file)) <-
                  -- If ``-fwrite-interface` is specified, then the .o and .hi files
                  -- are written into `-odir` and `-hidir` respectively.  #16670
-                 -- Objects that only closed calls in types need stay temporary.
-                 -- See Note [Code for closed calls in types].
-                 if | gopt Opt_WriteInterface dflags, needs_th_code ms
-                    -> return (user_hi, user_o)
-                    | gopt Opt_WriteInterface dflags
-                    -> do (_, dyn_hi) <- new_temp_file (hiSuf_ dflags) (dynHiSuf_ dflags)
-                          (,) (fst user_hi, dyn_hi) <$> new_temp_file (objectSuf_ dflags) (dynObjectSuf_ dflags)
-                    | otherwise
-                    -> (,) <$> (new_temp_file (hiSuf_ dflags) (dynHiSuf_ dflags))
-                           <*> (new_temp_file (objectSuf_ dflags) (dynObjectSuf_ dflags))
+                 if gopt Opt_WriteInterface dflags
+                   then return ((ml_hi_file_ospath ms_location, ml_dyn_hi_file_ospath ms_location)
+                               , (ml_obj_file_ospath ms_location, ml_dyn_obj_file_ospath ms_location))
+                   else (,) <$> (new_temp_file (hiSuf_ dflags) (dynHiSuf_ dflags))
+                            <*> (new_temp_file (objectSuf_ dflags) (dynObjectSuf_ dflags))
                let new_dflags = case enable_spec of
                                   EnableByteCode -> dflags { backend = bytecodeBackend }
                                   EnableObject   -> dflags { backend = defaultBackendOf ms }
@@ -1596,41 +1590,27 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
       let !deps = queryReachable need_bc_set
       in \k -> deps (expectJust $ lookup_node k)
 
-    !query_th =
-      let !deps = queryReachable need_th_set
-      in \k -> deps (expectJust $ lookup_node k)
-
     -- The direct dependencies of modules which require object code
-    -- TODO: See Note [Code for closed calls in types].
     need_obj_set =
 
         -- Note we don't need object code for a module if it uses TemplateHaskell itself. Only
         -- it's dependencies.
         [ (mkNodeKey m, RunStage)
         | m@(ModuleNode _deps (ModuleNodeCompile ms)) <- nodes
-        , needsImportCodeNonBoot ms
+        , isTemplateHaskellOrQQNonBoot ms
         , not (gopt Opt_UseBytecodeRatherThanObjects (ms_hspp_opts ms))
         ]
 
-    -- The direct dependencies of modules which require byte code
+    -- The direct dependencies of modules which require byte code.
+    -- Closed calls in types always use byte code.
+    -- TODO: See Note [Code for closed calls in types].
     need_bc_set =
         [ (mkNodeKey m, RunStage)
         | m@(ModuleNode _deps (ModuleNodeCompile ms)) <- nodes
         , needsImportCodeNonBoot ms
         , gopt Opt_UseBytecodeRatherThanObjects (ms_hspp_opts ms)
+            || xopt LangExt.DependentTypes (ms_hspp_opts ms)
         ]
-
-    -- The direct dependencies of modules which use Template Haskell or
-    -- QuasiQuotes, not only closed calls in types.
-    -- See Note [Code for closed calls in types].
-    need_th_set =
-        [ (mkNodeKey m, RunStage)
-        | m@(ModuleNode _deps (ModuleNodeCompile ms)) <- nodes
-        , isTemplateHaskellOrQQNonBoot ms
-        ]
-
-    needs_th_code :: ModSummary -> Bool
-    needs_th_code ms = query_th (NodeKey_Module (msKey ms), CompileStage)
 
     needs_obj_set, needs_bc_set :: ModNodeKeyWithUid -> Bool
     needs_obj_set k = query_obj (NodeKey_Module k, CompileStage)
@@ -1676,18 +1656,32 @@ file".
 
 Template Haskell has the same need, so a non-boot DependentTypes module
 uses the same mechanism (needsImportCodeNonBoot): its imports are needed at
-every stage, and enableCodeGenWhen enables code generation for them. With a
-dynamic internal interpreter, this adds -dynamic-too. Under -fno-code, the
-dependencies get temporary unoptimised objects, as for Template Haskell.
-With -fwrite-interface, Template Haskell writes these objects to -odir
-(#16670). A dependency that only closed calls in types need keeps its
-objects and its dynamic interface temporary also then. It writes only its
-ordinary interface to -hidir, so -fno-code writes the same files as before.
+every stage, and enableCodeGenWhen enables code generation for them. A
+DependentTypes module asks for byte code (need_bc_set), as a Template
+Haskell module does with -fprefer-byte-code. So with a dynamic internal
+interpreter, a dependency gets byte code as well as its objects
+(Opt_ByteCodeAndObjectCode), not -dynamic-too. Under -fno-code, it gets
+only byte code, so -fno-code writes no object files. A module that also
+uses Template Haskell without -fprefer-byte-code asks for both, and its
+splices use the objects as before.
+
+Closed evaluation loads with Opt_UseBytecodeRatherThanObjects (see
+GHC.Tc.Gen.ClosedEval). The loader otherwise takes the object linkable
+first and looks for a .dyn_o file, which can be left from an older build.
+
+GHC keeps this byte code in memory only, as for Template Haskell with
+-fprefer-byte-code. So a new `ghc --make` session compiles these
+dependencies again, also when nothing changed ("Missing bytecode").
 
 Cost, measured on dependent-base (22 DependentTypes modules) as the CPU
-time of the whole build, the minimum of three runs on a loaded machine:
-+1% at -O0, +43% at -O1 and +67% under -fno-code, compared with the
-compiler before this change.
+time of the whole build, the minimum of three runs on a loaded machine,
+compared with the compiler that built no code for closed calls:
+  * A clean build costs +7% at -O0, +21% at -O1 and +39% under -fno-code.
+    Objects with -dynamic-too cost +1%, +43% and +67%.
+  * A rebuild with no change compiles 19 of the 22 modules again. It
+    takes 19 s at -O0, 31 s at -O1 and 25 s under -fno-code, against less
+    than 1 s before. With objects, only -fno-code compiled them again,
+    because its objects are temporary.
 
 The trigger is the extension, as for Template Haskell: every non-boot
 module with DependentTypes, also when it makes no closed call. Only the
@@ -1697,16 +1691,11 @@ see which calls in types run code. A called function need not have a
 source table (accPlus at -O1 has none), and its code can call other home
 modules.
 
-Cheaper alternatives:
-  * Byte code for the dependencies, as with -fprefer-byte-code. With the
-    flags on the old compiler it added 8% at -O0 and 27% under -fno-code.
-    A user can still pass -fprefer-byte-code. GHC uses objects because
-    Template Haskell uses objects by default.
-  * Byte code made lazily from the Core in the interface
-    (-fwrite-if-simplified-core). This costs code only for a module that a
-    closed call runs. It does not work yet: GHC cannot write the Core of a
-    module with retained dependent types to an interface.
-Revisit the default if the cost of the objects becomes a problem.
+A cheaper alternative is byte code made lazily from the Core in the
+interface (-fwrite-if-simplified-core). This costs code only for a module
+that a closed call runs, and a new session does not compile it again. It
+does not work yet: GHC cannot write the Core of a module with retained
+dependent types to an interface.
 -}
 
 {- Note [-fno-code mode]
