@@ -3948,8 +3948,9 @@ Use its evidence to prove a Wanted involving a closed family. If both
 sides have the same head, prove every argument equal. This is forward
 congruence, even for a non-injective family. It also holds for the
 family of a source table, such as `T:isZ x ~ T:isZ c` with a Given
-`c ~ x`. The lifting step in the next paragraph still applies only to
-ordinary closed families.
+`c ~ x`, and at any depth, such as `T:isZ (T:pred x) ~ T:isZ (T:pred c)`.
+The lifting step in the next paragraph still applies only to ordinary
+closed families.
 
 A Given can also fix an argument to a promoted constructor. Lift that
 Given through the family, then reduce the family axioms. Exclude targets
@@ -4012,7 +4013,8 @@ tryRetainedFamilyEquality ev lhs rhs
     -- See Note [Nominal Givens for retained family arguments].
     congruent ty = family ty <|> sourceHead ty
     sourceHead (TyConApp tc args)
-      | saturatedSourceHead tc args, any isOpaqueTermIndex args = Just (tc, args)
+      | saturatedSourceHead tc args
+      , any (anyFreeVarsOfType isNativeOpaqueValueId) args = Just (tc, args)
     sourceHead _ = Nothing
 
     sameFamily irreds = do
@@ -4043,7 +4045,8 @@ tryRetainedFamilyEquality ev lhs rhs
           pure (co, [])
       | Just (tc1, as1) <- splitTyConAppNoView_maybe a
       , Just (tc2, as2) <- splitTyConAppNoView_maybe b
-      , tc1 == tc2, isGenerativeTyCon tc1 Nominal, equalLength as1 as2 = do
+      , tc1 == tc2, equalLength as1 as2
+      , isGenerativeTyCon tc1 Nominal || saturatedSourceHead tc1 as1 = do
           results <- zipWithM (endpointProof irreds) as1 as2
           let (cos, uses) = unzip results
           pure (mkTyConAppCo Nominal tc1 cos, concat uses)

@@ -11,6 +11,10 @@ isZ :: Nat -> Bool
 isZ Z = True
 isZ (S _) = False
 
+predN :: Nat -> Nat
+predN Z = Z
+predN (S n) = n
+
 twoArg :: Nat -> Nat -> Bool
 twoArg Z _ = True
 twoArg (S _) _ = False
@@ -32,3 +36,6 @@ okChained _ _ _ SameP SameP = Refl
 
 okTwoArg :: foreach (x :: Nat) (c :: Nat) (y :: Nat) -> Same x c -> twoArg x y :~: twoArg c y
 okTwoArg _ _ _ SameP = Refl
+
+okNested :: foreach (x :: Nat) (c :: Nat) -> Same x c -> isZ (predN x) :~: isZ (predN c)
+okNested _ _ SameP = Refl
