@@ -4416,13 +4416,17 @@ retainedCallOccurs call_ty = go
 -- See Note [Source opaque call refinement] in GHC.Tc.Gen.Match.
 tcRetainedCallCoercion :: Type -> CoercionN -> TcType -> TcM CoercionN
 tcRetainedCallCoercion call_ty branch_co original_ty
-  = do { unless (isJust (nativeCallSpine_maybe call_ty)
+  = do { unless ((isJust (nativeCallSpine_maybe call_ty) || is_source_call call_ty)
                  && coercionRole branch_co == Nominal
                  && coercionLKind branch_co `eqType` call_ty
                  && typeKind (coercionRKind branch_co) `eqType` typeKind call_ty) $
            pprPanic "tcRetainedCallCoercion: invalid alias proof"
              (ppr call_ty $$ ppr branch_co $$ ppr original_ty)
        ; tcRetainedIndexCoercion call_ty branch_co original_ty }
+  where
+    -- See Note [Source opaque call refinement] in GHC.Tc.Gen.Match.
+    is_source_call (TyConApp tc _) = isJust (sourceTableTermOcc (nameOccName (tyConName tc)))
+    is_source_call _ = False
 
 -- | Abstract one checked index, then use ordinary nominal FC lifting.
 tcRetainedIndexCoercion :: Type -> CoercionN -> TcType -> TcM CoercionN

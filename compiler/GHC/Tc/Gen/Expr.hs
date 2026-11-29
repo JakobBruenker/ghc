@@ -2142,23 +2142,42 @@ payload pattern still determines demand.
 -- Note [Checked source call arguments], and Note [Signed source call beta].
 checkedNativeCallIndex :: LHsExpr GhcTc -> Type -> TcM (Maybe Type)
 checkedNativeCallIndex expr result_ty
-  | HsApp _ fun _ <- unLoc (stripParensLHsExpr expr)
-  , local_head fun
-  = do { mb_core <- tcExprToRetainedCore (RCM_CaseCallArg emptyNameEnv) expr
-       ; result_ty <- liftZonkM (zonkTcType result_ty)
-       ; return $ do
-           (core, _, _) <- mb_core
-           index <- Core.exprToNativeCaseIndex core
-           guard (typeKind index `eqType` result_ty)
-           return index }
-  | otherwise = return Nothing
+  = do { env <- getGblEnv
+       ; case unLoc (stripParensLHsExpr expr) of
+           HsApp _ fun _ | local_head env fun -> do
+             { mb_core <- tcExprToRetainedCore (RCM_CaseCallArg emptyNameEnv) expr
+             ; result_ty <- liftZonkM (zonkTcType result_ty)
+             ; return $ do
+                 (core, _, _) <- mb_core
+                 index <- case source_index env core of
+                   Just index -> Just index
+                   Nothing    -> Core.exprToNativeCaseIndex core
+                 guard (typeKind index `eqType` result_ty)
+                 return index }
+           _ -> return Nothing }
   where
-    local_head :: LHsExpr GhcTc -> Bool
-    local_head fun = case unLoc (stripParensLHsExpr fun) of
-      XExpr (WrapExpr (WpCast _) inner) -> local_head (noLocA inner)
-      HsApp _ inner _ -> local_head inner
-      HsVar _ (L _ f) -> isNativeIndexFunctionId f
+    -- A head with a source table, or a retained function variable.
+    -- See Note [Source opaque call refinement] in GHC.Tc.Gen.Match.
+    local_head :: TcGblEnv -> LHsExpr GhcTc -> Bool
+    local_head env fun = case unLoc (stripParensLHsExpr fun) of
+      XExpr (WrapExpr (WpCast _) inner) -> local_head env (noLocA inner)
+      XExpr (WrapExpr _ inner@HsVar{}) -> local_head env (noLocA inner)
+      HsApp _ inner _ -> local_head env inner
+      HsAppType _ inner _ -> local_head env inner
+      HsVar _ (L _ f) -> isNativeIndexFunctionId f || isJust (source_owner env f)
       _ -> False
+
+    -- A function of the current module gets its source table at the end of
+    -- the module. Until then, the Id with the table is in tcg_type_env.
+    source_owner env f = do
+      owner <- sourceTableOccurrence env f
+      owner <$ sourceTableId_maybe owner
+
+    source_index env core
+      | (Core.Var f, args) <- Core.collectArgs core
+      , Just owner <- source_owner env f
+      = Core.nativeSourceCallIndex (Core.mkApps (Core.Var owner) args)
+      | otherwise = Nothing
 
 {- Note [Signed source call beta]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

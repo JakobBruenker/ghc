@@ -4513,7 +4513,9 @@ tcExprToRetainedCore mode0 lexpr0 = runMaybeT (go mode0 lexpr0)
       HsVar _ (L _ v) -> case mode of
         RCM_CaseCallArg bound -> do
           let actual = fromMaybe v (lookupNameEnv bound (idName v))
-          guard (isNativeOpaqueValueId actual)
+          -- An imported call head with a source table is a global Id.
+          -- See Note [Source opaque call refinement] in GHC.Tc.Gen.Match.
+          guard (isNativeOpaqueValueId actual || isJust (sourceTableId_maybe actual))
           return (Core.Var actual, [], [])
         RCM_OptionalLet -> do
           occ <- liftMaybeT (liftZonkM (zonkId v))

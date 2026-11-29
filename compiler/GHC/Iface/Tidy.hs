@@ -1503,7 +1503,15 @@ localiseNativeTopIndices name_cache binds = mapM localise_bind binds
       | otherwise = App <$> protect_calls fun <*> protect_calls arg
     protect_calls (Lam b body) = Lam b <$> protect_calls body
     protect_calls (Let bind body) = Let <$> protect_bind bind <*> protect_calls body
-    protect_calls (Case scrut b ty alts) =
+    protect_calls (Case scrut b ty alts)
+      -- The scrutinee of an alias case is a retained operand.
+      -- See Note [Source opaque call refinement] in GHC.Tc.Gen.Match.
+      | any isNativeIndexAliasAlt alts
+      , Just index <- nativeSourceCallIndex scrut
+      , not (isEmptyVarSet top_tables)
+      = (\s as -> Case s b ty as) <$> (tyCoVarsOfType index, protect_operand scrut)
+                                  <*> traverse protect_alt alts
+      | otherwise =
       (\s as -> Case s b ty as) <$> protect_calls scrut <*> traverse protect_alt alts
     protect_calls (Cast e co) = (\e' -> Cast e' co) <$> protect_calls e
     protect_calls (Tick t e) = Tick t <$> protect_calls e

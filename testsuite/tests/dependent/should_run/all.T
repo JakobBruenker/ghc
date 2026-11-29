@@ -411,3 +411,5 @@ test('NativeRetainedGivenSourceImported',
      [omit_ways(ghci_ways), extra_files(['NativeRetainedPolyAndInlineGadtProvider.hs'])],
      multimod_compile_and_run, ['NativeRetainedGivenSourceImported', '-O2 -dcore-lint'])
 test('NativeRetainedRecordPayloadAnywhere', normal, compile_and_run, ['-dcore-lint'])
+test('NativeCertifiedCallCase', normal, compile_and_run, ['-dcore-lint'])
+test('NativeCertifiedCallCaseImported', extra_files(['NativeCertifiedCallCaseProv.hs']), multimod_compile_and_run, ['NativeCertifiedCallCaseImported', '-dcore-lint'])

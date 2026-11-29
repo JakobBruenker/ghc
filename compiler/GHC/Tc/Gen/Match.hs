@@ -902,6 +902,19 @@ tcRetainedCallCase :: Type -> LHsExpr GhcTc
                    -> TcM (Maybe (HsExpr GhcTc))
 tcRetainedCallCase call_ty@(nativeCallSpine_maybe -> Just (fun, indices, domain)) scrut matches exp_ty
   = tcDependentCaseWithMotive (DepCallScrut call_ty fun indices domain scrut) matches exp_ty
+tcRetainedCallCase call_ty@(TyConApp table indices) scrut matches exp_ty
+  | Just fun <- source_head scrut
+  , sourceTableTermOcc (nameOccName (tyConName table)) == Just (nameOccName (idName fun))
+  , nameModule_maybe (tyConName table) == nameModule_maybe (idName fun)
+  = tcDependentCaseWithMotive (DepCallScrut call_ty fun indices (typeKind call_ty) scrut) matches exp_ty
+  where
+    source_head (L _ e) = case e of
+      HsApp _ f _                  -> source_head f
+      HsAppType _ f _              -> source_head f
+      HsPar _ f                    -> source_head f
+      XExpr (WrapExpr _ f)         -> source_head (noLocA f)
+      HsVar _ (L _ f)              -> Just f
+      _                            -> Nothing
 tcRetainedCallCase _ _ _ _ = pure Nothing
 
 -- | Unified motive-abstracting dependent @case@ checker for variable and
@@ -1451,6 +1464,14 @@ occurrences of @f xs@ (after family reduction where all call dependencies are
 present) across the result, captures, and incoming Givens via
 'tcRetainedCallCoercion', and passes @motive_proof :: TermVarTy m ~# f xs@ into
 the shared motive telescope.
+
+The call can also be a saturated call of a function with a source table,
+such as @add n m@ for a certified @add@. Its index is the checked family
+application @T:add n m@ (see Note [Source calls in retained arguments] in
+GHC.Core), and the same alias, motive and transport apply. The head is
+uniform: every head with a source table refines, as a retained function
+variable does. 'GHC.Core.exprToNativeCaseIndex' reads the same index back from
+the scrutinee, so Core Lint and CorePrep check the alias proof.
 
 Inside each branch @K fields@, 'withRetainedRowGivens' transports @motive_proof@
 along @cv :: TermVarTy m ~# 'K fields@ to provide @'K fields ~# f xs@ as a

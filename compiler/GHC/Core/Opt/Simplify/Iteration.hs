@@ -1374,6 +1374,15 @@ simplExprF1 env expr@(Lam {}) cont
         -- and likewise drop counts all binders (incl type lambdas)
 
 simplExprF1 env (Case scrut bndr _ alts) cont
+  | sm_core_mode (seMode env) == RetainedCore
+  , any isNativeIndexAliasAlt alts
+  , isJust (nativeSourceCallIndex scrut)
+  -- See Note [Keep checked source calls in retained arguments].
+  = rebuild env (CoreSubst.substExpr (getFullSubst (getInScope env) env) scrut)
+      (Select { sc_bndr = bndr, sc_alts = alts
+              , sc_env = UnSimplified env, sc_cont = cont })
+
+simplExprF1 env (Case scrut bndr _ alts) cont
   = {-#SCC "simplExprF1-Case" #-}
     simplExprF env scrut (Select { sc_bndr = bndr, sc_alts = alts
                                  , sc_env = UnSimplified env, sc_cont = cont })
@@ -2027,6 +2036,12 @@ Apply the lexical substitution, but leave the checked call tree in place.
 This includes calls nested in constructor arguments. The ordinary
 argument path and calls outside retained operands still use the inliner
 and rules. CorePrep can bind the operand lazily after index erasure.
+
+The scrutinee of a strict case with alias evidence is a retained operand in
+the same sense. Its proof says call_index ~# T:f xs for the call f xs (see
+Note [Source opaque call refinement] in GHC.Tc.Gen.Match). Inlining f there
+would leave a scrutinee that has no index. Keep a checked source call in
+that position and apply only the substitution.
 
 Case-of-case can duplicate the application continuation. Keep the
 retained operand in each branch. Naming it `karg` would change the

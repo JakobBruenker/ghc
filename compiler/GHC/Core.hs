@@ -3035,8 +3035,13 @@ nativeSourceFunctionArgIndex arg
 -- Admission as a retained argument is checked by nativeComputedIndex.
 -- See Note [Opaque native call indices] in GHC.Core.TyCo.Rep.
 exprToNativeCaseIndex :: CoreExpr -> Maybe Type
-exprToNativeCaseIndex =
-    exprToNativeCaseIndexWith (nativeFunctionArgIndex nativeIndexFunctionVar_maybe)
+exprToNativeCaseIndex expr
+  -- A call of a function with a source table has the index of its checked
+  -- family, as in a retained argument. See Note [Source opaque call
+  -- refinement] in GHC.Tc.Gen.Match.
+  | Just index <- nativeSourceCallIndex expr = Just index
+  | otherwise
+  = exprToNativeCaseIndexWith (nativeFunctionArgIndex nativeIndexFunctionVar_maybe) expr
 
 -- | Recover the right endpoint of a prepared native alias. See Note [Named
 -- heads in prepared native cases].
@@ -3044,7 +3049,7 @@ exprToPreparedNativeCaseIndex :: Maybe Type -> CoreExpr -> Maybe Type
 exprToPreparedNativeCaseIndex expected expr
   | Just rhs <- expected
   , (Var fun, _) <- collectArgs expr
-  , isNativeNamedOpaqueFunctionId fun
+  , isNativeNamedOpaqueFunctionId fun || isJust (sourceTableId_maybe fun)
   , Just index <- nativeSourceCallIndex expr
   , index `eqType` rhs
   = Just index

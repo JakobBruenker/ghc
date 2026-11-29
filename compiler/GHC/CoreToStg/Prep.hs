@@ -1396,6 +1396,26 @@ nameNativeConFields platform result_ty con tys build fields
 -- See Note [Naming fields of a dependent case scrutinee].
 prepareNativeCaseScrutinee :: Platform -> Type -> CoreExpr
                            -> Maybe (UniqSM (CoreExpr, CoercionN, CoreExpr -> CoreExpr))
+prepareNativeCaseScrutinee platform ty scrut
+  -- A call of a function with a source table: name its operands, and lift
+  -- their proofs through the checked family.
+  -- See Note [Source opaque call refinement] in GHC.Tc.Gen.Match.
+  | Just (TyConApp family indices) <- nativeSourceCallIndex scrut
+  , (fun_head, args) <- collectArgs scrut
+  , let (ty_args, vals) = span isTypeArg args
+  , any (not . exprIsTrivial) vals
+  , all (isJust . normaliseNativeIndexExpr) vals
+  , vals `leLength` indices
+  = Just $ do { named <- mapM name_operand vals
+              ; let erased = take (length indices - length vals) indices
+                    co = mkTyConAppCo Nominal family
+                           (map mkNomReflCo erased ++ [c | (_, c, _) <- named])
+              ; return ( mkApps fun_head (ty_args ++ [a | (a, _, _) <- named]), co
+                       , foldr (.) id [w | (_, _, w) <- named] ) }
+  where
+    name_operand v
+      | exprIsTrivial v, Just (_, index) <- normaliseNativeIndexExpr v = pure (v, mkNomReflCo index, id)
+      | otherwise = nameNativeIndexArg platform ty v
 prepareNativeCaseScrutinee platform ty (App (Var fun) arg)
   | isNativeIndexFunctionId fun, not (exprIsTrivial arg)
   = Just $ do { (atom, co, wrap) <- nameNativeIndexArg platform ty arg
