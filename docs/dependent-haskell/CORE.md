@@ -51,6 +51,7 @@ ForAllTy ma bndr body     -- Quantifier carrying Matchability (M or U)
 ### 2.2 Retained Constructor Fields (`DataCon`)
 
 - Algebraic GADT constructors can mix universal and existential `forall` binders, class and equality constraints, and visible or invisible `foreach` fields (`MkT :: forall a -> foreach (n :: Nat) -> Vec a n -> T`).
+- A retained constructor whose user quantifiers have another order than the datatype parameters gets a wrapper that reorders them, as an ordinary GADT constructor does; its worker quantifies in datatype order.
 - `DataCon` stores optional retained field binder names (`ifConArgBinders :: [Maybe IfLclName]` in interfaces) alongside `dcOrigArgTys` rather than placing runtime `Id`s in `dcExTyCoVars`.
 - Each retained field binds its runtime `Id` over subsequent field types in source order and occupies one ordinary lazy runtime slot in the heap object. The constructor result type cannot contain free field `Id`s.
 

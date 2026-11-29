@@ -1503,7 +1503,10 @@ tcIfaceDataCons tycon_name tycon if_cons
             && all (`elem` names) result_fields
             && matching_users (filter (`notElem` result_names) univ_names)
           | otherwise
-          = not wrapper && null spec && matching_users (univ_names ++ ex_names)
+            -- Only a reordering wrapper is allowed.
+            -- See Note [Retained constructor field telescopes] in GHC.Core.DataCon.
+          = (not wrapper || user_names /= univ_names ++ ex_names)
+            && null spec && matching_users (univ_names ++ ex_names)
           where
             pairs = [(lhs, retained) | (lhs, rhs) <- spec
                                      , Just retained <- [fields_in_result rhs]]

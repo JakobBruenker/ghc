@@ -1435,7 +1435,9 @@ mkDataConWithTelescope source_order arg_binders name declared_infix prom_info
       | null eq_spec
       = not (anyFreeVarsOfType isId orig_res_ty)
         && valid_universals
-        && case rep of { NoDataConRep -> True; _ -> False }
+           -- Only a reordering wrapper is allowed.
+           -- See Note [Retained constructor field telescopes].
+        && case rep of { NoDataConRep -> True; _ -> binderVars user_tvbs /= univ_tvs ++ ex_tvs }
       | Just (parent, args) <- splitTyConApp_maybe orig_res_ty
       = parent == rep_tycon
         && validRetainedResultEqSpec univ_tvs [b | Just b <- arg_binders] eq_spec
@@ -2342,6 +2344,12 @@ GHC.Iface.Syntax. The ordinary constructor path keeps its existing laziness.
 
 The ordinary retained package has no wrapper. Its user quantifiers name
 the universal and existential type variables in order, with no duplicates.
+When the user quantifiers have another order, for example by first use in
+MkR :: foreach (v :: Nat) -> P e v -> P a v -> R a e
+the constructor gets a wrapper that reorders them, as an ordinary GADT
+constructor does; see Note [Data con wrappers and GADT syntax] in
+GHC.Types.Id.Make. The worker then quantifies in datatype order, which is
+the order that a case alternative uses to instantiate it.
 A retained result uses a wrapper and its own EqSpec, with no existential
 binders or class context. See Note [Retained constructor result equality].
 

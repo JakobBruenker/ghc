@@ -1,0 +1,22 @@
+{-# LANGUAGE DependentTypes #-}
+-- A retained constructor with reordered quantifiers, used from another module.
+module NativeRetainedFieldOrderProv where
+
+import Data.Kind (Type)
+
+data Nat = Z | S Nat
+
+toInt :: Nat -> Int
+toInt Z = 0
+toInt (S n) = 1 + toInt n
+
+type P :: Nat -> Nat -> Type
+data P x y where
+  MkP :: P x y
+
+type R :: Nat -> Nat -> Type
+data R a e where
+  MkR :: foreach (v :: Nat) -> P e v -> P a v -> R a e
+
+projR :: R a e -> Nat
+projR (MkR v _ _) = v

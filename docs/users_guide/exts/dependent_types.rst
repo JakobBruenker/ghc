@@ -265,7 +265,11 @@ its index is the local runtime variable, and an equation can bind it only with
 a variable or a wildcard. Retained GADT constructors support
 existential ``forall`` binders, class and equality constraints, and visible or
 invisible ``foreach`` fields (such as
-``MkT :: forall a -> foreach (n :: Nat) -> Vec a n -> T``). Unsigned aliases of
+``MkT :: forall a -> foreach (n :: Nat) -> Vec a n -> T``). The erased
+quantifiers of such a constructor name the datatype parameters in datatype
+order. When the fields mention the parameters in another order, write an
+explicit ``forall`` (such as
+``MkR :: forall a e. foreach (v :: Nat) -> P e v -> P a v -> R a e``). Unsigned aliases of
 retained functions require a complete signature and report ``GHC-83605``.
 
 Constructor equations can match one or more ``foreach`` columns, including

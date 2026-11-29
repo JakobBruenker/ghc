@@ -258,9 +258,13 @@ buildDataConWithTelescope late_count retained_binders fam_envs dc_bang_opts src_
                 = (ex_tvs, us)
               (dc_rep, impl_bangs, str_marks)
                 | null retained_binders || dataConHasRetainedResult data_con
+                  || retained_reorder
                 = initUs_ worker_us (mkDataConRep platform dc_bang_opts fam_envs wrap_name data_con)
                 | otherwise
                 = (NoDataConRep, map (const HsLazy) arg_tys, [])
+              -- A wrapper reorders the user quantifiers.
+              -- See Note [Retained constructor field telescopes] in GHC.Core.DataCon.
+              retained_reorder = binderVars user_tvbs /= univ_tvs ++ ex_tvs
 
         ; traceIf (text "buildDataCon 2" <+> ppr src_name)
         ; return data_con }

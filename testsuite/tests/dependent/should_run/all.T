@@ -386,3 +386,7 @@ test('NativeUnannotatedForeachUnderForall', normal, compile_and_run, [''])
 test('NativeForEachForallOrNothing', normal, compile_and_run, [''])
 test('NativeIntLiterals', normal, compile_and_run, [''])
 test('NativeSpecConstrTopIndex', [omit_ways(ghci_ways)], compile_and_run, ['-O2 -dcore-lint'])
+test('NativeRetainedFieldOrder', normal, compile_and_run, ['-dcore-lint'])
+test('NativeRetainedFieldOrderMod',
+     [omit_ways(ghci_ways), extra_files(['NativeRetainedFieldOrderProv.hs'])],
+     multimod_compile_and_run, ['NativeRetainedFieldOrderMod', '-O2 -dcore-lint'])
