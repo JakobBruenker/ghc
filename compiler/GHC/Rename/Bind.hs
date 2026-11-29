@@ -542,7 +542,7 @@ splitLocalTySynVb
 splitLocalTySynVb
   (VbSig (L loc (TypeSig ann [] [tc]
                   (HsWC _ (L _ (HsSig _ (HsOuterExplicit { hso_bndrs = tvbs }) rhs))))))
-  | isTcClsNameSpace (rdrNameSpace (unLoc tc))
+  | isTcClsNameSpace (rdrNameSpace (unLoc tc)) || isTvNameSpace (rdrNameSpace (unLoc tc))
   = let fixity = if isJust (asPattern ann) then Infix else Prefix
     in Left (loc, fixity, tc, tvbs, rhs)
 splitLocalTySynVb other = Right other
@@ -628,6 +628,18 @@ type synonym declarations inside term-level let and where binding groups:
 
 The parser accepts `type lhs = rhs` in `decls` and wraps each declaration as a
 tcClsName-headed TypeSig so ValBind and HsLocalBinds keep their existing layouts.
+
+Draft proposal #523 (PR 523, head f7861dfa72, section "let-binding types",
+items 2 and 3) also adds `decl -> 'type' tyvar '=' type`: a lower-case
+synonym that has no parameters and is not allowed at the top level. The
+proposal is not accepted and can change. mkLocalTySynonym accepts a bare type
+variable on the left-hand side only in a local block. The TypeSig then has a
+tvName head. The synonym name scopes over the group like an upper-case one.
+Thus a signature `x :: b -> b` in the same group refers to the synonym and
+does not quantify b implicitly. A top-level `type b = Int` keeps the parse
+error for a malformed head, and `type f a = ...` is still malformed in a local
+block.
+
 In rnLocalValBindsAndThen:
 
 1. Check that -XExtendedLet (implied by -XDependentTypes) is active.

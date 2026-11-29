@@ -760,6 +760,25 @@ splitHsTypeLet (first :| binds) body = case unLoc first of
       Nothing -> rhs
       Just (_, colon, kind, _) -> L (getLoc rhs) (HsKindSig colon rhs kind)
 
+{- Note [Upper-case type let binders]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Draft proposal #523 (PR 523, head f7861dfa72, section "let in types",
+item 1) has the grammar
+
+  tdecl -> simpletype '=' type
+        |  tyvar '=' type
+
+The proposal is not accepted and can change. A simpletype without parameters,
+for example `let F = Int in F -> F`, binds an upper-case synonym. The parser
+gives the binder the tcClsName name space and makes an ordinary HsTypeLetBind.
+Renaming and kind checking then use the rules for a lower-case binder.
+
+A simpletype with parameters, for example `let Pr a = (a, a) in Pr Int`, has
+the same text as a named product pattern (HsTypeLetProductBind). The parser
+keeps the product pattern meaning, so the draft's parameterised form is not
+available.
+-}
+
 {- Note [Ordered type let bindings]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The parser keeps the binding group, braces and separators for exact printing.

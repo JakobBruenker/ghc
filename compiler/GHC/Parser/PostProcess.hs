@@ -16,7 +16,7 @@ module GHC.Parser.PostProcess (
         mkRoleAnnotDecl,
         mkClassDecl,
         mkTyData, mkDataFamInst,
-        mkTySynonym, mkTyFamInstEqn,
+        mkTySynonym, mkLocalTySynonym, mkTyFamInstEqn,
         mkStandaloneKindSig,
         mkTyFamInst,
         mkFamDecl,
@@ -283,6 +283,24 @@ mkTySynonym loc lhs rhs antype aneq
                                  , tcdLName = tc, tcdTyVars = tyvars
                                  , tcdFixity = fixity
                                  , tcdRhs = rhs })) }
+
+-- | Build a type synonym in a term-level @let@ or @where@ block. A bare type
+-- variable on the left-hand side declares a lower-case local synonym. See
+-- Note [Local type synonyms in let and where] in GHC.Rename.Bind.
+mkLocalTySynonym :: SrcSpan
+                 -> LHsType GhcPs  -- LHS
+                 -> LHsType GhcPs  -- RHS
+                 -> EpToken "type"
+                 -> EpToken "="
+                 -> P (LTyClDecl GhcPs)
+mkLocalTySynonym loc (L _ (HsTyVar _ NotPromoted tv)) rhs antype aneq
+  | isRdrTyVar (unLoc tv)
+  = return (L (EpAnn (spanAsAnchor loc) noAnn emptyComments)
+              (SynDecl { tcdSExt = AnnSynDecl [] [] antype aneq
+                       , tcdLName = tv, tcdTyVars = HsQTvs noExtField []
+                       , tcdFixity = Prefix
+                       , tcdRhs = rhs }))
+mkLocalTySynonym loc lhs rhs antype aneq = mkTySynonym loc lhs rhs antype aneq
 
 mkStandaloneKindSig
   :: SrcSpan

@@ -1945,7 +1945,7 @@ decls   :: { Located (EpaLocation, [EpToken ";"], OrdList (LHsDecl GhcPs)) }
 
 decl_bind :: { LHsDecl GhcPs }
         : decl                  { $1 }
-        | 'type' type '=' ktype {% liftM mkTyClD (mkTySynonym (comb2 $1 $4) $2 $4 (epTok $1) (epTok $3)) }
+        | 'type' type '=' ktype {% liftM mkTyClD (mkLocalTySynonym (comb2 $1 $4) $2 $4 (epTok $1) (epTok $3)) }
 
 decllist :: { Located (AnnList,Located (OrdList (LHsDecl GhcPs))) }
         : '{'            decls '}'     { sLL $1 $> (AnnList (EpExplicitBraces (epTok $1) (epTok $3)) (sndOf3 $ unLoc $2)
@@ -2417,6 +2417,12 @@ typelet_bind :: { LocatedA HsTypeLetBind }
         | typelet_pair '=' ctype          {% do { checkTypeLetPairBinders (unLoc $1)
                                                ; amsA' (sLL $1 $> (HsTypeLetPairBind
                                                    (unLoc $1) (epTok $2) $3)) } }
+        -- See Note [Upper-case type let binders] in GHC.Hs.Type.
+        | qconid '=' ctype                {% do { unless (isUnqual (unLoc $1)) $
+                                                   addError $ mkPlainErrorMsgEnvelope (getLocA $1) $
+                                                     PsErrUnexpectedQualifiedConstructor (unLoc $1)
+                                               ; amsA' (sLL $1 $> (HsTypeLetBind Nothing
+                                                   (fmap (`setRdrNameSpace` tcClsName) $1) (epTok $2) $3)) } }
         | qconid typelet_fields '=' ctype
                                          {% do { checkTypeLetBinders (NE.toList $2)
                                                ; amsA' (sLL $1 $> (HsTypeLetProductBind

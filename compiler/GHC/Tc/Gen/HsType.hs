@@ -739,7 +739,8 @@ tcCheckExprSigType hs_ty kind = do
 
 -- | Test whether an 'LSig' encodes a local @type@ synonym from @-XExtendedLet@.
 isLocalTySynLSig :: LSig GhcRn -> Bool
-isLocalTySynLSig (L _ (TypeSig _ [] [L _ nm] _)) = isTcClsNameSpace (nameNameSpace nm)
+isLocalTySynLSig (L _ (TypeSig _ [] [L _ nm] _)) = isTcClsNameSpace ns || isTvNameSpace ns
+  where ns = nameNameSpace nm
 isLocalTySynLSig _ = False
 
 -- | Kind-check topologically sorted local @type@ synonyms from a @let@ or @where@

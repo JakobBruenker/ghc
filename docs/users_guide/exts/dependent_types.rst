@@ -50,6 +50,10 @@ Dependent types
     ``type`` synonyms inside term-level ``let`` and ``where`` blocks
     (`GHC Proposal #523`_).
 
+    This extension follows the current text of draft proposal #523
+    (pull request head ``f7861dfa72``). The proposal is not accepted and its
+    pull request is closed. Its design, and thus this extension, can change.
+
 GHC disables :extension:`DependentTypes` by default. Enabling
 :extension:`DependentTypes` turns on :ghc-flag:`-fwrite-source-equations` by
 default. Pass :ghc-flag:`-fno-write-source-equations` to disable
@@ -701,6 +705,17 @@ binders::
            VCons total _ -> total
       where
         type LocalVec b = Vec b (Succ n)
+
+A local synonym can also have a lower-case name if it has no parameters, as in
+``let type b = Int in (3 :: b)``. A signature in the same block that mentions
+``b`` refers to the synonym and does not quantify ``b``. A top-level
+``type b = Int`` is an error.
+
+A type-level ``let`` can bind an upper-case name without parameters, as in
+``f :: let F = Int in F -> F``. A binding with parameters, such as
+``let Pr a = ... in``, is a named product pattern, not a parameterised synonym.
+This is a difference from the draft proposal, which reads such a binding as a
+parameterised synonym.
 
 Type families under :extension:`DependentTypes` also support promoted primitive
 ``Char#`` literals (``'C# 'a'#`` under :extension:`MagicHash`), promoted unboxed
