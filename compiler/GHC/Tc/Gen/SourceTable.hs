@@ -566,6 +566,7 @@ unloadedSourceRuleHeads env = do
     loaded <- sizeModuleEnv . eps_PIT <$> getEps
     cached <- scs_unloaded_heads <$> readTcRef (tcg_source_check env)
     case cached of
+      -- Valid by the invariant in Note [Caching unloaded rule heads]
       Just (n, heads) | n == loaded, not (isInteractiveModule (tcg_mod env)) -> pure heads
       _ -> do
         heads <- liftIO $ visibleUnloadedSourceRuleHeads hsc False (tcg_mod env) (tcg_src env)
@@ -582,12 +583,18 @@ again each time it rewrites a source family application, also in the
 speculative solver calls of the pattern-match checker. On a test module with
 many proof matches, the repeated decoding took 22% of the compile time.
 
-The result depends only on the set of interfaces. During the type checking
-of one module, the home interfaces below it do not change, and the external
-package table only grows. Thus the number of loaded external interfaces
-identifies the set, and the cache in 'scs_unloaded_heads' is valid while
-that number is the same. An interactive module can see different home
-modules for each input, so it does not use the cache.
+The result depends only on the set of interfaces. The cache in
+'scs_unloaded_heads' relies on this invariant:
+
+* While one module is type checked, the home interfaces below it do not
+  change.
+* The external package table only grows; GHC never removes or replaces a
+  loaded interface.
+
+Thus the number of loaded external interfaces identifies the set, and the
+cached result is valid while that number is the same. In GHCi the home
+package table changes between inputs, so an interactive module does not use
+the cache.
 -}
 
 hasSourceMethodRule :: RuleEnv -> Id -> Bool

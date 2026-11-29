@@ -411,13 +411,14 @@ GHC.Driver.Main.Passes). Several passes select the mode with
 types and unfoldings, after every pass. Most programs have no private
 dictionary, so the scan almost always reads everything and finds nothing.
 
-The scoped dictionary mode only removes errors: each mode-sensitive check
-('lintScopedDictionaryMode') reports an error when the mode is off and skips
-that error when the mode is on. The other checks are the same in both modes.
-Thus a program that passes the ordinary mode also passes the scoped mode,
-with the same warnings.
+Invariant: the scoped dictionary mode only removes errors. Each
+mode-sensitive check ('lintScopedDictionaryMode') reports an error when the
+mode is off and skips that error when the mode is on. The other checks are
+the same in both modes. Thus an ordinary pass implies a scoped pass, with the
+same warnings, and it is sound to run the ordinary mode first. A new check
+that reads 'lintScopedDictionaryMode' must keep this invariant.
 
-'lintDetectedScopesPassResult' uses this property. It lints in the ordinary
+'lintDetectedScopesPassResult' uses this invariant. It lints in the ordinary
 mode first. It scans for private dictionaries only if that Lint reports an
 error, and it then lints again in the scoped mode. The result is the same as
 that of selecting the mode with the scan first. The scan runs on the program
@@ -2471,6 +2472,8 @@ lintNativeIndexFunction f
            Just domains -> return domains
            Nothing -> failWithL (text "Unsupported opaque runtime call head:" <+> ppr f) }
 
+-- | The scoped dictionary mode may only remove errors.
+-- See the invariant in Note [Deferred scoped dictionary Lint].
 lintScopedDictionaryMode :: LintM Bool
 lintScopedDictionaryMode = LintM $ \env errs ->
   fromBoxedLResult (Just (le_scoped_dictionaries env), errs)
