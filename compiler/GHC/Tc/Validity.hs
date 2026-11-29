@@ -3504,8 +3504,8 @@ checkFamInstRhs selectors lhs_tc lhs_tys rhs
       | otherwise = False
 
    -- See Note [Termination of a forwarding type lambda].
-   forwards_lambda _ tc _
-      | Just _ <- closedFamilyScope_maybe lhs_tc
+   forwards_lambda _ tc tys
+      | isJust (closedFamilyScope_maybe lhs_tc) || tyConArity tc > length tys
       , Just ax <- closedFamilyTyConCoAxiom_maybe lhs_tc
       , [branch] <- fromBranches (coAxiomBranches ax)
       , all isTyVarTy (coAxBranchLHS branch)
@@ -3667,6 +3667,20 @@ definition refers back to the lambda family, and no reachable branch
 applies a higher-order callback variable with AppTy. Reject open
 families, abstract placeholder families, higher-order Apply helpers, and
 mutual return edges through surrounding type synonyms.
+
+A user-written family gets the same permission only when the call is
+unsaturated. Proposal #242 (section "Arity") defines a nullary family of
+arrow kind with one equation whose right-hand side is a family:
+
+  type family Bar :: Type %U -> Type where
+    Bar = Foo
+
+The LHS has size 0, so no call is strictly smaller. Without this rule,
+every such family needs UndecidableInstances. Only unsaturated families
+can make this form, so the rule does not change a program that compiles
+without UnsaturatedTypeFamilies; there, 'F a = G a' still needs
+UndecidableInstances. The reachability check still rejects a loop such as
+'Bar = Back' with 'Back a = Bar a'.
 -}
 
 {- Note [Termination of lifted sum payloads]
