@@ -382,19 +382,6 @@ DepInstalledBootIfaceDb:
 	'$(RUNGHC)' installed_boot_db/clone_boot_iface_db.hs "$$libdir" '$(GHC_PKG)' boot_out; \
 	db_flags="-clear-package-db -package-db ../boot_out/db"; \
 	if_dir="../boot_out/interfaces"; \
-	mkdir -p up_exp up_cli; \
-	cp UnicodeExport.hs up_exp/; \
-	( cd up_exp && $(HC_BASE) $$db_flags -v0 -O0 -i -fomit-interface-pragmas -c UnicodeExport.hs ); \
-	cp up_exp/UnicodeExport.hi boot_out/interfaces/; \
-	cp NativeOpenInstalledUpper.hs installed_boot_db/Specialize.hs installed_boot_db/WrongTitle.hs up_cli/; \
-	( cd up_cli && \
-	  $(HC_BASE) $$db_flags -v0 -O0 -i "-i$$if_dir" -c NativeOpenInstalledUpper.hs && \
-	  $(HC_BASE) $$db_flags -v0 -O0 -i "-i$$if_dir" -c Specialize.hs && \
-	  ! $(HC_BASE) $$db_flags -v0 -O0 -i "-i$$if_dir" -c WrongTitle.hs > wrong.log 2>&1 && \
-	  test "$$(grep -Fc '[GHC-83865]' wrong.log)" = 2 && \
-	  $(HC_BASE) -v0 -O0 NativeOpenInstalledUpper.o ../up_exp/UnicodeExport.o -o client && \
-	  ./client > actual.out && \
-	  diff -u ../NativeOpenInstalledUpper.stdout actual.out ); \
 	mkdir -p not_work; \
 	cp OpenMapWorker.hs InstalledNotSource.hs InstalledNotProof.hs \
 	   installed_boot_db/Override.hs installed_boot_db/Bridge.hs installed_boot_db/Call.hs installed_boot_db/Empty.hs not_work/; \

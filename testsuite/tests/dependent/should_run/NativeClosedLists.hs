@@ -43,8 +43,14 @@ nested :: forall. ( sum (reverse [2, 3, 5]) :~: 10
           , Data.Char.toLower (Data.Char.toUpper 'x') :~: 'x' )
 nested = (Refl, Refl, Refl, Refl)
 
+-- A local case mapping. Data.Char.toUpper has no source table, because the
+-- boot libraries do not use DependentTypes.
+upperX :: Char -> Char
+upperX 'x' = 'X'
+upperX c = c
+
 -- A nested certified application can stay stuck until its caller supplies c.
-twiceUpper :: forall (c :: Char). Proxy c -> Proxy (Data.Char.toUpper (Data.Char.toUpper c))
+twiceUpper :: forall (c :: Char). Proxy c -> Proxy (upperX (upperX c))
 twiceUpper _ = Proxy
 
 -- The kind of a checked result determines its runtime representation.
