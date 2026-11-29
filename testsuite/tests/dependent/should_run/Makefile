@@ -9,7 +9,7 @@ DEPENDENT_OBS_EQ_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-
 
 .PHONY: DepRecompHomeRules DepRecompSourceUpgrade DepRecompClosedEval \
         DepIfaceBinaryMutate DepInstalledBootIfaceDb DepPackageFacadeDb \
-        DepPluginsPackageDb
+        DepPluginsPackageDb DepObsEqPackageDb
 
 # 1. Home-rule interface-hash invalidation, scoped dictionary Core reload,
 #    and type-lambda hidden family / record-selector recompilation.
@@ -424,7 +424,7 @@ DepPackageFacadeDb:
 	  ! $(HC_BASE) $$cflags -fforce-recomp -c FacadeHidden.hs > hidden.log 2>&1 && \
 	  grep -Fq 'GHC-87110' hidden.log )
 
-# 7. Shared plugin package DB exercising general GHC plugins and dependent-obs-eq.
+# 7. Plugin package DB exercising general GHC plugins.
 #    The recipe builds dependent-base once into plug_db as a hidden package.
 #    Only the compiles that use -package dependent-base see it. The four matrix
 #    plugins run on that build, so they also see the dependent-base modules.
@@ -435,7 +435,7 @@ DepPluginsPackageDb:
 	ar_cmd="$$('$(TEST_HC)' --info | sed -n 's/^ ,("ar command","\(.*\)")$$/\1/p')"; \
 	'$(RUNGHC)' plugins_package_db/clone_plugin_pkg_db.hs '$(TEST_HC)' "$$libdir" '$(GHC_PKG)' plug_db; \
 	pflags="-v0 -clear-package-db -package-db plug_db"; \
-	mkdir -p api_o2 gen_lib obs_lib base_lib; \
+	mkdir -p api_o2 gen_lib base_lib; \
 	$(HC_BASE) $$pflags -O2 -dynamic -package ghc NativePluginsGeneral.hs -outputdir api_o2 -o api_o2/api-check; \
 	./api_o2/api-check; \
 	g_unit="test-general-plugins-0.1"; \
@@ -446,21 +446,11 @@ DepPluginsPackageDb:
 	$(HC_BASE) $$pflags -shared -dynamic -no-hs-main -package ghc "-optl-Wl,-soname,$$g_so" gen_lib/*.dyn_o -o "gen_lib/$$g_so" 2>/dev/null; \
 	base_id="$$('$(GHC_PKG)' --package-db plug_db field base id --simple-output | head -n1)"; \
 	ghc_id="$$('$(GHC_PKG)' --package-db plug_db field ghc id --simple-output | head -n1)"; \
-	cont_id="$$('$(GHC_PKG)' --package-db plug_db field containers id --simple-output | head -n1)"; \
-	time_id="$$('$(GHC_PKG)' --package-db plug_db field time id --simple-output | head -n1)"; \
 	exp_id="$$('$(GHC_PKG)' --package-db plug_db field ghc-experimental id --simple-output | head -n1)"; \
 	int_id="$$('$(GHC_PKG)' --package-db plug_db field ghc-internal id --simple-output | head -n1)"; \
 	printf 'name: test-general-plugins\nversion: 0.1\nid: %s\nkey: %s\nexposed: True\nexposed-modules: TestTcPlugin TestSourcePlugin TestHoleFitPlugin TestCoreInspectPlugin TestCoreMutatePlugin TestLatePlugin\nimport-dirs: "%s/gen_lib"\nlibrary-dirs: "%s/gen_lib"\ndynamic-library-dirs: "%s/gen_lib"\nhs-libraries: HS%s\ndepends: %s %s\n' \
 	  "$$g_unit" "$$g_unit" "$$PWD" "$$PWD" "$$PWD" "$$g_unit" "$$base_id" "$$ghc_id" | '$(GHC_PKG)' --package-db plug_db register - >/dev/null; \
-	o_unit="dependent-obs-eq-0.1.0.0"; \
-	o_so="libHS$${o_unit}-ghc$${ghc_ver}.so"; \
-	o_mods="$(DEPENDENT_OBS_EQ_DIR)/src/Dependent/ObsEq.hs $(DEPENDENT_OBS_EQ_DIR)/src/Dependent/Plugin/ObsEq.hs"; \
-	$(HC_BASE) $$pflags -O0 -XGHC2024 -dynamic-too --make -this-unit-id "$$o_unit" -package base -package containers -package ghc -package time -i"$(DEPENDENT_OBS_EQ_DIR)/src" -odir obs_lib -hidir obs_lib $$o_mods; \
-	"$$ar_cmd" rcs "obs_lib/libHS$${o_unit}.a" $$(find obs_lib -name '*.o' | sort); \
-	$(HC_BASE) $$pflags -shared -dynamic -no-hs-main -package base -package containers -package ghc -package time "-optl-Wl,-soname,$$o_so" $$(find obs_lib -name '*.dyn_o' | sort) -o "obs_lib/$$o_so" 2>/dev/null; \
-	printf 'name: dependent-obs-eq\nversion: 0.2.0.0\nid: %s\nkey: %s\nexposed: True\nexposed-modules: Dependent.ObsEq Dependent.Plugin.ObsEq\nhidden-modules: Dependent.ObsEq.Domain Dependent.ObsEq.Internal Dependent.Plugin.ObsEq.Rewrite\nimport-dirs: "%s/obs_lib"\nlibrary-dirs: "%s/obs_lib"\ndynamic-library-dirs: "%s/obs_lib"\nhs-libraries: HS%s\ndepends: %s %s %s %s\n' \
-	  "$$o_unit" "$$o_unit" "$$PWD" "$$PWD" "$$PWD" "$$o_unit" "$$base_id" "$$cont_id" "$$ghc_id" "$$time_id" | '$(GHC_PKG)' --package-db plug_db register - >/dev/null; \
-	export LD_LIBRARY_PATH="$$PWD/gen_lib:$$PWD/obs_lib:$$PWD/base_lib$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}"; \
+	export LD_LIBRARY_PATH="$$PWD/gen_lib:$$PWD/base_lib$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}"; \
 	b_unit="dependent-base-0.1.0.0"; \
 	b_so="libHS$${b_unit}-ghc$${ghc_ver}.so"; \
 	b_mods="$(DEPENDENT_BASE_DIR)/src/Data/Nat/Dependent.hs $(DEPENDENT_BASE_DIR)/src/Data/Nat/Dependent/Properties.hs"; \
@@ -495,7 +485,30 @@ DepPluginsPackageDb:
 	! $(HC_BASE) $$pflags --make -O0 -dynamic -package test-general-plugins -fplugin=TestCoreMutatePlugin -i -ineg_m2 -odir neg_m2/b -hidir neg_m2/b neg_m2/MutatedClient.hs > neg_m2/out.log 2>&1; \
 	grep -Eq '\[GHC-(70565|68947)\]' neg_m2/out.log; \
 	! $(HC_BASE) $$pflags -O0 -dynamic -c -package test-general-plugins -fplugin=TestLatePlugin -odir neg_late -hidir neg_late plugins_package_db/NativeLate.hs > neg_late/out.log 2>&1; \
-	grep -Fq 'Native dependent Core cannot enter late plugins' neg_late/out.log; \
+	grep -Fq 'Native dependent Core cannot enter late plugins' neg_late/out.log
+
+# 8. Plugin package DB exercising the dependent-obs-eq plugin.
+DepObsEqPackageDb:
+	@set -euo pipefail; \
+	libdir="$$('$(TEST_HC)' --print-libdir)"; \
+	ghc_ver="$$('$(TEST_HC)' --numeric-version)"; \
+	ar_cmd="$$('$(TEST_HC)' --info | sed -n 's/^ ,("ar command","\(.*\)")$$/\1/p')"; \
+	'$(RUNGHC)' plugins_package_db/clone_plugin_pkg_db.hs '$(TEST_HC)' "$$libdir" '$(GHC_PKG)' plug_db; \
+	pflags="-v0 -clear-package-db -package-db plug_db"; \
+	mkdir -p obs_lib; \
+	base_id="$$('$(GHC_PKG)' --package-db plug_db field base id --simple-output | head -n1)"; \
+	ghc_id="$$('$(GHC_PKG)' --package-db plug_db field ghc id --simple-output | head -n1)"; \
+	cont_id="$$('$(GHC_PKG)' --package-db plug_db field containers id --simple-output | head -n1)"; \
+	time_id="$$('$(GHC_PKG)' --package-db plug_db field time id --simple-output | head -n1)"; \
+	o_unit="dependent-obs-eq-0.1.0.0"; \
+	o_so="libHS$${o_unit}-ghc$${ghc_ver}.so"; \
+	o_mods="$(DEPENDENT_OBS_EQ_DIR)/src/Dependent/ObsEq.hs $(DEPENDENT_OBS_EQ_DIR)/src/Dependent/Plugin/ObsEq.hs"; \
+	$(HC_BASE) $$pflags -O0 -XGHC2024 -dynamic-too --make -this-unit-id "$$o_unit" -package base -package containers -package ghc -package time -i"$(DEPENDENT_OBS_EQ_DIR)/src" -odir obs_lib -hidir obs_lib $$o_mods; \
+	"$$ar_cmd" rcs "obs_lib/libHS$${o_unit}.a" $$(find obs_lib -name '*.o' | sort); \
+	$(HC_BASE) $$pflags -shared -dynamic -no-hs-main -package base -package containers -package ghc -package time "-optl-Wl,-soname,$$o_so" $$(find obs_lib -name '*.dyn_o' | sort) -o "obs_lib/$$o_so" 2>/dev/null; \
+	printf 'name: dependent-obs-eq\nversion: 0.2.0.0\nid: %s\nkey: %s\nexposed: True\nexposed-modules: Dependent.ObsEq Dependent.Plugin.ObsEq\nhidden-modules: Dependent.ObsEq.Domain Dependent.ObsEq.Internal Dependent.Plugin.ObsEq.Rewrite\nimport-dirs: "%s/obs_lib"\nlibrary-dirs: "%s/obs_lib"\ndynamic-library-dirs: "%s/obs_lib"\nhs-libraries: HS%s\ndepends: %s %s %s %s\n' \
+	  "$$o_unit" "$$o_unit" "$$PWD" "$$PWD" "$$PWD" "$$o_unit" "$$base_id" "$$cont_id" "$$ghc_id" "$$time_id" | '$(GHC_PKG)' --package-db plug_db register - >/dev/null; \
+	export LD_LIBRARY_PATH="$$PWD/obs_lib$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}"; \
 	mkdir -p obs_prov obs_pos0 obs_pos2 obs_pkg obs_neg obs_ass; \
 	cp plugins_package_db/ObsProvider.hs obs_prov/; \
 	$(HC_BASE) $$pflags -O2 -package base -XGHC2024 -c obs_prov/ObsProvider.hs -o obs_prov/ObsProvider.o -ohi obs_prov/ObsProvider.hi; \

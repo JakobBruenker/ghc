@@ -291,8 +291,13 @@ test('DepPackageFacadeDb',
 
 test('DepPluginsPackageDb',
      [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
-      extra_files(['plugins_package_db', 'NativePluginsGeneral.hs', 'NativeObsEqPlugin.hs'])],
+      extra_files(['plugins_package_db', 'NativePluginsGeneral.hs'])],
      makefile_test, ['DepPluginsPackageDb'])
+
+test('DepObsEqPackageDb',
+     [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['plugins_package_db', 'NativeObsEqPlugin.hs'])],
+     makefile_test, ['DepObsEqPackageDb'])
 test('PromotedConCallbackTypeApp', normal, compile_and_run, [''])
 test('NativeSynonymRetainedArg', normal, compile_and_run, [''])
 test('NativeOptInRuntimeRepDisplay', normal, ghci_script, ['NativeOptInRuntimeRepDisplay.script'])
