@@ -1,0 +1,14 @@
+NativeNewtypeNestedRetained.hs:23:10: error: [GHC-83605]
+    • The retained argument currently requires a bare variable pattern or a wildcard.
+    • In the pattern: MkBox (MkPair (MkWrap (Succ _)) _) _
+      In an equation for ‘g’:
+          g (MkBox (MkPair (MkWrap (Succ _)) _) _) = 1
+
+NativeNewtypeNestedRetained.hs:27:18: error: [GHC-83605]
+    • GHC cannot use this expression as a retained index.
+      Build the index from local variables, supported constructors, and fully applied functions with checked equations.
+      An immediate application of a supported lambda is also allowed.
+    • In the expression: f (MkPair (MkWrap (Succ Zero)) Zero) Proxy
+      In an equation for ‘constructed’:
+          constructed = f (MkPair (MkWrap (Succ Zero)) Zero) Proxy
+

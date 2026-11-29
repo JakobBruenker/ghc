@@ -2549,7 +2549,8 @@ nativeIndexType structural_fields = go []
       , Just previous <- lookup tc path
       = eqTypes args previous
       | TyConApp tc args <- coreFullView ty
-      , isVanillaAlgTyCon tc, isLiftedDataOrNewTyCon tc
+      -- See Note [No newtype domains for retained binders] in GHC.Core.
+      , isVanillaAlgTyCon tc, isLiftedDataOrNewTyCon tc, not (isNewTyCon tc)
       , tyConArity tc == length args
       , tcIsLiftedTypeKind (typeKind ty)
       , null (tyConStupidTheta tc)
@@ -2606,7 +2607,7 @@ nativeIndexType structural_fields = go []
       , univs `equalLength` args
       , all (tcIsLiftedTypeKind . tyVarKind) univs
       , null (dataConStupidTheta con)
-      , isNewTyCon (dataConTyCon con) || isNothing (dataConWrapId_maybe con)
+      , isNothing (dataConWrapId_maybe con)
       , substTyWith univs args res `eqType` domain
       , orig_args `equalLength` rep_args
       , and (zipWith same_field (instantiate orig_args) (instantiate rep_args))

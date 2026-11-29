@@ -3914,7 +3914,12 @@ The implementation cannot transport such an index:
 * A call f (MkWrap (Succ Zero)) Proxy in another module fails in CorePrep
   at -O0.
 
+* A newtype nested in a data domain, as in data Pair = MkPair Wrap Nat,
+  made a match through the field fail Core Lint.
+
 So reject the domain where the constructor or the signature is written.
+nativeIndexType does not count a newtype as a structural index domain, so
+a data type with a newtype field is not a structural index either.
 The interface reader uses the same field predicate. The User's Guide lists
 newtype foreach domains as unsupported. GHC Proposal #378 does not require
 newtype indices, so this is a restriction of the implementation. In a
