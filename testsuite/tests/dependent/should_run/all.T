@@ -241,6 +241,7 @@ test('NativeLocalOpenRun', [req_interp, req_rts_linker, only_ways(['normal']), e
 test('NativeOpenInstalledMapRun', [omit_ways(ghci_ways), extra_files(['PreludeMapSource.hs', 'PreludeMapProof.hs', 'PreludeFilterSource.hs', 'PreludeFilterProof.hs', 'PreludeFilterLengthProof.hs', 'PreludeFilterRuntime.hs', 'PreludeFilterDecider.hs', 'PreludeFilterAppendProof.hs', 'PreludeFilterAppendRuntime.hs', 'PreludeAppendLengthSource.hs', 'PreludeMapLengthSize.hs', 'PreludeMapLengthSource.hs', 'PreludeMapLengthProof.hs', 'NativeRetainedSourceOperand.hs'])], multimod_compile_and_run, ['NativeOpenInstalledMapRun', '-O1'])
 test('NativeIndexedGadtFieldsRun', extra_files(['PackedVecLibrary.hs', 'NativeIndexedGadtFieldsProvider.hs', 'NativeNonuniformGadtFieldsProvider.hs', 'NativeIndexedGadtFields.hs']), multimod_compile_and_run, ['NativeIndexedGadtFields', ''])
 test('NativeSameModuleClosedEvalRun', [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['NativeSameModuleClosedEval.hs'])], multimod_compile_and_run, ['NativeSameModuleClosedEval', config.ghc_th_way_flags])
+test('NativeVarOnlyLargeElim', normal, compile_and_run, [''])
 
 # Group (c): Stateful multi-step recompilation, binary interface mutation, and package DB targets
 test('DepRecompHomeRules',

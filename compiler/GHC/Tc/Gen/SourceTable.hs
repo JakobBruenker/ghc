@@ -4015,7 +4015,8 @@ data EmbSpec = EmbSpec Id Int Int [TyVar] [TcEvBinds] [EmbClause] [Type] [Id]
 
 readEmbSpec :: HsBind GhcTc -> Maybe EmbSpec
 readEmbSpec binding = do
-    (fun, mono, body_tvs, evidence, matches) <- sourceMatches binding
+    (fun, mono, body_tvs, evidence, raw_matches) <- sourceMatches binding
+    let matches = peelLeadingLams raw_matches
     guard (not (null matches))
     guard (has_type_codomain False (varType fun))
     arity <- case matches of
@@ -4030,8 +4031,39 @@ readEmbSpec binding = do
               call_ids = concatMap (rhs_callees . clause_rhs) clauses
           EmbSpec fun arity col_idx body_tvs (evidence ++ concat evs) clauses emb_tys call_ids
             <$ guard (any (not . is_absurd . clause_rhs) clauses)
-    foldr (<|>) Nothing [tryCol i | i <- [0 .. arity - 1]]
+        tryVarOnly = case matches of
+          [L loc (Match { m_pats = L _ (p0 : ps)
+                        , m_grhss = GRHSs _ (L _ (GRHS _ [] (L _ rhs)) :| []) (L _ (EmptyLocalBinds _)) })]
+            | length (p0 : ps) == arity -> do
+                b0 <- plainBinder p0
+                carried <- traverse plainBinder ps
+                let local_scope = mkUniqSet (catMaybes (b0 : carried))
+                emb_rhs <- parseEmbRhs mono fun body_tvs local_scope rhs
+                let clause = EmbClause (locA loc) (EmbPatVar b0) carried emb_rhs
+                EmbSpec fun arity 0 body_tvs evidence [clause] (rhs_tys emb_rhs) (rhs_callees emb_rhs)
+                  <$ guard (not (is_absurd emb_rhs))
+          _ -> Nothing
+    foldr (<|>) tryVarOnly [tryCol i | i <- [0 .. arity - 1]]
   where
+    stripLamWrap (HsPar _ (L _ e))           = stripLamWrap e
+    stripLamWrap (XExpr (WrapExpr WpHole e)) = stripLamWrap e
+    stripLamWrap e                           = e
+
+    -- Peel leading lambda binders (`f = \x -> ...`, `f x = \y -> ...`) and
+    -- top-level `\case` / `\cases` into ordinary match clauses.
+    peelLeadingLams [L loc m@Match{ m_pats = L ploc pats
+                                  , m_grhss = GRHSs _ (L _ (GRHS _ [] (L _ rhs)) :| []) (L lb (EmptyLocalBinds lbe)) }] =
+      case stripLamWrap rhs of
+        HsLam _ LamSingle MG{ mg_alts = L _ [L _ Match{ m_pats = L _ lps
+                                                      , m_grhss = GRHSs ext' (L gloc' (GRHS gext' [] rhs') :| []) (L _ (EmptyLocalBinds _)) }] } ->
+          peelLeadingLams
+            [L loc m{ m_pats = L ploc (pats ++ lps)
+                    , m_grhss = GRHSs ext' (L gloc' (GRHS gext' [] rhs') :| []) (L lb (EmptyLocalBinds lbe)) }]
+        HsLam _ LamCase MG{ mg_alts = L _ lam_alts } | null pats -> lam_alts
+        HsLam _ LamCases MG{ mg_alts = L _ lam_alts } | null pats -> lam_alts
+        _ -> [L loc m]
+    peelLeadingLams ms = ms
+
     has_type_codomain seen ty = case splitForAllTyCoVar_maybe ty of
       Just (_, _, inner) -> has_type_codomain seen inner
       Nothing -> case caseArrow ty of
@@ -4049,7 +4081,11 @@ readEmbSpec binding = do
     rhs_callees _                     = []
 
     unParen (L _ (ParPat _ p)) = unParen p; unParen (L _ p) = p
-    plainBinder p = case unParen p of { VarPat _ (L _ v) -> Just (Just v); WildPat _ -> Just Nothing; _ -> Nothing }
+    plainBinder p = case unParen p of
+      VarPat _ (L _ v) -> Just (Just v)
+      WildPat _        -> Just Nothing
+      SigPat _ inner _ -> plainBinder inner
+      _                -> Nothing
 
     readEmbPat :: LPat GhcTc -> Maybe ([TcEvBinds], EmbPat)
     readEmbPat lp = case unParen lp of
@@ -4248,26 +4284,33 @@ certifyEmbSpec strict final_exports env lookup_callee emb_callees (EmbSpec fun a
       (before, arg_ty, after) <- splitCaseOperand col_idx doms
       let carried = before ++ after
           res_kind = toKindMatchableArrows raw_res_ty
+          is_var_only = case clauses of { [EmbClause _ EmbPatVar{} _ _] -> True; _ -> False }
       guard (all (embCarried tvs) carried)
       guard (isLargeElimResultKind raw_res_ty && (null carried || not strict))
       let lhs_fvs = concatMap tyCoVarsOfTypeList (arg_ty : carried); inst_body = substTyWith tvs (mkTyVarTys body_tvs)
-      (tc, inst_args) <- case tvs of
-        [] | Just (tc, ps) <- ordinaryDataType arg_ty -> pure (tc, ps)
-           | not strict, Just (tc, as) <- caseDatatype arg_ty, polySourceType [] arg_ty -> pure (tc, as)
-           | otherwise -> Nothing
-        _  | Just (tc, []) <- ordinaryDataType arg_ty -> (tc, []) <$ guard (not strict && all (`elem` lhs_fvs) tvs)
-           | otherwise -> do
-               (tc, args) <- caseDatatype arg_ty
-               params <- traverse getTyVar_maybe args
-               guard (equalLength params (nubBy (==) params) && all (`elem` tvs) params && all (`elem` lhs_fvs) tvs)
-               unless (tc == listTyCon) $ do
-                 guard (not strict && null (tyConStupidTheta tc) && strictlyPositiveTyCon tc)
-                 forM_ (tyConDataCons tc) $ \con -> do
-                   guard (isVanillaDataCon con && dataConUserTyVars con == dataConUnivTyVars con)
-                   openDataConFieldTypes con args >>= guard . all (caseKind args)
-               pure (tc, map inst_body args)
-      let inst_dom = mkTyConApp tc inst_args
-          has_nested = any (\(EmbClause _ p _ _) -> case p of { EmbPatCon _ _ subs -> any (\case EmbPatCon{} -> True; _ -> False) subs; _ -> False }) clauses
+      (inst_dom, inst_args) <-
+        if is_var_only
+          then do
+            guard (not strict && embCarried tvs arg_ty && all (`elem` lhs_fvs) tvs)
+            pure (inst_body arg_ty, [])
+          else do
+            (tc, iargs) <- case tvs of
+              [] | Just (tc, ps) <- ordinaryDataType arg_ty -> pure (tc, ps)
+                 | not strict, Just (tc, as) <- caseDatatype arg_ty, polySourceType [] arg_ty -> pure (tc, as)
+                 | otherwise -> Nothing
+              _  | Just (tc, []) <- ordinaryDataType arg_ty -> (tc, []) <$ guard (not strict && all (`elem` lhs_fvs) tvs)
+                 | otherwise -> do
+                     (tc, args) <- caseDatatype arg_ty
+                     params <- traverse getTyVar_maybe args
+                     guard (equalLength params (nubBy (==) params) && all (`elem` tvs) params && all (`elem` lhs_fvs) tvs)
+                     unless (tc == listTyCon) $ do
+                       guard (not strict && null (tyConStupidTheta tc) && strictlyPositiveTyCon tc)
+                       forM_ (tyConDataCons tc) $ \con -> do
+                         guard (isVanillaDataCon con && dataConUserTyVars con == dataConUnivTyVars con)
+                         openDataConFieldTypes con args >>= guard . all (caseKind args)
+                     pure (tc, map inst_body args)
+            pure (mkTyConApp tc iargs, iargs)
+      let has_nested = any (\(EmbClause _ p _ _) -> case p of { EmbPatCon _ _ subs -> any (\case EmbPatCon{} -> True; _ -> False) subs; _ -> False }) clauses
       guard (not strict || not has_nested)
       guard (checkExhaustiveDisjointEmbMatrix [inst_dom] [[p] | EmbClause _ p _ _ <- clauses])
       pure (tv_flags, inst_args, inst_dom, map inst_body carried, res_kind, resolved)
@@ -4394,6 +4437,7 @@ certifyEmbSpec strict final_exports env lookup_callee emb_callees (EmbSpec fun a
                 listToMaybe [rt | (c, rt) <- resolved_callees, idName c == idName cid] <|>
                 (sourceTableOccurrence env cid >>= sourceTableId_maybe)
               check_self_args mapped = do
+                guard (case c_pat of { EmbPatCon{} -> True; _ -> False })
                 let fam_arity = length fam_args + 1 + length carried_scope
                 guard (length mapped >= fam_arity)
                 let (self_mapped, extra_args) = splitAt fam_arity mapped
