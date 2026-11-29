@@ -318,6 +318,7 @@ DepIfaceBinaryMutate:
 	./gf_leg/mutate "$$libdir" gf_leg/NativeNonuniformGadtFieldsProvider.hi gf_read/NativeNonuniformGadtFieldsProvider.hi; \
 	( cd gf_read && ! $(HC_BASE) -v0 -O2 -i -i. -fforce-recomp -c LegacyReader.hs > dup.log 2>&1 && grep -Fq 'Missing or unsupported constructor proof in interface alternative: Next' dup.log ); \
 	cp PackedVecLibrary.hs iface_binary_mutate/StepSource.hs iface_binary_mutate/NestedProvider.hs iface_binary_mutate/WarmClientMethod.hs iface_binary_mutate/WarmClientStep.hs gf_warm/; \
+	cp gf_prov/PackedVecLibrary.hi gf_prov/PackedVecLibrary.o gf_warm/; \
 	cp iface_binary_mutate/WarmRules1.hs gf_warm/WarmRules.hs; \
 	( cd gf_warm && \
 	  $(HC_BASE) -v1 -O2 --make -no-link WarmClientMethod.hs WarmClientStep.hs > init.log 2>&1 && \
