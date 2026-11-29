@@ -3130,16 +3130,34 @@ compileDepClauseCols mg_ann mk_join ((v, can_alias) : vs) cur_rows has_outer_fb
       | Just _ <- (cast thing :: Maybe Type)    = []
       | otherwise = concat (gmapQ collect_local_binders thing)
 
-    build_group child_fb (_, (cname, subs1, rest1, rhs1, rh1) :| more)
+    build_group child_fb (_, (cname1, subs1, rest1, rhs1, rh1) :| more)
       | null more && all isRetainedVarPat subs1 && null (concatMap collectPatAsNames subs1)
       = do { (plug_b, uses_b) <- compileDepClauseCols mg_ann mk_join vs [((rest1, rhs1), rh1)] child_fb
-           ; pure (mkSimpleMatch CaseAlt (noLocA [noLocA (ConPat noExtField cname (PrefixCon noExtField (map strip_outer_as subs1)))]) . plug_b, uses_b) }
+           ; pure (con_alt cname (L (con_pat_loc cname) (ConPat noExtField cname (PrefixCon noExtField (map strip_outer_as subs1)))) . plug_b, uses_b) }
       | otherwise
       = do { sub_specs <- liftMaybeT $ zipWithM chooseSubColName [1 .. length subs1] (transpose (subs1 : [s | (_, s, _, _, _) <- more]))
            ; let all_r = ((subs1 ++ rest1, rhs1), rh1) : [((s ++ r, e), rh) | (_, s, r, e, rh) <- more]
            ; (plug_b, uses_b) <- compileDepClauseCols mg_ann mk_join (sub_specs ++ vs) all_r child_fb
-           ; let cpat = noLocA (ConPat noExtField cname (PrefixCon noExtField (map (nlVarPat . fst) sub_specs)))
-           ; pure (mkSimpleMatch CaseAlt (noLocA [cpat]) . plug_b, uses_b) }
+           ; let cpat = L (con_pat_loc cname) (ConPat noExtField cname (PrefixCon noExtField (map (nlVarPat . fst) sub_specs)))
+           ; pure (con_alt cname cpat . plug_b, uses_b) }
+      where
+        -- Use the constructor that the user wrote in a row of this group,
+        -- if there is one. The first row can be a copy of a variable row.
+        cname = fromMaybe cname1
+          (find (isGoodSrcSpan . getLocA) (cname1 : [c | (c, _, _, _, _) <- more]))
+
+    -- A constructor that only column specialization added has no source
+    -- span. Mark its alternative and pattern as generated, so that GHC
+    -- reports no inaccessible code for them. A constructor that the user
+    -- wrote keeps its span and its warnings.
+    con_pat_loc cname
+      | isGoodSrcSpan (getLocA cname) = l2l (getLoc cname)
+      | otherwise                     = noAnnSrcSpan generatedSrcSpan
+
+    con_alt cname cpat rhs
+      | isGoodSrcSpan (getLocA cname) = mkSimpleMatch CaseAlt (noLocA [cpat]) rhs
+      | otherwise = L (noAnnSrcSpan generatedSrcSpan)
+                      (unLoc (mkSimpleMatch CaseAlt (noLocA [cpat]) rhs))
 
     pats_exhaust ps = do
       cls <- mapM tcLookupConLike [ unLoc cname | p <- ps

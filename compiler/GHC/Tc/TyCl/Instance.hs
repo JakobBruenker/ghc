@@ -2443,6 +2443,13 @@ Instead, we take the following approach:
    report inaccessible code to the user, on an Implication-by-Implication
    basis. If the ic_warn_inaccessible field of the Implication is False, then
    we don't bother reporting it. That's it!
+
+mkGivenErrorReporter in GHC.Tc.Errors applies this to every enclosing
+pattern-match Implication with given equalities: if one of them is generated
+code, GHC does not report. User code that GHC copies under a generated match
+can be unreachable for the same reason as the derived code above. The
+alternatives that compileDepClauseCols in GHC.Tc.Gen.Match adds for column
+specialization are an example.
 -}
 
 ------------------------

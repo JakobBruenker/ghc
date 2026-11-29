@@ -1242,7 +1242,8 @@ mkGivenErrorReporter :: Reporter
 -- See Note [Given errors]
 mkGivenErrorReporter ctxt items@(item:|_)
   | (innermost_implic : _) <- enclosing_implics
-  , any has_gadt_match enclosing_implics
+  , gadt_implics@(_ : _) <- filter has_gadt_match enclosing_implics
+  , all ic_warn_inaccessible gadt_implics
   = do { (ctxt, relevant_binds, item) <- relevantBindings True ctxt item
        ; let loc'  = setCtLocEnv (ei_loc item) (ic_env innermost_implic)
              item' = item { ei_loc = loc' }
@@ -1266,13 +1267,14 @@ mkGivenErrorReporter ctxt items@(item:|_)
     enclosing_implics = cec_encl ctxt
     (ty1, ty2)        = getEqPredTys (errorItemPred item)
 
+    -- Report only when -Winaccessible-code is on and no enclosing pattern
+    -- match with given equalities is generated code. Code under a generated
+    -- match can be a copy that GHC made for an unreachable branch.
+    -- See Note [Avoid -Winaccessible-code when deriving] in GHC.Tc.TyCl.Instance.
     has_gadt_match :: Implication -> Bool
     has_gadt_match implic
       | PatSkol {} <- ic_info implic
       , ic_given_eqs implic /= NoGivenEqs
-      , ic_warn_inaccessible implic
-          -- Don't bother doing this if -Winaccessible-code isn't enabled.
-          -- See Note [Avoid -Winaccessible-code when deriving] in GHC.Tc.TyCl.Instance.
       = True
       | otherwise
       = False
