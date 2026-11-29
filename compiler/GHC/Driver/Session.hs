@@ -2609,6 +2609,8 @@ fFlagsDeps = [
   flagSpec "write-interface"                  Opt_WriteInterface,
   flagSpec "write-if-simplified-core"         Opt_WriteIfSimplifiedCore,
   flagSpec "write-source-equations"           Opt_WriteSourceEquations,
+  flagSpec' "write-totality"                  Opt_WriteTotality
+      (\turn_on -> when turn_on (addErr "-fwrite-totality is not implemented yet")),
   flagSpec "write-if-self-recomp"             Opt_WriteSelfRecompInfo,
   flagSpec "write-if-self-recomp-flags"       Opt_WriteSelfRecompFlags,
   flagSpec "write-ide-info"                   Opt_WriteHie,

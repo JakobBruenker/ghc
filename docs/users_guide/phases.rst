@@ -734,6 +734,18 @@ Options affecting code generation
     interface. A client that names the term in a type still needs the
     extension. Clients can use imported type aliases in ordinary signatures.
 
+.. ghc-flag:: -fwrite-totality
+    :shortdesc: Write the totality verdict of each binding to the interface.
+    :type: dynamic
+    :reverse: -fno-write-totality
+    :default: off
+    :since: 10.2
+
+    Write the verdict of the totality check
+    (see :ghc-flag:`-Wnon-total-bindings`) for each binding to the module
+    interface, so that importing modules can use it. This flag is not
+    implemented yet: GHC reports an error when it is on.
+
 .. ghc-flag:: -fwrite-if-self-recomp
     :shortdesc: Write information for self-recompilation checking in an interface file
     :type: dynamic
