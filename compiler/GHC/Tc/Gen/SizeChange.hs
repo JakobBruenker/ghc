@@ -5,13 +5,15 @@ module GHC.Tc.Gen.SizeChange
   , SctGraph (..)
   , mkSctGraph
   , composeSct
+  , SctVerdict (..)
+  , sizeChange
   , checkSctGraphs
   ) where
 
 import GHC.Prelude
 
 import Data.List (sortBy)
-import qualified Data.Set as Set
+import qualified Data.Map.Strict as Map
 
 {- Note [Size-change termination]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -31,6 +33,13 @@ Lee, Jones, and Ben-Amram (POPL 2001, Theorem 4):
      bounded at 512 graphs so pathological specifications fail closed cleanly.
   3. Accept iff every idempotent self-loop graph `G` (`G ; G == G`) in the
      closure contains at least one strict diagonal edge `(i, i) -> SctStrict`.
+
+The closure uses a worklist: it composes each new graph only with the
+generators, that is the graphs of step 1. Composition is associative, so
+every composite is a composite of generators, and this gives the same closure
+as composing all pairs. The closure fails at the same size as before. For a
+failure, `sizeChange` returns the idempotent graph and the generators that
+compose it, so that a message can name the calls.
 -}
 
 -- | The size relation of one edge: the argument is equal to, or strictly
@@ -65,21 +74,45 @@ composeSct (SctGraph f1 g1 es1) (SctGraph g2 h2 es2)
     comp _       SctStrict = SctStrict
     comp SctEq   SctEq     = SctEq
 
--- | The size-change termination test. See Note [Size-change termination].
-checkSctGraphs :: [SctGraph] -> Bool
-checkSctGraphs [] = True
-checkSctGraphs initial = case closeSet (Set.fromList initial) of
-    Nothing      -> False
-    Just closure -> all validIdempotent (Set.toList closure)
+-- | The result of the size-change test.
+data SctVerdict
+  = SctTerminates
+  | SctNoDecrease !SctGraph ![Int]
+    -- ^ An idempotent self-loop without a strict diagonal edge, and the
+    -- indices of the generators whose composition gives it
+  | SctTooLarge
+    -- ^ The closure has more than 512 graphs
+
+-- | The size-change termination test. A witness names generators by their
+-- index in the argument list. See Note [Size-change termination].
+sizeChange :: [SctGraph] -> SctVerdict
+sizeChange initial = go closure0 (Map.toList closure0)
   where
     maxGraphs = 512
-    closeSet cur
-      | Set.size cur > maxGraphs = Nothing
-      | otherwise =
-          let gs   = Set.toList cur
-              more = Set.fromList [ g' | g1 <- gs, g2 <- gs, Just g' <- [composeSct g1 g2] ]
-              next = Set.union cur more
-          in if Set.size next == Set.size cur then Just cur else closeSet next
-    validIdempotent g@(SctGraph f h es)
-      | f == h, composeSct g g == Just g = any (\((i, j), r) -> i == j && r == SctStrict) es
-      | otherwise                        = True
+    gens      = zip [0 :: Int ..] initial
+    closure0  = Map.fromListWith (\_new old -> old) [ (g, [i]) | (i, g) <- gens ]
+
+    go closure _
+      | Map.size closure > maxGraphs = SctTooLarge
+    go closure [] = check closure
+    go closure ((g, path) : todo) =
+      let step (m, acc) (i, h) = case composeSct g h of
+            Just g' | not (g' `Map.member` m) ->
+              let path' = path ++ [i] in (Map.insert g' path' m, (g', path') : acc)
+            _ -> (m, acc)
+          (closure', new) = foldl' step (closure, []) gens
+      in go closure' (todo ++ reverse new)
+
+    check closure = case [ kv | kv@(g, _) <- Map.toList closure, noDecrease g ] of
+      (g, path) : _ -> SctNoDecrease g path
+      []            -> SctTerminates
+
+    noDecrease g@(SctGraph f h es) =
+      f == h && composeSct g g == Just g &&
+      not (any (\((i, j), r) -> i == j && r == SctStrict) es)
+
+-- | Does the size-change test accept the graphs?
+checkSctGraphs :: [SctGraph] -> Bool
+checkSctGraphs gs = case sizeChange gs of
+  SctTerminates -> True
+  _             -> False
