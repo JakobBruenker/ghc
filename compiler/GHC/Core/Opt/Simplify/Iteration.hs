@@ -44,7 +44,8 @@ import GHC.Core.Opt.Arity ( ArityType, exprArity, arityTypeBotSigs_maybe
                           , typeArity, arityTypeArity, etaExpandAT )
 import GHC.Core.SimpleOpt ( exprIsConAppFor_maybe, joinPointBinding_maybe, joinPointBindings_maybe )
 import qualified GHC.Core.Subst as CoreSubst
-import GHC.Core.FVs     ( mkRuleInfo, hasFreeVarInCoreAnnotationsWith, coreAnnotationVarSets )
+import GHC.Core.FVs     ( mkRuleInfo, hasFreeVarInCoreAnnotationsWith, coreAnnotationVarSets
+                        , bindsAnnotationVarsWith )
 import GHC.Core.Rules   ( lookupRule, getRules )
 import GHC.Core.Multiplicity
 
@@ -217,9 +218,12 @@ simplTopBinds env0 binds0
                 -- See Note [Glomming] in "GHC.Core.Opt.OccurAnal".
         -- See Note [Bangs in the Simplifier]
         ; !env1 <- {-#SCC "simplTopBinds-simplRecBndrs" #-} simplRecBndrs env0 (bindersOfBinds binds0)
-        ; (floats, env2) <- {-#SCC "simplTopBinds-simpl_binds" #-} simpl_binds env1 binds0
+          -- See Note [Annotation variables of the input program] in GHC.Core.Opt.Simplify.Env
+        ; let env1' | retained  = env1 { seAnnotationVars = Just annotation_vars }
+                    | otherwise = env1
+        ; (floats, env2) <- {-#SCC "simplTopBinds-simpl_binds" #-} simpl_binds env1' binds0
         ; freeTick SimplifierDone
-        ; return (floats, env2) }
+        ; return (floats, zapAnnotationVars env2) }
   where
         -- We need to track the zapped top-level binders, because
         -- they should have their fragile IdInfo zapped (notably occurrence info)
@@ -240,11 +244,15 @@ simplTopBinds env0 binds0
            ; (env', b') <- addBndrRules env b (lookupRecBndr env b) bind_cxt
            ; simplRecOrTopPair (b `elemVarSet` top_annotation_refs) env' bind_cxt b b' r }
 
+    retained = sm_core_mode (seMode env0) == RetainedCore
+    annotation_vars = bindsAnnotationVarsWith retainedCallbackOperandVars binds0
+
     -- A previous iteration can float a pinned local binder to the top
     -- level. Collect its annotation uses before reintroducing unfoldings.
+    -- No expression binds a top-level binder, so a top-level binder is free
+    -- in an annotation exactly when it is in 'annotation_vars'.
     top_annotation_refs
-      | sm_core_mode (seMode env0) == RetainedCore
-      = foldMap (snd retainedAnnotationVars) binds0
+      | retained  = annotation_vars
       | otherwise = emptyVarSet
 
 {-
@@ -2170,6 +2178,8 @@ retainedAnnotationUse :: SimplEnv -> InId -> InExpr -> Bool
 retainedAnnotationUse env bndr body =
   sm_core_mode (seMode env) == RetainedCore
   && (isNativeOpaqueValueId bndr || isNativeClassDictionaryId bndr)
+  -- See Note [Annotation variables of the input program] in GHC.Core.Opt.Simplify.Env
+  && maybe True (bndr `elemVarSet`) (seAnnotationVars env)
   && hasFreeVarInCoreAnnotationsWith callback_use bndr body
   where
     callback_use fun arg = isNativeIndexFunctionId bndr
@@ -2263,8 +2273,11 @@ simplRecE env pairs body cont
         ; (floats2, expr') <- simplExprF env2 body cont
         ; return (floats1 `addFloats` floats2, expr') }
   where
+    -- 'simplRecBind' only asks whether a binder of 'pairs' is in this set.
+    -- See Note [Annotation variables of the input program] in GHC.Core.Opt.Simplify.Env
     annotation_refs
       | sm_core_mode (seMode env) == RetainedCore
+      , maybe True (\vars -> any ((`elemVarSet` vars) . fst) pairs) (seAnnotationVars env)
       = snd retainedAnnotationVars (Rec pairs) `unionVarSet` fst retainedAnnotationVars body
       | otherwise = emptyVarSet
 
@@ -5358,9 +5371,12 @@ simplImpRules env rules
 
 simplRules :: SimplEnv -> Maybe OutId -> [CoreRule]
            -> BindContext -> SimplM [CoreRule]
-simplRules env mb_new_id rules bind_cxt
+simplRules env0 mb_new_id rules bind_cxt
   = mapM simpl_rule rules
   where
+    -- See Note [Annotation variables of the input program] in GHC.Core.Opt.Simplify.Env
+    env = zapAnnotationVars env0
+
     simpl_rule rule@(BuiltinRule {})
       = return rule
 

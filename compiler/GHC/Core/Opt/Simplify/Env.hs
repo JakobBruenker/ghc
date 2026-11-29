@@ -19,7 +19,7 @@ module GHC.Core.Opt.Simplify.Env (
         seRuleOpts, seRules, seUnfoldingOpts,
         mkSimplEnv, extendIdSubst, extendCvIdSubst,
         extendTvSubst, extendCvSubst,
-        zapSubstEnv, setSubstEnv, bumpCaseDepth,
+        zapSubstEnv, zapAnnotationVars, setSubstEnv, bumpCaseDepth,
         getInScope, setInScopeFromE, setInScopeFromF,
         setInScopeSet, modifyInScope, addNewInScopeIds,
         getSimplRules, enterRecGroupRHSs,
@@ -205,6 +205,11 @@ data SimplEnv
       , seInScope   :: !InScopeSet       -- OutVars only
 
       , seCaseDepth   :: !Int  -- Depth of multi-branch case alternatives
+
+      , seAnnotationVars :: !(Maybe VarSet)
+        -- ^ Every variable that occurs in a Core annotation of the program
+        -- that the current InExpr comes from, or Nothing if unknown.
+        -- See Note [Annotation variables of the input program]
 
       , seInlineDepth :: !Int  -- 0 initially, 1 when we inline an already-simplified
                                -- unfolding, and simplify again; and so on
@@ -604,6 +609,7 @@ mkSimplEnv mode fam_envs
              , seIndexSubst  = emptyVarEnv
              , seRecIds      = emptyUnVarSet
              , seCaseDepth   = 0
+             , seAnnotationVars = Nothing
              , seInlineDepth = 0 }
         -- The top level "enclosing CC" is "SUBSUMED".
 
@@ -739,7 +745,42 @@ zapSubstEnv :: SimplEnv -> SimplEnv
 -- simplify an already-simplified term
 zapSubstEnv env@(SimplEnv { seInlineDepth = n })
   = env { seTvSubst = emptyVarEnv, seCvSubst = emptyVarEnv, seIdSubst = emptyVarEnv
-        , seIndexSubst = emptyVarEnv, seInlineDepth = n+1 }
+        , seIndexSubst = emptyVarEnv, seAnnotationVars = Nothing, seInlineDepth = n+1 }
+
+-- | Forget the annotation variables of the input program, because the next
+-- expression does not come from it.
+-- See Note [Annotation variables of the input program]
+zapAnnotationVars :: SimplEnv -> SimplEnv
+zapAnnotationVars env = env { seAnnotationVars = Nothing }
+
+{- Note [Annotation variables of the input program]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In RetainedCore mode the simplifier asks, for many binders, whether the
+binder occurs free in a Core annotation (a type, a coercion, a binder
+annotation, a stable unfolding, or a selected application operand) of its
+scope. See Note [Preserving retained annotation uses] in
+GHC.Core.Opt.Simplify.Iteration. Each question walks the whole scope. In a
+long chain of lets, every binder is a candidate, so the walks take time
+quadratic in the length of the chain.
+
+Thus 'simplTopBinds' computes one set, 'seAnnotationVars', at the start of
+each iteration. The set holds every variable that occurs in an annotation
+anywhere in the input program, also under its binder
+('bindsAnnotationVarsWith'). If a binder occurs free in an annotation of a
+sub-expression of the input program, then the binder is in the set. Thus a
+binder that is not in the set needs no walk.
+
+The set is valid only for InExprs of the input program. Hence:
+
+* 'zapSubstEnv' forgets the set. The simplifier calls it exactly when it
+  simplifies an expression again, or an unfolding or a rule right-hand side
+  that comes from elsewhere (see Note [zapSubstEnv] in
+  GHC.Core.Opt.Simplify.Iteration).
+* 'simplRules' forgets the set, because the walk does not read rules.
+* 'simplTopBinds' forgets the set when it returns.
+
+If the set is Nothing, the simplifier walks the scope as before.
+-}
 
 setSubstEnv :: SimplEnv -> TvSubstEnv -> CvSubstEnv -> SimplIdSubst -> SimplEnv
 setSubstEnv env tvs cvs ids =
