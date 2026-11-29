@@ -1046,12 +1046,14 @@ moduleGraphNodesStages summaries =
     -- Case 2a. TemplateHaskellQuotes case  (section 5.6 in the paper)
     classifyDeps (ModuleNodeCompile ms) s (ModuleNodeEdge _ k)
       | not (isExplicitStageMS ms)
-      , not (isTemplateHaskellOrQQNonBoot ms)
+      , not (needsImportCodeNonBoot ms)
       , isTemplateHaskellQuotesMS ms
       = [(k, s') | s' <- nowAndFutureStages s]
-    -- Case 2b. Template haskell is enabled, with implicit stage persistence
+    -- Case 2b. Template haskell or closed calls in dependent types, with
+    -- implicit stage persistence.
+    -- See Note [Code for closed calls in types] in GHC.Driver.Downsweep.
     classifyDeps (ModuleNodeCompile ms) _ (ModuleNodeEdge _ k)
-      | isTemplateHaskellOrQQNonBoot ms
+      | needsImportCodeNonBoot ms
       , not (isExplicitStageMS ms) =
         [(k, s) | s <- allStages]
     -- Case 3. No template haskell, therefore no additional dependencies.

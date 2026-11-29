@@ -1590,13 +1590,14 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
       in \k -> deps (expectJust $ lookup_node k)
 
     -- The direct dependencies of modules which require object code
+    -- TODO: See Note [Code for closed calls in types].
     need_obj_set =
 
         -- Note we don't need object code for a module if it uses TemplateHaskell itself. Only
         -- it's dependencies.
         [ (mkNodeKey m, RunStage)
         | m@(ModuleNode _deps (ModuleNodeCompile ms)) <- nodes
-        , isTemplateHaskellOrQQNonBoot ms
+        , needsImportCodeNonBoot ms
         , not (gopt Opt_UseBytecodeRatherThanObjects (ms_hspp_opts ms))
         ]
 
@@ -1604,7 +1605,7 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
     need_bc_set =
         [ (mkNodeKey m, RunStage)
         | m@(ModuleNode _deps (ModuleNodeCompile ms)) <- nodes
-        , isTemplateHaskellOrQQNonBoot ms
+        , needsImportCodeNonBoot ms
         , gopt Opt_UseBytecodeRatherThanObjects (ms_hspp_opts ms)
         ]
 
@@ -1639,6 +1640,47 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
                      $ concatMap (wayGeneralFlags platform)
                                  hostFullWays
         in dflags_b
+
+{- Note [Code for closed calls in types]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+With DependentTypes, GHC evaluates a closed call in a type, such as
+`accPlus (Succ Zero) Zero`, with the interpreter while it checks the module.
+See Note [Closed literal type evaluation] in GHC.Tc.Gen.ClosedEval. The
+interpreter must load the code of the module that defines the function. In
+`ghc --make`, this code exists only if the driver makes it before the
+importer is checked. Without it, the loader fails with "cannot find object
+file".
+
+Template Haskell has the same need, so a non-boot DependentTypes module
+uses the same mechanism (needsImportCodeNonBoot): its imports are needed at
+every stage, and enableCodeGenWhen enables code generation for them. With a
+dynamic internal interpreter, this adds -dynamic-too. Under -fno-code, the
+dependencies get temporary unoptimised objects, as for Template Haskell.
+
+Cost, measured on dependent-base (22 DependentTypes modules) as the CPU
+time of the whole build, the minimum of three runs on a loaded machine:
++1% at -O0, +43% at -O1 and +67% under -fno-code, compared with the
+compiler before this change.
+
+The trigger is the extension, as for Template Haskell: every non-boot
+module with DependentTypes, also when it makes no closed call. Only the
+home modules that such a module reaches get code. A narrower trigger is
+not sound, because the driver decides before type checking. It cannot
+see which calls in types run code. A called function need not have a
+source table (accPlus at -O1 has none), and its code can call other home
+modules.
+
+Cheaper alternatives:
+  * Byte code for the dependencies, as with -fprefer-byte-code. With the
+    flags on the old compiler it added 8% at -O0 and 27% under -fno-code.
+    A user can still pass -fprefer-byte-code. GHC uses objects because
+    Template Haskell uses objects by default.
+  * Byte code made lazily from the Core in the interface
+    (-fwrite-if-simplified-core). This costs code only for a module that a
+    closed call runs. It does not work yet: GHC cannot write the Core of a
+    module with retained dependent types to an interface.
+Revisit the default if the cost of the objects becomes a problem.
+-}
 
 {- Note [-fno-code mode]
 ~~~~~~~~~~~~~~~~~~~~~~~~

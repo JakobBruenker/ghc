@@ -1,5 +1,3 @@
-NativeOpenPairLinkableNoCode.hs:9:10: error: [GHC-83605]
-    • A rewrite rule can change the result of ‘W.choose’, which GHC uses to check a dependent type.
-    • In the expression: Refl
-      In an equation for ‘direct’: direct = Refl
+NativeOpenPairLinkableNoCode.hs:8:11: error: [GHC-83605]
+    A rewrite rule can change the result of ‘W.choose’, which GHC uses to check a dependent type.
 

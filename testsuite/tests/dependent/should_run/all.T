@@ -370,3 +370,7 @@ test('NativeClosedLargeElimCallback',
      [req_interp, req_rts_linker, only_ways(['normal']),
       extra_files(['NativeClosedLargeElimCallbackProv.hs'])],
      multimod_compile_and_run, ['NativeClosedLargeElimCallback', config.ghc_th_way_flags])
+test('NativeClosedCallDependencyCode',
+     [req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['NativeClosedCallDependencyCodeProv.hs'])],
+     multimod_compile_and_run, ['NativeClosedCallDependencyCode', ''])

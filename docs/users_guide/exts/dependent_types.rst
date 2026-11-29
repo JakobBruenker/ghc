@@ -478,6 +478,13 @@ on a rigid argument. For example, ``Proxy (loop Zero)`` is a valid type for a
 divergent ``loop``. But ``pm Zero :~: Int`` has no proof for a partial ``pm``
 with ``pm Zero = Int``, because the call ``pm Zero`` stays opaque.
 
+A closed call runs the code of the module that defines the function. So in
+``ghc --make``, GHC builds code for the home modules that a module with
+:extension:`DependentTypes` imports before it checks that module, as it does
+for :extension:`TemplateHaskell`. With a dynamically linked GHC this adds
+:ghc-flag:`-dynamic-too` for those modules, and under :ghc-flag:`-fno-code`
+GHC builds temporary objects for them.
+
 When rewrite rules are enabled (:ghc-flag:`-fenable-rewrite-rules`, implied by
 ``-O``), a rule can change the result of a call. GHC then uses the checked
 equation of an imported function only when it can check the active rules for
