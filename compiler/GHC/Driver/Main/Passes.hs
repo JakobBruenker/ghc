@@ -1142,7 +1142,9 @@ finalizeSimplifiedSourceTables
   -> Module -> CoreProgram -> CoreProgram -> TcGblEnv -> TypeEnv
   -> IO (Maybe ([Id], [TyCon]), Maybe ([Id], [TyCon]))
 finalizeSimplifiedSourceTables hsc_env hsc_src after_tidy want_methods want_closures
-                               mod desugared_binds final_binds tc_env base_types = do
+                               mod desugared_binds final_binds tc_env base_types =
+ -- See Note [Timing the native dependent passes]
+ withTiming (hsc_logger hsc_env) (text "Source equations" <+> brackets (ppr mod)) (const ()) $ do
   method_pub <- maybe (pure Nothing) (runPostTcMaybe hsc_env hsc_src mod tc_env)
                   (guard want_methods *> publishCheckedMapMethods after_tidy tc_env final_binds)
   let add_ents env (ids, fams) = env `plusTypeEnv` typeEnvFromEntities ids fams [] []
@@ -1305,7 +1307,9 @@ checkSimplifiedSourceInvariants
   -> Maybe [CoreBind] -> Maybe [CoreBind] -> Hsc ()
 checkSimplifiedSourceInvariants hsc_env hsc_src logger print_config diag_opts tc_result
                                 no_plugins local_eval_terms mutated_names
-                                rules desugared_binds mb_simplified mb_tidy = do
+                                rules desugared_binds mb_simplified mb_tidy =
+ -- See Note [Timing the native dependent passes]
+ withTiming logger (text "Source equations" <+> brackets (ppr (tcg_mod tc_result))) (const ()) $ do
   checkLocalEvaluatedPluginMutations hsc_env hsc_src logger print_config diag_opts tc_result
     no_plugins local_eval_terms desugared_binds mutated_names
   unless (null (earlyIndexedLookups tc_result)) $
@@ -1940,7 +1944,10 @@ hscSimplifyWithPluginMutations mb_mut_ref plugins ds_result = do
           binder_loc module_loc b =
             let src = nameSrcSpan (idName b)
             in if isGoodSrcSpan src then src else module_loc
-      native <- checkNativeDependentModule hsc_env_with_plugins (mg_binds ds_result) (mg_rules ds_result) (mg_tcs ds_result)
+      -- See Note [Timing the native dependent passes]
+      native <- withTiming (hsc_logger hsc_env)
+                  (text "Native dependent check" <+> brackets (ppr (mg_module ds_result))) (const ()) $
+                checkNativeDependentModule hsc_env_with_plugins (mg_binds ds_result) (mg_rules ds_result) (mg_tcs ds_result)
       -- See Note [Private dictionary programs].
       if native && hasScopedDictionaryProgram (mg_binds ds_result)
         then do
@@ -2077,7 +2084,10 @@ simplifyRetainedGentle env result = do
   let df = hsc_dflags env
       mode = (initGentleSimplMode df) { sm_core_mode = RetainedCore }
       opts = initSimplifyOpts df [] 1 mode emptyRuleBase
-  (_, optimized) <- simplifyPgm (hsc_logger env) (hsc_unit_env env) alwaysQualify opts result
+  -- See Note [Timing the native dependent passes]
+  (_, optimized) <- withTiming (hsc_logger env) (text "Simplifier" <+> brackets (ppr (mg_module result)))
+                               (const ()) $
+                    simplifyPgm (hsc_logger env) (hsc_unit_env env) alwaysQualify opts result
   pure (optimized { mg_binds = simpleOptNativeProgram (mg_binds optimized) })
 
 {- Note [Private dictionary programs]
@@ -2162,6 +2172,22 @@ application and constructor rules through the module driver; see Weirich et al.
 (ICFP 2017) and docs/dependent-haskell/CORE.md.
 -}
 
+{- Note [Timing the native dependent passes]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-ddump-timings reports the passes in withTiming scopes. These native
+dependent steps run outside the stock scopes, so they have their own:
+
+* "Native dependent check": 'checkNativeDependentModule' before the
+  Core-to-Core pipeline and before tidying. Each call scans the whole program.
+* "Simplifier": the Gentle retained iteration ('simplifyRetainedGentle'),
+  which calls 'simplifyPgm' directly instead of through 'runCorePasses'.
+* "Source equations": 'checkSimplifiedSourceInvariants' and
+  'finalizeSimplifiedSourceTables' after simplification and tidying.
+
+The scopes do not nest inside other timed passes, so tools that add the
+lines of -ddump-timings count each cost once.
+-}
+
 {- Note [Native Core Lint is opt-in]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Core Lint and STG Lint check the output of the compiler itself. A Lint error
@@ -2225,7 +2251,10 @@ hscTidyScopedDictionary = hscTidy
 
 hscTidy :: HscEnv -> ModGuts -> IO (CgGuts, ModDetails)
 hscTidy hsc_env guts = do
-  native <- checkNativeDependentModule hsc_env (mg_binds guts) (mg_rules guts) (mg_tcs guts)
+  -- See Note [Timing the native dependent passes]
+  native <- withTiming (hsc_logger hsc_env)
+              (text "Native dependent check" <+> brackets (ppr (mg_module guts))) (const ()) $
+            checkNativeDependentModule hsc_env (mg_binds guts) (mg_rules guts) (mg_tcs guts)
   let scoped = native && hasScopedDictionaryProgram (mg_binds guts)
       logger   = hsc_logger hsc_env
   let this_mod = mg_module guts
