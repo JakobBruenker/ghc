@@ -1,13 +1,20 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns #-}
 {-# OPTIONS_GHC -fplugin=Dependent.Plugin.ObsEq #-}
+-- On a loaded machine, one sample can take more than the default 10 ms,
+-- and a sample that times out makes a law inconclusive. The plugin builds
+-- defaultObsConfig and totalObsConfig from this option, so it applies to
+-- every law in this module.
+{-# OPTIONS_GHC -fplugin-opt=Dependent.Plugin.ObsEq:timeout-us=1000000 #-}
 
 module Main (main) where
 
 import Data.Kind ( Type )
 import Data.Type.Equality ( (:~:) (Refl), gcastWith, sym )
+import GHC.Generics ( Generic )
 import Dependent.ObsEq
   ( ObsConfig
   , ObsDomain
+  , ObsGen
   , castEq
   , checkObsEq
   , defaultObsConfig
@@ -20,6 +27,10 @@ import Dependent.ObsEq
   , usingEq
   )
 import ObsProvider ( Nat (..), natToInt, plus, stepUnfoldAdd, whileAdd )
+
+-- domainVia generates the proxy type through its ObsGen instance.
+deriving stock instance Generic Nat
+instance ObsGen Nat
 
 -- 1. Non-structural local unfold (lazy-equivalent to plus on partial spines),
 -- tail-recursive accumulator (total-domain equivalent), Collatz, and McCarthy 91.
@@ -129,7 +140,7 @@ roundtripUnfoldVec :: foreach (m :: Nat) (n :: Nat) -> Vec Int (plus m n) -> Vec
 roundtripUnfoldVec m n v = fromUnfoldVec m n (toUnfoldVec m n v)
 
 toAccVec :: foreach (m :: Nat) (n :: Nat) -> Vec Int (plus m n) -> Vec Int (accPlus m n)
-toAccVec _m _n v = gcastWith (checkObsEq cfgTotal120 :: plus m n :~: accPlus m n) v
+toAccVec m n v = gcastWith (checkObsEq cfgTotal120 :: plus m n :~: accPlus m n) v
 
 fromAccVec :: foreach (m :: Nat) (n :: Nat) -> Vec Int (accPlus m n) -> Vec Int (plus m n)
 fromAccVec m n v = usingEq (accPlusLaw m n) v

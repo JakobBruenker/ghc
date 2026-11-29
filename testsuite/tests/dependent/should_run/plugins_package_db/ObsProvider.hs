@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
-module ObsProvider (Nat(..), plus, natToInt, stepUnfoldAdd, whileAdd) where
+module ObsProvider (Nat(..), plus (..), natToInt, stepUnfoldAdd, whileAdd) where
 
 data Nat = Zero | Succ Nat
   deriving (Eq, Show)

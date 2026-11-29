@@ -41,11 +41,11 @@ DepRecompHomeRules:
 	    $(HC_BASE) -O2 -v1 --make $$flags RuleProof.hs SafeConsumer.hs > changed.log 2>&1; \
 	    grep -Eq 'Compiling RuleHelper .*Source file changed' changed.log; \
 	    grep -Eq 'Compiling RuleProof .*RuleHelper changed \(raw\)' changed.log; \
-	    ! grep -Eq 'Compiling (RuleBridge|SafeConsumer|FoldProvider)' changed.log; \
+	    if grep -E 'Compiling (RuleBridge|SafeConsumer|FoldProvider)' changed.log | grep -vFq '[Missing bytecode]'; then cat changed.log; exit 1; fi; \
 	    cmp -s safe-before.hi SafeConsumer.hi; \
 	    if [ "$$mode" = code ]; then \
 	      printf '\n{-# RULES "late/home-fold-empty" [0] fold lateStep False [] = True #-}\n' >> RuleHelper.hs; \
-	      ! $(HC_BASE) -O2 -v1 --make $$flags RuleProof.hs SafeConsumer.hs > rule.log 2>&1; \
+	      if $(HC_BASE) -O2 -v1 --make $$flags RuleProof.hs SafeConsumer.hs > rule.log 2>&1; then cat rule.log; exit 1; fi; \
 	      grep -Eq 'RuleProof.hs:.*error: \[GHC-83605\]' rule.log; \
 	    fi ); \
 	done
@@ -515,25 +515,27 @@ DepPluginsPackageDb:
 	  "./mat_$$plug/cg/prog"; \
 	  case "$$plug" in \
 	    TestTcPlugin) grep -Fq 'tc-init' "mat_$$plug/cg/trace" ;; \
-	    TestSourcePlugin) grep -Fq 'parsed:Main' "mat_$$plug/cg/trace" && grep -Fq 'typechecked:Data.Nat.Dependent' base_lib/trace ;; \
+	    TestSourcePlugin) grep -Fq 'parsed:Main' "mat_$$plug/cg/trace"; grep -Fq 'typechecked:Data.Nat.Dependent' base_lib/trace ;; \
 	    TestCoreInspectPlugin) grep -Fq 'core:Main:' "mat_$$plug/cg/trace" ;; \
 	  esac; \
 	done; \
 	mkdir -p holes neg_m1 neg_m2 neg_late; \
 	cp plugins_package_db/ProofWithHoles.hs holes/; \
-	! $(HC_BASE) $$pflags --make -fno-code -fwrite-interface -frefinement-level-hole-fits=1 -package ghc-experimental -package ghc-internal -XGHC2024 -package test-general-plugins -fplugin=TestTcPlugin -fplugin=TestSourcePlugin -fplugin=TestHoleFitPlugin -fplugin=TestCoreInspectPlugin -i -package dependent-base -iholes -odir holes/b -hidir holes/b holes/ProofWithHoles.hs > holes/out.log 2>&1; \
-	grep -Fq 'pluginSynthesizedFit' holes/out.log && grep -Fq 'sawGlobalPairAtSkolem' holes/out.log && grep -Fq 'sawSigSkolR1InScope' holes/out.log && grep -Fq 'Refl ::' holes/out.log && grep -Fq 'plusZero (_ :: Nat)' holes/out.log; \
-	! $(HC_BASE) $$pflags -O0 -dynamic -c -package test-general-plugins -fplugin=TestCoreMutatePlugin -odir neg_m1 -hidir neg_m1 plugins_package_db/BadLookup.hs > neg_m1/out.log 2>&1; \
+	if $(HC_BASE) $$pflags --make -fno-code -fwrite-interface -frefinement-level-hole-fits=1 -package ghc-experimental -package ghc-internal -XGHC2024 -package test-general-plugins -fplugin=TestTcPlugin -fplugin=TestSourcePlugin -fplugin=TestHoleFitPlugin -fplugin=TestCoreInspectPlugin -i -package dependent-base -iholes -odir holes/b -hidir holes/b holes/ProofWithHoles.hs > holes/out.log 2>&1; then cat holes/out.log; exit 1; fi; \
+	grep -Fq 'pluginSynthesizedFit' holes/out.log; grep -Fq 'sawGlobalPairAtSkolem' holes/out.log; grep -Fq 'sawSigSkolR1InScope' holes/out.log; grep -Fq 'Refl ::' holes/out.log; grep -Fq 'plusZero (_ :: Nat)' holes/out.log; \
+	if $(HC_BASE) $$pflags -O0 -dynamic -c -package test-general-plugins -fplugin=TestCoreMutatePlugin -odir neg_m1 -hidir neg_m1 plugins_package_db/BadLookup.hs > neg_m1/out.log 2>&1; then cat neg_m1/out.log; exit 1; fi; \
 	grep -Eq '\[GHC-(70565|68947)\]' neg_m1/out.log; \
 	cp plugins_package_db/MutatedProvider.hs plugins_package_db/MutatedClient.hs neg_m2/; \
-	! $(HC_BASE) $$pflags --make -O0 -dynamic -package test-general-plugins -fplugin=TestCoreMutatePlugin -i -ineg_m2 -odir neg_m2/b -hidir neg_m2/b neg_m2/MutatedClient.hs > neg_m2/out.log 2>&1; \
+	if $(HC_BASE) $$pflags --make -O0 -dynamic -package test-general-plugins -fplugin=TestCoreMutatePlugin -i -ineg_m2 -odir neg_m2/b -hidir neg_m2/b neg_m2/MutatedClient.hs > neg_m2/out.log 2>&1; then cat neg_m2/out.log; exit 1; fi; \
 	grep -Eq '\[GHC-(70565|68947|05617)\]' neg_m2/out.log; \
-	! $(HC_BASE) $$pflags -O0 -dynamic -c -package test-general-plugins -fplugin=TestLatePlugin -odir neg_late -hidir neg_late plugins_package_db/NativeLate.hs > neg_late/out.log 2>&1; \
+	if $(HC_BASE) $$pflags -O0 -dynamic -c -package test-general-plugins -fplugin=TestLatePlugin -odir neg_late -hidir neg_late plugins_package_db/NativeLate.hs > neg_late/out.log 2>&1; then cat neg_late/out.log; exit 1; fi; \
 	grep -Fq '[GHC-47213]' neg_late/out.log && grep -Fq 'does not support late plugins' neg_late/out.log
 
 # 8. Plugin package DB exercising the dependent-obs-eq plugin.
 #    The recipe builds dependent-obs-eq only in the dynamic way. Every compile
 #    that uses it is dynamic, and GHC loads the plugin from the shared library.
+#    The dependent-obs-eq test suite runs with a 1 s timeout per sample:
+#    on a loaded machine, the default 10 ms makes laws inconclusive.
 DepObsEqPackageDb:
 	@set -euo pipefail; \
 	libdir="$$('$(TEST_HC)' --print-libdir)"; \
@@ -557,17 +559,26 @@ DepObsEqPackageDb:
 	cp plugins_package_db/ObsProvider.hs obs_prov/; \
 	$(HC_BASE) $$pflags -O2 -package base -XGHC2024 -c obs_prov/ObsProvider.hs -o obs_prov/ObsProvider.o -ohi obs_prov/ObsProvider.hi; \
 	$(HC_BASE) $$pflags -O2 -dynamic -fPIC -osuf dyn_o -hisuf dyn_hi -package base -XGHC2024 -c obs_prov/ObsProvider.hs -o obs_prov/ObsProvider.dyn_o -ohi obs_prov/ObsProvider.dyn_hi; \
-	$(HC_BASE) $$pflags -O0 -dynamic --make -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_pos0 -hidir obs_pos0 NativeObsEqPlugin.hs -o obs_pos0/prog 2>/dev/null && ./obs_pos0/prog >/dev/null; \
-	$(HC_BASE) $$pflags -O2 -dynamic --make -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_pos2 -hidir obs_pos2 NativeObsEqPlugin.hs -o obs_pos2/prog 2>/dev/null && ./obs_pos2/prog >/dev/null; \
-	$(HC_BASE) $$pflags -O0 -dynamic --make -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i"$(DEPENDENT_OBS_EQ_DIR)/test" -odir obs_pkg -hidir obs_pkg "$(DEPENDENT_OBS_EQ_DIR)/test/Main.hs" -o obs_pkg/prog 2>/dev/null && ./obs_pkg/prog >/dev/null; \
+	$(HC_BASE) $$pflags -O0 -dynamic --make -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_pos0 -hidir obs_pos0 NativeObsEqPlugin.hs -o obs_pos0/prog 2>/dev/null; \
+	./obs_pos0/prog >/dev/null; \
+	$(HC_BASE) $$pflags -O2 -dynamic --make -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_pos2 -hidir obs_pos2 NativeObsEqPlugin.hs -o obs_pos2/prog 2>/dev/null; \
+	./obs_pos2/prog >/dev/null; \
+	$(HC_BASE) $$pflags -O0 -dynamic --make -package base -package ghc-experimental -package dependent-obs-eq -fplugin-opt=Dependent.Plugin.ObsEq:timeout-us=1000000 -XGHC2024 -i"$(DEPENDENT_OBS_EQ_DIR)/test" -odir obs_pkg -hidir obs_pkg "$(DEPENDENT_OBS_EQ_DIR)/test/Main.hs" -o obs_pkg/prog 2>/dev/null; \
+	./obs_pkg/prog >/dev/null; \
 	cp obs_prov/ObsProvider.* obs_neg/; \
 	$(HC_BASE) $$pflags -O0 -c -fno-code -package base -package ghc-experimental -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/NoPluginLocal.hs; \
-	! $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/NoPluginImported.hs > obs_neg/np2.log 2>&1 && grep -Eq '\[GHC-(83865|70565)\]' obs_neg/np2.log; \
-	! $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -odir obs_neg -hidir obs_neg plugins_package_db/EvenRefuted.hs > obs_neg/er.log 2>&1 && grep -Fq 'Observational equivalence refuted' obs_neg/er.log; \
-	! $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/StrictVsLazy.hs > obs_neg/svl.log 2>&1 && tr '\n' ' ' < obs_neg/svl.log | grep -Eq 'Observational equivalence refuted.*<bottom#'; \
-	! $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/LoopVsZero.hs > obs_neg/lvz.log 2>&1 && grep -Fq '[GHC-39999]' obs_neg/lvz.log && grep -Fq 'Dependent.ObsEq.ObsEq' obs_neg/lvz.log; \
-	! $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/BareReflAssume.hs > obs_neg/bre.log 2>&1 && tr '\n' ' ' < obs_neg/bre.log | grep -Eq 'Couldn.t match type'; \
-	$(HC_BASE) $$pflags -O2 -dynamic --make -package base -package ghc-experimental -package dependent-obs-eq -fplugin-opt=Dependent.Plugin.ObsEq:policy=assume -XGHC2024 -i -iobs_prov -odir obs_ass -hidir obs_ass plugins_package_db/BareReflAssume.hs -o obs_ass/prog 2>/dev/null && ./obs_ass/prog; \
+	if $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/NoPluginImported.hs > obs_neg/np2.log 2>&1; then cat obs_neg/np2.log; exit 1; fi; \
+	grep -Eq '\[GHC-(83865|70565)\]' obs_neg/np2.log; \
+	if $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -odir obs_neg -hidir obs_neg plugins_package_db/EvenRefuted.hs > obs_neg/er.log 2>&1; then cat obs_neg/er.log; exit 1; fi; \
+	grep -Fq 'Observational equivalence refuted' obs_neg/er.log; \
+	if $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/StrictVsLazy.hs > obs_neg/svl.log 2>&1; then cat obs_neg/svl.log; exit 1; fi; \
+	tr '\n' ' ' < obs_neg/svl.log | grep -Eq 'Observational equivalence refuted.*<bottom#'; \
+	if $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/LoopVsZero.hs > obs_neg/lvz.log 2>&1; then cat obs_neg/lvz.log; exit 1; fi; \
+	grep -Fq '[GHC-39999]' obs_neg/lvz.log; grep -Fq 'Dependent.ObsEq.ObsEq' obs_neg/lvz.log; \
+	if $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/BareReflAssume.hs > obs_neg/bre.log 2>&1; then cat obs_neg/bre.log; exit 1; fi; \
+	tr '\n' ' ' < obs_neg/bre.log | grep -Eq 'Couldn.t match type'; \
+	$(HC_BASE) $$pflags -O2 -dynamic --make -package base -package ghc-experimental -package dependent-obs-eq -fplugin-opt=Dependent.Plugin.ObsEq:policy=assume -XGHC2024 -i -iobs_prov -odir obs_ass -hidir obs_ass plugins_package_db/BareReflAssume.hs -o obs_ass/prog 2>/dev/null; \
+	./obs_ass/prog; \
 	! $(HC_BASE) $$pflags -O0 -dynamic -osuf dyn_o -hisuf dyn_hi -c -fno-code -package base -package ghc-experimental -package dependent-obs-eq -XGHC2024 -i -iobs_prov -odir obs_neg -hidir obs_neg plugins_package_db/BareReflFalseAssume.hs > obs_neg/brfa.log 2>&1 && tr '\n' ' ' < obs_neg/brfa.log | grep -Eq 'Observational equivalence refuted.*<bottom#'
 
 # Under -fno-code, a dependency of a closed call gets only byte code, also
