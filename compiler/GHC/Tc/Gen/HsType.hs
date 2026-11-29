@@ -2923,14 +2923,18 @@ tc_hs_lit_ty :: TcTyMode
              -> TcM TcType
 tc_hs_lit_ty mode rn_ty (HsNatural _ lit) exp_kind
   = do let n = il_value lit
-       -- Ensure that a type-level integer is nonnegative (#8306, #8412, #26861)
-       when (n < 0) $
-         addErr $ TcRnNegativeNumTypeLiteral lit
-       checkWiredInTyCon naturalTyCon
-       let raw = mkNumLitTy n
-       converted <- if n < 0 then pure Nothing else tcConvertedNumeral mode exp_kind raw
-       let ty = fromMaybe raw converted
-       checkExpKind mode rn_ty ty (typeKind ty) exp_kind
+       int_lit <- tcIntNumeral exp_kind n
+       case int_lit of
+         Just ty -> checkExpKind mode rn_ty ty intTy exp_kind
+         Nothing -> do
+           -- Ensure that a type-level integer is nonnegative (#8306, #8412, #26861)
+           when (n < 0) $
+             addErr $ TcRnNegativeNumTypeLiteral lit
+           checkWiredInTyCon naturalTyCon
+           let raw = mkNumLitTy n
+           converted <- if n < 0 then pure Nothing else tcConvertedNumeral mode exp_kind raw
+           let ty = fromMaybe raw converted
+           checkExpKind mode rn_ty ty (typeKind ty) exp_kind
 tc_hs_lit_ty mode rn_ty (HsString _ s) exp_kind
   = do checkWiredInTyCon typeSymbolKindCon
        checkExpKind mode rn_ty (mkStrLitTy $ mkFastStringShortText s) typeSymbolKind exp_kind
@@ -2959,6 +2963,41 @@ tc_hs_lit_ty mode rn_ty lit exp_kind
     prim_lit _ = Nothing
 
 -- | Elaborate a literal at a known result kind. See Note [Registered type numerals].
+-- | Elaborate a numeral at the expected kind Int to 'I# n#.
+-- See Note [Int literals in types].
+tcIntNumeral :: ExpKind -> Integer -> TcM (Maybe Type)
+tcIntNumeral (Check expected) n = do
+  enabled <- xoptM LangExt.DependentTypes
+  target <- liftZonkM (zonkTcType expected)
+  if enabled && target `tcEqType` intTy
+    then do platform <- targetPlatform <$> getDynFlags
+            let lit = IntPrimTyLit (litValue (mkLitIntWrap platform n))
+            pure (Just (mkPromotedDataConApp intDataCon [LitTy lit]))
+    else pure Nothing
+tcIntNumeral (Infer _) _ = pure Nothing
+
+{- Note [Int literals in types]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC Proposal #378 (section 4.9) declares
+
+  data T where
+    MkT :: forall (a :: Int) -> foreach (b :: Int) -> X a b -> T
+
+and uses MkT 1 2 X. So a numeral must be a type at kind Int, both as an
+erased argument and as a retained index. Reuse the existing promotion of
+primitive literals instead of a new literal sort: at the expected kind Int,
+the numeral n elaborates to 'I# n#, the promoted I# applied to the Int#
+type literal n#. This mirrors 'C# 'a'# for Char. 'I# 3# and 'I# 3# are
+equal, and 'I# 3# and 'I# 4# are apart. A negative numeral is allowed at
+kind Int, and GHC wraps the value to the target's Int range, as fromInteger
+does at runtime.
+
+A retained Int numeral has the runtime form I# n#, and its index is the
+same 'I# n#; see tcRetainedNumeral in GHC.Tc.Gen.App and Note [Boxed Int
+literal indices] in GHC.Core. Other expected kinds keep the Natural
+literal or the conversion of Note [Registered type numerals].
+-}
+
 tcConvertedNumeral :: TcTyMode -> ExpKind -> Type -> TcM (Maybe Type)
 tcConvertedNumeral mode (Check expected) raw
   | Just (_, HM_FamPat{}) <- mode_holes mode = pure Nothing

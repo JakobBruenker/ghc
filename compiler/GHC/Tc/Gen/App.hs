@@ -83,7 +83,7 @@ import GHC.Core.UsageEnv ( UsageEnv, popUE, singleUsageUE, zeroUE )
 import GHC.Core.Coercion
 import GHC.Core.Coercion.Axiom (coAxiomBranches, coAxBranchLHS, coAxBranchRHS, coAxBranchCoVars, fromBranches)
 
-import GHC.Builtin.WiredIn.Types ( charTy, eqClass, heqClass, integerTy, matchabilityTy, multiplicityTy, runtimeRepTy, nilDataCon, consDataCon, mkListTy, tupleDataCon, unitDataCon, unmatchableDataConTy )
+import GHC.Builtin.WiredIn.Types ( charTy, eqClass, heqClass, intDataCon, integerTy, intTy, matchabilityTy, multiplicityTy, runtimeRepTy, nilDataCon, consDataCon, mkListTy, tupleDataCon, unitDataCon, unmatchableDataConTy )
 import GHC.Builtin.PrimOps( tagToEnumKey )
 import GHC.Builtin.KnownKeys
 import GHC.Builtin.KnownOccs ( composeIdOcc, fromIntegerClassOpOcc )
@@ -109,6 +109,7 @@ import GHC.Types.Unique ( getKey, getUnique )
 import GHC.Types.Name.Reader
 import GHC.Types.SrcLoc
 import GHC.Types.SourceText ( SourceText(NoSourceText) )
+import GHC.Types.Literal ( litValue, mkLitIntWrap )
 import GHC.Types.Var.Env  ( emptyTidyEnv, mkInScopeSet )
 
 import GHC.Data.Maybe
@@ -4567,6 +4568,11 @@ tcExprToRetainedCore mode0 lexpr0 = runMaybeT (go mode0 lexpr0)
         | RCM_RetainedArg <- mode -> do
             platform <- liftMaybeT getPlatform
             return (mkNaturalExpr platform (il_value il), [], [])
+      -- See Note [Int literals in types] in GHC.Tc.Gen.HsType.
+      HsLit _ (HsInt _ il)
+        | RCM_RetainedArg <- mode -> do
+            platform <- liftMaybeT getPlatform
+            return (Core.mkConApp intDataCon [Core.Lit (mkLitIntWrap platform (il_value il))], [], [])
       HsOverLit _ (OverLit { ol_ext = OverLitTc { ol_rebindable = False
                                                 , ol_witness = witness
                                                 , ol_type = result_ty }
@@ -5833,6 +5839,14 @@ tcRetainedNumeral domain from n = do
       platform <- getPlatform
       wantRetainedMethod sel dfun
       return (mkNaturalExpr platform n, noLocA (HsLit noExtField (HsNatural noExtField (mkIntegralLit n))))
+    -- See Note [Int literals in types] in GHC.Tc.Gen.HsType.
+    else if domain `tcEqType` intTy
+    then do
+      platform <- getPlatform
+      wantRetainedMethod sel dfun
+      let lit = mkLitIntWrap platform n
+      return (Core.mkConApp intDataCon [Core.Lit lit],
+              noLocA (HsLit noExtField (HsInt noExtField (mkIntegralLit (litValue lit)))))
     else do
       (zero, succ_con) <- maybe unverified return (sourceLiteralCons_maybe dfun sel)
       buildRetainedNumeral dfun sel zero succ_con n
@@ -5860,6 +5874,8 @@ buildRetainedNumeral dfun sel zero succ_con n = do
 Elaborate a non-negative 'HsIntegral' literal (or non-rebound @fromInteger n@)
 from a certified ground 'Num' instance's zero and successor constructors within
 the 'reductionDepth' limit, or as a boxed 'HsNatural' literal at 'Natural'.
+At 'Int', also a negative one, elaborate it to the boxed literal I# n#; see
+Note [Int literals in types] in GHC.Tc.Gen.HsType.
 Emit 'DE_SourceMethod' so the solver verifies that the lexical scope selects
 that same 'DFunId'.
 
@@ -6494,8 +6510,20 @@ tcCheckRetainedScalarArgM expected_mult0 reify domain0 arg0
                         cons_c c r = Core.mkConApp consDataCon [Core.Type charTy, mkCharExpr c, r]
                   ; return (foldr cons_c nil_c chars, expanded) }
           HsOverLit _ (OverLit OverLitRn{ol_from_fun = L _ from} (HsIntegral lit))
-            | let n = il_value lit, n >= 0
+            | let n = il_value lit, n >= 0 || expected `tcEqType` intTy
             -> do { (core, generated) <- tcRetainedNumeral expected from n
+                  ; return (core, L loc (XExpr (ExpandedThingTc (HSE (ExprCtxt expr) generated)))) }
+          -- A negated Int numeral. See Note [Int literals in types] in GHC.Tc.Gen.HsType.
+          NegApp _ (L _ (HsOverLit _ (OverLit OverLitRn{ol_from_fun = L _ from} (HsIntegral lit))))
+                   (SyntaxExprRn (HsVar _ neg))
+            | expected `tcEqType` intTy
+            -> do { let neg_name = unLocWithUserRdr neg
+                  ; mb_neg <- tcLookupIdMaybe neg_name
+                  ; case mb_neg >>= isClassOpId_maybe of
+                      Just cls | cls `hasKey` numClassKey -> pure ()
+                      _ -> failWithTc $ TcRnRetainedQuantificationError
+                             (RetainedLiteralConversion neg_name expected)
+                  ; (core, generated) <- tcRetainedNumeral expected from (negate (il_value lit))
                   ; return (core, L loc (XExpr (ExpandedThingTc (HSE (ExprCtxt expr) generated)))) }
           ExprWithTySig _ operand sig
             | isCompleteHsSig sig -> do

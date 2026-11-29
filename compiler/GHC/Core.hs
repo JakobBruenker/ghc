@@ -48,7 +48,7 @@ module GHC.Core (
         nativeFamilyConHead_maybe, nativeFamilyPromotedCon_maybe,
         containsIndexedConOperand, containsGeneralIndexedConOperand, containsRetainedCharLiteral,
         containsRetainedDataFamilyConOperand,
-        containsRetainedNaturalLiteral, isBoxedBigNaturalLiteral,
+        containsRetainedNaturalLiteral, isBoxedBigNaturalLiteral, isBoxedLiteralIndex,
         isNativeIndexAlt, isNativeIndexDataAlt, isNativeIndexAliasAlt, isNativeIndexAliasBinder,
         isNativeIndexedDataAlt, splitNativeIndexedDataAlt, isNativeIndexedGadtCon,
         isNativeIndexedGadtFieldDomain, isNativeRetainedGadtFieldType, isNewtypeRetainedDomain,
@@ -123,9 +123,9 @@ import GHC.Platform
 
 import GHC.Core.Type
 import GHC.Core.TyCo.Compare ( eqType )
-import GHC.Core.TyCo.Rep ( Type(TermVarTy, ClassAppTy, TyConApp, CastTy), Coercion(SubCo, SymCo, TransCo, AppCo, AxiomCo), Scaled(..) )
+import GHC.Core.TyCo.Rep ( Type(TermVarTy, ClassAppTy, TyConApp, CastTy, LitTy), TyLit(IntPrimTyLit), Coercion(SubCo, SymCo, TransCo, AppCo, AxiomCo), Scaled(..) )
 import qualified GHC.Core.TyCo.Subst as TyCoSubst
-import GHC.Builtin.KnownKeys ( boolTyConKey, charDataConKey, naturalNSDataConKey, naturalNBDataConKey )
+import GHC.Builtin.KnownKeys ( boolTyConKey, charDataConKey, intDataConKey, naturalNSDataConKey, naturalNBDataConKey )
 import {-# SOURCE #-} GHC.Builtin.WiredIn.Types (unmatchableDataConTy)
 import GHC.Core.Coercion
 import GHC.Core.Coercion.Axiom (CoAxiom, Unbranched, CoAxiomRule(UnbranchedAxiom), coAxiomArity, coAxiomTyCon)
@@ -3088,7 +3088,7 @@ exprToNativeCaseIndexWith _ (Var v)
 exprToNativeCaseIndexWith _ expr
   | Just index <- exprToNativeIndex expr
   , isNativeIndexType (typeKind index) || isNativeCaseValueIndex index
-    || isJust (isCharLitTy index) || isJust (isNumLitTy index)
+    || isBoxedLiteralIndex index
   = Just index
   | otherwise = Nothing
 
@@ -3129,6 +3129,9 @@ nativeIndexExprWith allow_conversions extra = go emptyVarEnv
       -- See Note [Boxed natural literal indices].
       | Just n <- boxedNaturalLiteral_maybe expr
       = Just (expr, mkNumLitTy n)
+      -- See Note [Boxed Int literal indices].
+      | Just (con, n) <- boxedIntLiteral_maybe expr
+      = Just (expr, mkPromotedDataConApp con [LitTy (IntPrimTyLit n)])
       | Var v <- expr, isNativeOpaqueValueId v
       = case lookupVarEnv env v of
           Just result@(_, index)
@@ -3373,6 +3376,9 @@ mapNativeIndexWithNatural mk_natural subst expr
       , Just con <- tyConSingleDataCon_maybe tc
       = Just (mkConApp con [mkCharLit c])
     from_index ty | Just n <- isNumLitTy ty, n >= 0 = mk_natural n
+    from_index ty
+      | Just (con, n) <- intLiteralIndex_maybe ty
+      = Just (mkConApp con [Lit (mkLitIntUnchecked n)])
     from_index (TermVarTy v)
       | isNativeOpaqueValueId v = Just (Var v)
     from_index (CastTy index delta)
@@ -3607,6 +3613,42 @@ boxedCharLiteral_maybe (App (Var worker) (Lit (LitChar c)))
   | Just con <- isDataConWorkId_maybe worker
   , con `hasKey` charDataConKey = Just c
 boxedCharLiteral_maybe _ = Nothing
+
+-- | Recognise a boxed Int literal I# n# and return its constructor.
+-- See Note [Boxed Int literal indices].
+boxedIntLiteral_maybe :: CoreExpr -> Maybe (DataCon, Integer)
+boxedIntLiteral_maybe (App (Var worker) (Lit (LitNumber LitNumInt n)))
+  | Just con <- isDataConWorkId_maybe worker
+  , con `hasKey` intDataConKey = Just (con, n)
+boxedIntLiteral_maybe _ = Nothing
+
+-- | Recognise the index 'I# n# of a boxed Int literal.
+-- See Note [Boxed Int literal indices].
+intLiteralIndex_maybe :: Type -> Maybe (DataCon, Integer)
+intLiteralIndex_maybe ty
+  | TyConApp tc args <- coreFullView ty
+  , Just con <- isPromotedDataCon_maybe tc
+  , con `hasKey` intDataConKey
+  , Just [LitTy (IntPrimTyLit n)] <- stripPromotedDataConMatchabilityArgs con args
+  = Just (con, n)
+  | otherwise = Nothing
+
+-- | Test for the index of a boxed Char, Natural or Int literal.
+isBoxedLiteralIndex :: Type -> Bool
+isBoxedLiteralIndex index
+  = isJust (isCharLitTy index) || isJust (isNumLitTy index)
+    || isJust (intLiteralIndex_maybe index)
+
+{- Note [Boxed Int literal indices]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A retained Int literal has the ordinary runtime form I# (LitNumber LitNumInt n).
+Its index is the promoted constructor application 'I# n#, where n# is the
+existing Int# type literal (IntPrimTyLit). This reuses the promotion of
+primitive literals: no new literal sort and no new interface tag. Two such
+indices are equal exactly when their literals are equal, and two different
+literals are apart. Rebuild the literal from the index with the same
+constructor. See Note [Int literals in types] in GHC.Tc.Gen.HsType.
+-}
 
 -- | Recognise a literal formed by the existing boxed Natural constructors.
 boxedNaturalLiteral_maybe :: CoreExpr -> Maybe Integer
@@ -4131,8 +4173,7 @@ isNativeIndexAliasBinder expr binder =
         || (isNativeOpaqueValueId binder &&
             maybe False boxed_index (exprToNativeCaseIndex expr)))
   where
-    boxed_index index = isNativeConstructedGadtIndex index
-      || isJust (isCharLitTy index) || isJust (isNumLitTy index)
+    boxed_index index = isNativeConstructedGadtIndex index || isBoxedLiteralIndex index
 
 -- | Convert a Boolean argument through the restricted frontend index language.
 exprToBoolIndex :: CoreExpr -> Maybe Type

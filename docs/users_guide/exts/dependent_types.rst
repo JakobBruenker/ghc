@@ -477,6 +477,26 @@ When no certified ``Num`` instance is in scope, a library can define an
 explicit ``FromNatural`` instance from ``GHC.TypeNats.Experimental`` in
 ``ghc-experimental``.
 
+At the expected kind ``Int``, a numeral in a type is the promoted ``'I# n#``,
+and a negative numeral is allowed (with :extension:`NegativeLiterals`). A
+retained argument at an ``Int`` domain can be a numeral, also a negated one,
+and its index is the same type. Equal numerals give equal indices, and
+different numerals are apart. GHC Proposal #378 (section 4.9) needs this::
+
+    data X (a :: Int) (b :: Int) = X
+
+    data T where
+      MkT :: forall (a :: Int) -> foreach (b :: Int) -> X a b -> T
+
+    ex7 :: T -> Int
+    ex7 (MkT a b x) = b          -- ex7 (MkT 1 2 X) == 2
+
+    three :: (3 :: Int) :~: 3
+    three = Refl
+
+Where the kind is not known yet, as in ``Proxy :: Proxy 3``, the numeral
+has kind ``Natural``. Write ``Proxy (3 :: Int)`` there.
+
 GHC also evaluates closed ground calls to ordinary functions at compile time
 during type checking::
 

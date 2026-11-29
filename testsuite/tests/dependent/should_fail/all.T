@@ -309,3 +309,4 @@ test('NativeClosedComputedPair', [req_interp, req_rts_linker, only_ways(['normal
 test('NativeRetainedFieldLazyPatternFail', normal, compile_fail, [''])
 test('NativeTypeRepRetainedIndexFail', normal, compile_fail, [''])
 test('NativeForEachForallOrNothingFail', normal, compile_fail, [''])
+test('NativeIntLiteralsApartFail', normal, compile_fail, [''])

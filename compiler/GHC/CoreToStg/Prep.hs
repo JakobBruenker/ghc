@@ -1298,9 +1298,9 @@ nameNativeIndexArg platform result_ty arg
   | otherwise = nativeIndexTransportError "an unsupported retained argument"
   where
     name_constructor normal index
-      | isJust (isCharLitTy index) || isJust (isNumLitTy index)
-      -- See Notes [Boxed character literal indices] and
-      -- [Boxed natural literal indices] in GHC.Core.
+      | isBoxedLiteralIndex index
+      -- See Notes [Boxed character literal indices],
+      -- [Boxed natural literal indices] and [Boxed Int literal indices] in GHC.Core.
       = name_value normal normal (mkNomReflCo index) id
       | Just (con, tys, build, fields) <- nativeConFields_maybe normal
       , not (null fields) || isNativeConstructedGadtIndex index
