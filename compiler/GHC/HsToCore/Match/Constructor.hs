@@ -21,8 +21,7 @@ import {-# SOURCE #-} GHC.HsToCore.Match ( match )
 import GHC.Hs
 import GHC.HsToCore.Binds
 import GHC.Core.ConLike
-import GHC.Core.Coercion ( MCoercion(..), coVarRole, coercionKind, coercionLKind
-                         , mkCoVarCo, mkUnbranchedAxInstCo, mkUnivCo )
+import GHC.Core.Coercion ( MCoercion(..), coercionLKind, mkUnbranchedAxInstCo )
 import GHC.Core.DataCon ( DataCon, dataConRepType, dataConTyCon, dataConTag
                        , dataConRepArgBinders, dataConRepArity, dataConContextFieldCount
                        , dataConHasRetainedResult, dataConSourceArity
@@ -39,9 +38,8 @@ import GHC.Core.Multiplicity
 import GHC.HsToCore.Monad
 import GHC.HsToCore.Errors.Types (DsMessage(DsRetainedPackagePatterns, DsLinearRetainedPackageRows))
 import GHC.HsToCore.Utils
-import GHC.Core ( Bind(NonRec), CoreExpr, Expr(Coercion, Var), splitNativeIndexedPatternEvidence )
-import GHC.Core.TyCo.Rep ( Type(DepFunTy, FunTy, ft_mult), UnivCoProvenance(PluginProv) )
-import GHC.Data.Pair ( Pair(..) )
+import GHC.Core ( CoreExpr, Expr(Var), splitNativeIndexedPatternEvidence )
+import GHC.Core.TyCo.Rep ( Type(DepFunTy, FunTy, ft_mult) )
 import GHC.Core.Utils ( applyTypeToArgs )
 import GHC.Core.Make ( mkCoreLets )
 import GHC.Utils.Misc
@@ -222,8 +220,8 @@ matchNewtypeCon var vars ty eqns
               (ppr var $$ ppr nt_co) $
 
     -- Push the newtype coercion into the 'MatchId' and continue with
-    -- the inner pattern, scoping any retained nominal constructor proof
-    -- and branch evidence immediately after the inner field pattern.
+    -- the inner pattern, scoping any branch evidence immediately after the
+    -- inner field pattern.
     do { eqns' <- traverse field_pat eqns
        ; match (var `castMatchId` MCo nt_co : vars) ty (NE.toList eqns') }
   where
@@ -240,25 +238,22 @@ matchNewtypeCon var vars ty eqns
               (newTyConCo (dataConTyCon dc)) arg_tys []
       -- nt_co :: N arg_tys ~R# fld_ty
 
-    -- Replace the constructor pattern with its inner field pattern,
-    -- binding any retained constructor coercion after the field pattern.
+    -- Replace the constructor pattern with its inner field pattern.
+    -- A newtype is never a retained index domain, so the pattern has no
+    -- retained constructor proof. See Note [No newtype domains for
+    -- retained binders] in GHC.Core.
     field_pat :: EquationInfoNE -> DsM EquationInfoNE
     field_pat ( EqnMatch { eqn_pat = L _ p, eqn_rest = rest })
       | ConPat
         { pat_con_ext = ConPatTc _arg_tys tvs dicts binds wrap ordered_binds
         , pat_args    = args
         } <- p
-      = assertPpr (null tvs && isIdHsWrapper wrap && null ordered_binds && all isCoVar dicts)
+      = assertPpr (null tvs && isIdHsWrapper wrap && null ordered_binds && null dicts)
                   (ppr con1 $$ ppr dicts) $
         dsTcEvBinds binds $ \ds_binds -> do
-          let proof_binds =
-                [ NonRec cv (Coercion (mkUnivCo (PluginProv "dependent-newtype") [] (coVarRole cv) lhs rhs))
-                | cv <- dicts
-                , let Pair lhs rhs = coercionKind (mkCoVarCo cv) ]
-              all_binds = proof_binds ++ ds_binds
-              scoped_rest
-                | null all_binds = rest
-                | otherwise      = EqnScope all_binds rest
+          let scoped_rest
+                | null ds_binds = rest
+                | otherwise     = EqnScope ds_binds rest
           return (prependPats (conArgPats fld_tys args) scoped_rest)
     field_pat eqn = pprPanic "matchNewtypeCon" (ppr eqn)
 
