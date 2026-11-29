@@ -231,10 +231,49 @@ The proof uses the in-scope Given and the child hole. A private
 runtime-binder comparison keeps its existing read-only scope.
 -}
 
--- | Is this the type of an occurrence of a rigid runtime index?
+-- | Is this the type of an occurrence of a rigid runtime index, or of a call
+-- that GHC cannot reduce? See Note [Opaque call indices].
 isOpaqueTermIndex :: Type -> Bool
 isOpaqueTermIndex (TermVarTy v) = isNativeOpaqueValueId v
+isOpaqueTermIndex ty@AppTy{} = isJust (nativeCallSpine_maybe ty)
+isOpaqueTermIndex ty@TermAppTy{} = isJust (nativeCallSpine_maybe ty)
 isOpaqueTermIndex _ = False
+
+{- Note [Opaque call indices]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC cannot reduce a call of a retained function variable. An example is the
+call cmp x x for a retained cmp :: a -> a -> Ordering. GHC Proposal #378,
+section "Term variables in types", says that such types are "equal only to
+themselves". Thus a call is an opaque index, as a retained variable is. A
+call is a spine that nativeCallSpine_maybe accepts.
+
+A Given about a call is then an edge for findRetainedIndexProof. Also,
+tryRetainedFamilyEquality can refine a call argument of a closed family
+application with that Given. For example:
+
+  step :: (a -> a -> Ordering) -> Ordering -> Bool
+  step _ EQ = True
+  ...
+
+  p :: forall a. foreach (cmp :: a -> a -> Ordering) -> foreach (x :: a)
+    -> cmp x x :~: EQ -> step cmp (cmp x x) :~: True
+  p cmp x prf = case prf of Refl -> Refl
+
+The match on Refl gives the Given EQ ~ cmp x x. The Wanted
+step cmp (cmp x x) ~ True then becomes step cmp EQ ~ True, and the family
+reduces it to True ~ True.
+
+The rules compare the whole call with tcEqType. Thus the Given about
+cmp x x does not prove an equality about cmp x y. A call is not a CanEqLHS,
+so the Given stays an irreducible constraint. It does not rewrite other
+constraints.
+
+A call has structure and a retained variable does not. When findPath finds
+no Given edge from a call argument, proveSub still compares the two calls
+by structure with finishEndpoint. Thus the Givens y ~ z and
+r ~ Just (cmp x y) prove r ~ Just (cmp x z). For a retained variable,
+finishEndpoint gives Nothing, so nothing changes.
+-}
 
 -- | Recover a nominal index equality from scoped homogeneous Givens.
 -- See Note [Using casted index Givens].
@@ -293,8 +332,10 @@ findRetainedIndexProof irreds lhs rhs = direct <|> chained
     proveSub fuel a b
       | sameEndpoint a b = Just (mkNomReflCo a)
       | fuel <= 0 = Nothing
-      | isOpaqueTermIndex a = findPath fuel a b
-      | isOpaqueTermIndex b = mkSymCo <$> findPath fuel b a
+      -- A call can also match by structure.
+      -- See Note [Opaque call indices].
+      | isOpaqueTermIndex a = findPath fuel a b <|> finishEndpoint fuel a b
+      | isOpaqueTermIndex b = (mkSymCo <$> findPath fuel b a) <|> finishEndpoint fuel a b
       | otherwise = finishEndpoint fuel a b
 
     graph = foldl' addArc emptyTypeMap edges

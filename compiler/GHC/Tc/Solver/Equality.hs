@@ -3982,8 +3982,8 @@ tryRetainedFamilyEquality ev lhs rhs
                  ; case sameFamily irreds of
                      Just result -> return (Just result)
                      Nothing -> do
-                       { (Reduction co1 lhs', tables1, uses1) <- specialize emptyVarSet irreds lhs (congruent lhs)
-                       ; (Reduction co2 rhs', tables2, uses2) <- specialize emptyVarSet irreds rhs (congruent rhs)
+                       { (Reduction co1 lhs', tables1, uses1) <- specialize [] irreds lhs (congruent lhs)
+                       ; (Reduction co2 rhs', tables2, uses2) <- specialize [] irreds rhs (congruent rhs)
                        ; return $ do
                            (mid_co, mid_uses) <- endpointProof irreds lhs' rhs'
                            guard (not (isReflCo co1 && isReflCo co2 && isReflCo mid_co))
@@ -4000,7 +4000,7 @@ tryRetainedFamilyEquality ev lhs rhs
       = Just (tc, args)
     family _ = Nothing
 
-    hasOpaqueIndex (TermVarTy v) = isNativeOpaqueValueId v
+    hasOpaqueIndex ty | isOpaqueTermIndex ty = True
     hasOpaqueIndex (CastTy ty _) = hasOpaqueIndex ty
     hasOpaqueIndex (TyConApp tc args)
       | isGenerativeTyCon tc Nominal = any hasOpaqueIndex args
@@ -4058,7 +4058,7 @@ tryRetainedFamilyEquality ev lhs rhs
 
     specialize seen irreds _ (Just (tc, args))
       | let (proofs, targets, refined) = unzip3 (map (refine seen irreds) args)
-            seen' = unionVarSets (seen : refined)
+            seen' = concat (seen : refined)
       , any (not . isReflCo) proofs
       , wellKinded (tyConKind tc) targets
       = if lengthIs targets (tyConArity tc)
@@ -4075,14 +4075,15 @@ tryRetainedFamilyEquality ev lhs rhs
             ; pure (step_co `mkTransRedn` rest_redn, tables', uses') }
     specialize _ _ ty _ = pure (mkReflRedn Nominal ty, [], [])
 
-    refine seen irreds a@(TermVarTy root)
-      | isNativeOpaqueValueId root
-      , not (root `elemVarSet` seen)
-      , Just (proof, target) <- foldIrreds (\irred rest -> candidate irreds root a irred <|> rest) irreds Nothing
-      = (proof, target, unitVarSet root)
-    refine _ _ a = (mkNomReflCo a, a, emptyVarSet)
+    -- See Note [Opaque call indices] in GHC.Tc.Solver.Irred.
+    refine seen irreds a
+      | isOpaqueTermIndex a
+      , not (any (tcEqType a) seen)
+      , Just (proof, target) <- foldIrreds (\irred rest -> candidate irreds a irred <|> rest) irreds Nothing
+      = (proof, target, [a])
+    refine _ _ a = (mkNomReflCo a, a, [])
 
-    candidate irreds root a irred
+    candidate irreds a irred
       | given@CtGiven{} <- irredCtEvidence irred
       , EqPred NomEq l r <- classifyCtEvidence given
       = known l <|> known r
@@ -4091,15 +4092,15 @@ tryRetainedFamilyEquality ev lhs rhs
         known (CastTy ty _) = known ty
         known ty@(TyConApp tc _)
           | isPromotedDataCon tc
-          , safeRetainedTarget root ty
+          , safeRetainedTarget a ty
           , Just proof <- argument irreds a ty
           = Just (proof, ty)
         known _ = Nothing
 
-    safeRetainedTarget root = go
+    safeRetainedTarget index = go
       where
         go (TyVarTy tv) = go (varType tv)
-        go (TermVarTy v) = v /= root && isNativeOpaqueValueId v && go (varType v)
+        go ty@(TermVarTy v) = not (ty `tcEqType` index) && isNativeOpaqueValueId v && go (varType v)
         go (LitTy _) = True
         go (CoercionTy _) = True
         go (CastTy ty _) = go ty
