@@ -377,6 +377,10 @@ data DriverMessage where
   -- | A binding contains a native form outside the retained optimizer.
   DriverUnsupportedRetainedBinding :: !(Maybe OccName) -> !Int -> DriverMessage
 
+  -- | A module with native dependent Core uses an unsupported compiler option.
+  -- The string names the option.
+  DriverUnsupportedRetainedOption :: !String -> DriverMessage
+
   DriverHomePackagesNotClosed :: ![(UnitId, UnitId)] -> DriverMessage
 
   {-| DriverInconsistentUnitDependencies is an error that occurs when one unit

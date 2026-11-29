@@ -524,7 +524,7 @@ DepPluginsPackageDb:
 	! $(HC_BASE) $$pflags --make -O0 -dynamic -package test-general-plugins -fplugin=TestCoreMutatePlugin -i -ineg_m2 -odir neg_m2/b -hidir neg_m2/b neg_m2/MutatedClient.hs > neg_m2/out.log 2>&1; \
 	grep -Eq '\[GHC-(70565|68947|05617)\]' neg_m2/out.log; \
 	! $(HC_BASE) $$pflags -O0 -dynamic -c -package test-general-plugins -fplugin=TestLatePlugin -odir neg_late -hidir neg_late plugins_package_db/NativeLate.hs > neg_late/out.log 2>&1; \
-	grep -Fq 'Native dependent Core cannot enter late plugins' neg_late/out.log
+	grep -Fq '[GHC-47213]' neg_late/out.log && grep -Fq 'does not support late plugins' neg_late/out.log
 
 # 8. Plugin package DB exercising the dependent-obs-eq plugin.
 #    The recipe builds dependent-obs-eq only in the dynamic way. Every compile

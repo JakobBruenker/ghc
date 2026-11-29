@@ -403,6 +403,7 @@ type family GhcDiagnosticCode c = n | n -> c where
   GhcDiagnosticCode "DriverCannotOptimizeErasedPackage"             = Outdated 36962
   GhcDiagnosticCode "DriverUnsupportedRetainedRule"                 = 51063
   GhcDiagnosticCode "DriverUnsupportedRetainedBinding"              = 59107
+  GhcDiagnosticCode "DriverUnsupportedRetainedOption"               = 47213
   GhcDiagnosticCode "DriverHomePackagesNotClosed"                   = 03271
   GhcDiagnosticCode "DriverInconsistentUnitDependencies"            = 51987
   GhcDiagnosticCode "DriverInconsistentDynFlags"                    = 74335

@@ -238,6 +238,9 @@ instance Diagnostic DriverMessage where
         [ text "The dependent optimizer does not support all Core forms"
             <+> maybe (text "in this module") (\b -> text "in" <+> quotes (ppr b)) binder <+> (text "at -O" <> int level <> char '.')
         , text "Compile this module with -O0." ]
+    DriverUnsupportedRetainedOption option ->
+      mkSimpleDecorated $
+        text "A module with retained dependent types does not support" <+> text option <> char '.'
     DriverRedirectedNoMain mod_name
       -> mkSimpleDecorated $ (text
                        ("Output was redirected with -o, " ++
@@ -377,6 +380,8 @@ instance Diagnostic DriverMessage where
       -> ErrorWithoutFlag
     DriverUnsupportedRetainedBinding {}
       -> ErrorWithoutFlag
+    DriverUnsupportedRetainedOption {}
+      -> ErrorWithoutFlag
     DriverRedirectedNoMain {}
       -> ErrorWithoutFlag
     DriverHomePackagesNotClosed {}
@@ -459,6 +464,8 @@ instance Diagnostic DriverMessage where
     DriverUnsupportedRetainedRule {}
       -> noHints
     DriverUnsupportedRetainedBinding {}
+      -> noHints
+    DriverUnsupportedRetainedOption {}
       -> noHints
     DriverRedirectedNoMain {}
       -> noHints

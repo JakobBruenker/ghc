@@ -2148,6 +2148,8 @@ speculation on the native path. Force STG Lint after erasure. Repeat the
 option check at the object and bytecode entries for direct API callers.
 Reject module plugins, profiling, JavaScript code generation, and
 -fwrite-if-simplified-core before those paths can consume dependent Core.
+Report such an option as a user error (DriverUnsupportedRetainedOption),
+not as an unimplemented feature.
 GHCi declarations, loaded source modules, and -fbyte-code -no-link share
 the checked CorePrep and STG pipeline. The optional .gbc writer serializes
 the resulting bytecode.

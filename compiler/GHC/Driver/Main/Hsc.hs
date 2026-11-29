@@ -72,8 +72,8 @@ import GHC.HsToCore.Breakpoints.Types (ModBreaks)
 
 import GHC.Core
 import GHC.Core.Dependent
-    ( supportsScopedDictionaryCore, hasNativeDependentProgram, rejectNativeDependentProgram
-    , hasNativeDependentExpr, rejectNativeDependentExpr, hasRetainedRuleHead )
+    ( supportsScopedDictionaryCore, hasNativeDependentProgram
+    , hasNativeDependentExpr, hasRetainedRuleHead )
 import GHC.Core.DataCon ( dataConWorkId, dataConWrapId_maybe )
 import GHC.Core.TyCon ( TyCon, isTypeDataTyCon, tyConDataCons_maybe )
 import GHC.Types.Id ( idType )
@@ -95,6 +95,8 @@ import GHC.Unit.Home.PackageTable
 import qualified GHC.Unit.Home.Graph as HUG
 
 import GHC.Types.SourceError
+import GHC.Types.SrcLoc ( noSrcSpan )
+import GHC.Utils.Error ( mkPlainErrorMsgEnvelope )
 import GHC.Types.SafeHaskell
 import GHC.Types.Error
 import GHC.Types.Name.Cache ( newNameCache )
@@ -182,27 +184,29 @@ checkNativeDependentModule hsc_env binds rules tycons = do
   let native = native_body || not (null retained_heads)
       dflags = hsc_dflags hsc_env
       opt_level = nativeOptLevel dflags
-      reject phase = do
-        rejectNativeDependentProgram phase binds rules
-        mapM_ (rejectNativeDependentExpr phase) (nativeDependentConstructors tycons ++ retained_heads)
+      -- An unsupported option is a user error, not a compiler bug.
+      unsupported option = throwOneError (initSourceErrorContext dflags) $
+        mkPlainErrorMsgEnvelope noSrcSpan (GhcDriverMessage (DriverUnsupportedRetainedOption option))
   when native $ do
     -- See Note [Compiling native dependent modules] in GHC.Driver.Main.Passes.
+    -- Check the interface option first: with -fno-code it is the reason
+    -- that the module reaches this check without a backend.
+    when (gopt Opt_WriteIfSimplifiedCore dflags && not (supportsScopedDictionaryCore binds)) $
+      unsupported "-fwrite-if-simplified-core"
     unless (backendGeneratesCode (backend dflags)) $
-      reject "module compilation without an object or bytecode backend"
+      unsupported "compilation without an object or bytecode backend"
     when (backendUseJSLinker (backend dflags) || platformArch (targetPlatform dflags) == ArchJavaScript) $
-      reject "JavaScript code generation"
+      unsupported "the JavaScript backend"
     when (profAuto dflags /= NoProfAuto
           || not (null (callerCcFilters dflags))
           || any (`gopt` dflags) [ Opt_ProfLateInlineCcs, Opt_ProfLateCcs
                                 , Opt_ProfLateOverloadedCcs, Opt_ProfLateoverloadedCallsCCs ]) $
-      reject "profiling or late cost-centre insertion"
+      unsupported "automatic or late cost-centre insertion (-fprof-auto, -fprof-callers or -fprof-late)"
     when (usesOptimizedFlags dflags && isNothing opt_level) $
-      reject "optimized module compilation with these options (use -O0 or a standard -O1 or -O2 native object pipeline)"
-    when (gopt Opt_WriteIfSimplifiedCore dflags && not (supportsScopedDictionaryCore binds)) $
-      reject "Core interface serialization (use -fno-write-if-simplified-core)"
+      unsupported "these optimisation flags (use -O0, or -O1 or -O2 with a native object backend)"
     -- See Note [Plugin hooks and Dependent Haskell pipelines] in GHC.Driver.Plugins.
     when (hasActiveLatePlugins hsc_env) $
-      reject "late plugins"
+      unsupported "late plugins"
   return native
 
 -- | Detect retained Core in the checked module, including implicit constructors.
