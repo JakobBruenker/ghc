@@ -5,12 +5,22 @@ module GHC.Tc.Gen.SizeChange
   , SctGraph (..)
   , mkSctGraph
   , composeSct
+  , SizePat (..)
+  , SizeArg (..)
+  , sizeRel
+  , callGraph
   , SctVerdict (..)
   , sizeChange
   , checkSctGraphs
   ) where
 
 import GHC.Prelude
+
+import GHC.Core.DataCon (DataCon)
+import GHC.Core.TyCo.Compare (eqTypes)
+import GHC.Core.TyCo.Rep (Type)
+import GHC.Types.Id (Id)
+import GHC.Utils.Misc (equalLength)
 
 import Data.List (sortBy)
 import qualified Data.Map.Strict as Map
@@ -21,13 +31,14 @@ Certify termination of self-recursive and mutually recursive nominal
 `SourceTable` equations using the Size-Change Termination (SCT) criterion of
 Lee, Jones, and Ben-Amram (POPL 2001, Theorem 4):
   1. For each call from function `f` (with pattern row `pats`) to `g` (with
-     argument list `args`) in the SCC, build a `SctGraph f g` containing:
-       * `i ->_strict j` when `args !! j` syntactically equals `corePatToRhs sub`
-         for a strict constructor subpattern `sub` of `pats !! i`;
-       * `i ->_eq j` when `args !! j` syntactically equals `corePatToRhs (pats !! i)`.
+     argument list `args`) in the SCC, build a `SctGraph f g` (`callGraph`)
+     containing:
+       * `i ->_strict j` when `args !! j` syntactically equals a strict
+         constructor subpattern of `pats !! i`;
+       * `i ->_eq j` when `args !! j` syntactically equals `pats !! i`.
+     `sizeRel` compares one argument with one pattern.
      Nested recursive calls (such as `ack m (ack (S m) n)`) emit separate
      call graphs for both the inner and outer calls.
-     `buildCallSctGraph` in GHC.Tc.Gen.SourceTable builds these graphs.
   2. Compute the transitive closure of the call graphs under edge composition
      (retaining the stronger `SctStrict` bound when two paths connect `(i, k)`),
      bounded at 512 graphs so pathological specifications fail closed cleanly.
@@ -73,6 +84,47 @@ composeSct (SctGraph f1 g1 es1) (SctGraph g2 h2 es2)
     comp SctStrict _       = SctStrict
     comp _       SctStrict = SctStrict
     comp SctEq   SctEq     = SctEq
+
+-- | The pattern of one parameter in a row.
+data SizePat = SizeVar !Id | SizeCon !DataCon ![Type] ![SizePat]
+
+-- | An argument of a call, as far as a pattern can describe it.
+data SizeArg
+  = ArgVar !Id
+  | ArgCon !DataCon ![Type] ![SizeArg]
+  | ArgOther
+
+patArg :: SizePat -> SizeArg
+patArg (SizeVar v)        = ArgVar v
+patArg (SizeCon dc ts ps) = ArgCon dc ts (map patArg ps)
+
+strictSubPats :: SizePat -> [SizePat]
+strictSubPats (SizeVar _)      = []
+strictSubPats (SizeCon _ _ ps) = ps ++ concatMap strictSubPats ps
+
+sameArg :: SizeArg -> SizeArg -> Bool
+sameArg (ArgVar a) (ArgVar b) = a == b
+sameArg (ArgCon dc1 ts1 as1) (ArgCon dc2 ts2 as2) =
+  dc1 == dc2 && equalLength ts1 ts2 && eqTypes ts1 ts2 &&
+  equalLength as1 as2 && and (zipWith sameArg as1 as2)
+sameArg _ _ = False
+
+-- | Compare an argument with the pattern of a parameter.
+-- See Note [Size-change termination].
+sizeRel :: SizePat -> SizeArg -> Maybe SctRel
+sizeRel pat arg
+  | any (sameArg arg . patArg) (strictSubPats pat) = Just SctStrict
+  | sameArg arg (patArg pat)                        = Just SctEq
+  | otherwise                                       = Nothing
+
+-- | The graph of one call from function @src@, in a row with the parameter
+-- patterns @pats@, to function @dst@ with the arguments @args@.
+callGraph :: Int -> [SizePat] -> Int -> [SizeArg] -> SctGraph
+callGraph src pats dst args = mkSctGraph src dst
+  [ ((i, j), rel)
+  | (i, pat_i) <- zip [0 ..] pats
+  , (j, arg_j) <- zip [0 ..] args
+  , Just rel <- [sizeRel pat_i arg_j] ]
 
 -- | The result of the size-change test.
 data SctVerdict

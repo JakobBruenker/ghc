@@ -98,7 +98,7 @@ import GHC.Iface.Load (loadInterfaceForName)
 import qualified GHC.LanguageExtensions as LangExt
 import GHC.Settings (UnitSettings(unitSettings_ghcInternalUnitId))
 import GHC.Tc.Errors.Types (RetainedQuantificationError(..), TcRnMessage(..))
-import GHC.Tc.Gen.SizeChange (SctGraph, SctRel (..), mkSctGraph, checkSctGraphs)
+import GHC.Tc.Gen.SizeChange (SctGraph, SizeArg (..), SizePat (..), callGraph, checkSctGraphs)
 import GHC.Tc.Instance.Family (tcGetFamInstEnvs)
 import GHC.Tc.TyCl.Build (newImplicitBinder)
 import GHC.Tc.Types (SourceCheckState(..), SourceRuleUses(..), TcGblEnv(..), tcVisibleOrphanMods)
@@ -5299,42 +5299,14 @@ sourceTableTyCons local final_exports raw_binds = do
          all (\tc -> builtin tc || not_boot (tyConName tc)) (sourceEquationDatatypes tables)
 
 -- See Note [Size-change termination] in GHC.Tc.Gen.SizeChange.
-corePatToRhs :: CorePat -> CoreRhs
-corePatToRhs (PatVar v)        = RhsVar v
-corePatToRhs (PatCon dc ts fs) = RhsCon dc ts (map corePatToRhs fs)
-
-strictCoreSubPats :: CorePat -> [CorePat]
-strictCoreSubPats (PatVar _)      = []
-strictCoreSubPats (PatCon _ _ fs) = fs ++ concatMap strictCoreSubPats fs
-
-sameCoreRhs :: CoreRhs -> CoreRhs -> Bool
-sameCoreRhs (RhsVar a) (RhsVar b) = a == b
-sameCoreRhs (RhsCon dc1 ts1 as1) (RhsCon dc2 ts2 as2) =
-  dc1 == dc2 && equalLength ts1 ts2 && eqTypes ts1 ts2 &&
-  equalLength as1 as2 && and (zipWith sameCoreRhs as1 as2)
-sameCoreRhs (RhsCall tc1 ts1 as1) (RhsCall tc2 ts2 as2) =
-  tyConName tc1 == tyConName tc2 && equalLength ts1 ts2 && eqTypes ts1 ts2 &&
-  equalLength as1 as2 && and (zipWith sameCoreRhs as1 as2)
-sameCoreRhs (RhsSelf ts1 as1) (RhsSelf ts2 as2) =
-  equalLength ts1 ts2 && eqTypes ts1 ts2 &&
-  equalLength as1 as2 && and (zipWith sameCoreRhs as1 as2)
-sameCoreRhs (RhsApply f1 as1) (RhsApply f2 as2) =
-  f1 == f2 && equalLength as1 as2 && and (zipWith sameCoreRhs as1 as2)
-sameCoreRhs (RhsTupleProj s1 l1 r1) (RhsTupleProj s2 l2 r2) =
-  (case (s1, s2) of { (CLeft, CLeft) -> True; (CRight, CRight) -> True; _ -> False }) &&
-  l1 `eqType` l2 && sameCoreRhs r1 r2
-sameCoreRhs _ _ = False
-
 buildCallSctGraph :: Int -> [CorePat] -> Int -> [CoreRhs] -> SctGraph
-buildCallSctGraph src pats dst args = mkSctGraph src dst
-  [ ((i, j), rel)
-  | (i, pat_i) <- zip [0 ..] pats
-  , let full_rhs = corePatToRhs pat_i
-        sub_rhss = map corePatToRhs (strictCoreSubPats pat_i)
-  , (j, arg_j) <- zip [0 ..] args
-  , Just rel <- [ if any (sameCoreRhs arg_j) sub_rhss then Just SctStrict
-                  else if sameCoreRhs arg_j full_rhs then Just SctEq
-                  else Nothing ] ]
+buildCallSctGraph src pats dst args = callGraph src (map sizePat pats) dst (map sizeArg args)
+  where
+    sizePat (PatVar v)        = SizeVar v
+    sizePat (PatCon dc ts fs) = SizeCon dc ts (map sizePat fs)
+    sizeArg (RhsVar v)        = ArgVar v
+    sizeArg (RhsCon dc ts as) = ArgCon dc ts (map sizeArg as)
+    sizeArg _                 = ArgOther
 
 checkSingleSizeChangeTermination :: CompiledCoreTable -> Bool
 checkSingleSizeChangeTermination cct =
