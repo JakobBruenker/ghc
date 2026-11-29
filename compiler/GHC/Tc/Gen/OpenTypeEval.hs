@@ -36,7 +36,7 @@ import GHC.Core.TyCon
   ( TyCon, closedFamilyTyConCoAxiom_maybe, isBoxedDataTyCon, isNewTyCon
   , newTyConCo_maybe, tyConArity, tyConDataCons, tyConName )
 import GHC.Core.Predicate (classMethodInstTy, getClassPredTys_maybe, isUnaryClass)
-import GHC.Core.TyCo.FVs (tyCoVarsOfTypeList)
+import GHC.Core.TyCo.FVs (anyFreeVarsOfType, tyCoVarsOfTypeList)
 import GHC.Core.TyCo.Rep (Scaled(..), Type(AppTy, TermAppTy, TermVarTy, TyVarTy))
 import GHC.Core.Type (Kind, PredType, Type, FunTyFlag(FTF_T_T), getTyVar_maybe, isLiftedDataOrNewTyCon, isLiftedTypeKind, isManyTy,
                       isNativeOpaqueValueId, mkTyConApp, mkTyVarTy, mkVisFunTyManyU,
@@ -59,7 +59,7 @@ import GHC.Tc.Utils.Env (tcGetInstEnvs)
 import GHC.Tc.Utils.Monad (TcM, getGblEnv, getTopEnv, initIfaceLcl, initIfaceTcRn,
                            liftIO, newTcRef, newUnique, readTcRef, tcg_imports,
                            tcg_rdr_env, tcg_semantic_mod, tcg_local_open_defs, tcg_local_open_owners, updTcRef)
-import GHC.Tc.Utils.TcType (TcTyVarDetails(SkolemTv), isTyFamFree, noFreeVarsOfType, tcEqType, tcSplitDFunTy, tcSplitSigmaTy)
+import GHC.Tc.Utils.TcType (TcTyVarDetails(SkolemTv), isMetaTyVar, isTyFamFree, noFreeVarsOfType, tcEqType, tcSplitDFunTy, tcSplitSigmaTy)
 import GHC.Types.Basic (mkIntWithInf)
 import GHC.Types.Id (Id, idName, idType, isClassOpId_maybe, mkSysLocal, realIdUnfolding, sourceTableId_maybe)
 import GHC.Types.Id.Make (mkDictSelRhs)
@@ -247,8 +247,9 @@ observeOpenType local_call indexed instantiated result_kind operands
       , Just (worker, proofs, field_types) <- openIndexedDataCon con (typeKind ty) source
       , kindsMatch fields field_types
       = OpenConstructor con (map Type worker ++ map Coercion proofs) <$> traverse checkedOperand fields
+      -- See Note [Type operands of open calls].
       | isLiftedTypeKind (typeKind ty)
-      , noFreeVarsOfType ty, isTyFamFree ty
+      , not (anyFreeVarsOfType isMetaTyVar ty)
       = Just (OpenGroundType ty)
       -- See Note [Ground type operands of local calls].
       | Just (FTF_T_T, _, mult, _, _) <- splitFunTy_maybe (typeKind ty)
@@ -300,6 +301,25 @@ observeOpenType local_call indexed instantiated result_kind operands
       unique <- newUnique
       pure (mkSysLocal (fsLit "open-type-operand") unique manyDataConTy kind)
 observeOpenType _ _ _ _ _ = pure (Left InvalidInput)
+
+{- Note [Type operands of open calls]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An operand of kind Type is opaque to the observer, so any such operand is
+admitted: Fin One, Fin (Succ Zero), Fin (Succ n) for a rigid n, and a call
+such as T:finSucc Zero. Readback returns the operand unchanged, because it
+cannot apply or inspect it. So a free variable of the operand cannot meet a
+binder of the callee, and a family in the operand stays for the solver.
+'tcTryOpenTypeCall' first rewrites the operand with the family axioms, so a
+reducible call such as T:add One Zero becomes the constructor Succ One, which
+the observer can match.
+
+The open path in 'tcTermAppInType' admits every operand built from type
+constructors, promoted constructors, and rigid variables. If an operand
+still has no representation, for example a Nat-valued call that does not
+reduce, the observer reports InvalidInput, and GHC tries the closed path, as
+it did before. A function-valued operand must be closed; see
+Note [Readback of a rigid callback application] in "GHC.Core.OpenWhnf".
+-}
 
 {- Note [Ground type operands of local calls]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -296,3 +296,4 @@ test('NativeNewtypeRetainedFieldIface',
 test('NativeNewtypeRetainedSig', normal, compile_fail, [''])
 test('NativeNewtypeNestedRetained', normal, compile_fail, [''])
 test('NativeOpaqueUncertifiedCallsFail', normal, compile_fail, [''])
+test('NativeOpenTypeOperandsStuck', normal, compile_fail, [''])

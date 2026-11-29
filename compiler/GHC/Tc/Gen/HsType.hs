@@ -3937,12 +3937,15 @@ tcTermAppInType mode rn_ty exp_kind
               , equalLength domains args
               , let is_open_arg = is_local_open_operand
               , is_local || any is_open_arg args || not (null exp_ty_args)
-              , all (\a -> is_open_arg a || isClosedConTypeOperand a) args
+              -- See Note [Type operands of open calls] in GHC.Tc.Gen.OpenTypeEval.
+              , all is_type_operand args
               -> do outcome <- tcTryOpenTypeCall mode name fun sig exp_ty_args args
                     case outcome of
                       Right (result, result_kind) -> checkExpKind mode rn_ty result result_kind exp_kind
                       Left (UnavailableDefinition _ MissingTemplate)
                         | not is_local, null exp_ty_args -> stage3_closed_or_uninterp is_local rdr name fun args
+                      Left InvalidInput
+                        | null exp_ty_args, not (null args) -> stage3_closed_or_uninterp is_local rdr name fun args
                       Left err -> stage4_uninterp fun (reportOpenTypeFailure name err)
               | ordinary_call, null exp_ty_args
               , not is_local || isJust (lookupNameEnv (tcg_local_open_defs env) name) || isJust (isClassOpId_maybe fun)
@@ -4188,6 +4191,25 @@ tcTermAppInType mode rn_ty exp_kind
       HsFunTy _ _ a b     -> is_type_constructor_app a && is_type_constructor_app b
       HsStarTy _          -> True
       _ -> False
+
+    -- An operand built from type constructors, promoted constructors, and
+    -- rigid variables. See Note [Type operands of open calls] in
+    -- GHC.Tc.Gen.OpenTypeEval.
+    is_type_operand arg = case unLoc (ignoreParens arg) of
+      HsTyVar _ _ (L _ (WithUserRdr _ nm)) ->
+        isTyConName nm || isDataConName nm || isTyVarName nm
+        || isJust (lookupNameEnv (mode_indices mode) nm)
+      HsAppTy _ f a                -> is_type_operand f && is_type_operand a
+      HsAppKindTy _ f k            -> is_type_operand f && is_type_operand k
+      HsListTy _ t                 -> is_type_operand t
+      HsTupleTy _ _ ts             -> all is_type_operand ts
+      HsFunTy _ _ a b              -> is_type_operand a && is_type_operand b
+      HsExplicitListTy _ _ ts      -> all is_type_operand ts
+      HsExplicitTupleTy _ _ ts     -> all is_type_operand ts
+      HsKindSig _ t _              -> is_type_operand t
+      HsOpTy _ l op r              -> all is_type_operand [l, op, r]
+      HsStarTy _                   -> True
+      _ -> isOpenTypeOperand mode arg || isClosedConTypeOperand arg
 
     retained_identity_operand arg
       | L _ (HsTyVar _ NotPromoted (L _ (WithUserRdr _ operand))) <- ignoreParens arg
@@ -4495,7 +4517,13 @@ tcTryOpenTypeCall mode name fun (tvs, domains, result_tpl, wrap) exp_ty_args arg
       _ -> pure ()
   ty_args     <- liftZonkM (zonkTcTypes ty_args1)
   result_kind <- liftZonkM (zonkTcType res_k2)
-  operands    <- liftZonkM (zonkTcTypes operands2)
+  zonked_ops  <- liftZonkM (zonkTcTypes operands2)
+  -- See Note [Type operands of open calls] in GHC.Tc.Gen.OpenTypeEval.
+  norm_loc    <- getCtLocM AnnOrigin Nothing
+  operands    <- forM zonked_ops $ \op ->
+    if isTyFamFree op || anyFreeVarsOfType isMetaTyVar op
+      then pure op
+      else reductionReducedType <$> tcRewriteFamilyAxioms norm_loc op
   if anyVarSet isMetaTyVar (tyCoVarsOfTypes (result_kind : ty_args))
      || not (all (\t -> tcIsLiftedTypeKind (typeKind t) || tcIsLiftedTypeKind (typeKind (typeKind t))) ty_args)
     then pure (Left InvalidInput)
