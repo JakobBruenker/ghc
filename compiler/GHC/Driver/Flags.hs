@@ -1255,7 +1255,7 @@ warnFlagNames wflag = case wflag of
   Opt_WarnRuleLhsEqualities                       -> "rule-lhs-equalities" :| []
   Opt_WarnUnusableUnpackPragmas                   -> "unusable-unpack-pragmas" :| []
   Opt_WarnPatternNamespaceSpecifier               -> "pattern-namespace-specifier" :| []
-  Opt_WarnUnrecognisedModifiers                   -> "unrecognised-modifiers" :| []
+  Opt_WarnUnrecognisedModifiers                   -> "unrecognised-modifiers" :| ["unrecognized-modifiers"]
   Opt_WarnSemaphoreOpenFailure                   -> "semaphore-open-failure" :| []
   Opt_WarnDefaultedCallStack                      -> "defaulted-callstack" :| []
   Opt_WarnPunBindings                             -> "pun-bindings" :| []

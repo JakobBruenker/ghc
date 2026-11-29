@@ -220,3 +220,4 @@ test('NativeUncalledColumn',
      [extra_files(['NativeUncalledColumnProv.hs'])],
      multimod_compile, ['NativeUncalledColumn', '-v0 -dcore-lint'])
 test('NativeRetainedGivenCongruence', normal, compile, ['-dcore-lint'])
+test('NativeUnrecognizedModifiersFlag', normal, compile, ['-Werror -Wno-unrecognized-modifiers'])

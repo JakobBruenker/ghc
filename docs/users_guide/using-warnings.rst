@@ -2859,6 +2859,13 @@ of ``-W(no-)*``.
       f :: a %True -> a
       g :: a %(k :: Int) -> a
 
+.. ghc-flag:: -Wunrecognized-modifiers
+    :shortdesc: alias for :ghc-flag:`-Wunrecognised-modifiers`
+    :type: dynamic
+    :reverse: -Wno-unrecognized-modifiers
+
+    Alias for :ghc-flag:`-Wunrecognised-modifiers`
+
 .. ghc-flag:: -Wsemaphore-open-failure
     :shortdesc: warn when GHC cannot open the ``-jsem`` semaphore.
     :type: dynamic
