@@ -685,13 +685,17 @@ tcRetainedAmbientIndices invalid_reason hs_ty
                   ; if isJust mb_rep
                     then return Nothing
                     else do
-                      { unless (not (isExternalName name)
-                                && isManyTy (idMult index)
+                      { let mult     = idMult index
+                            flexible = maybe False isMetaTyVar (getTyVar_maybe mult)
+                      ; unless (not (isExternalName name)
+                                && (isManyTy mult || flexible)
                                 && isNativeOpaqueValueId index) invalid_index
                       ; level <- getThLevel
                       ; case level of
                           Comp -> return ()
                           _ -> failWithTc $ TcRnRetainedQuantificationError RetainedStaging
+                      ; when flexible $ tcSubMult (OccurrenceOf name) ManyTy mult
+                      ; index <- zonkIdIfNeeded index
                       ; return (Just (name, index)) } }
              _ | isTyVarName name -> return Nothing
                | otherwise -> do
@@ -1237,6 +1241,15 @@ the local type environment, zonk its type and multiplicity without changing its
 'Unique', and require a local unrestricted 'Id' of a supported closed index
 domain (or an ordinary function type at a call head; see Note [Source opaque
 call indices]).
+
+A case alternative binds its fields with a multiplicity metavariable, as in
+
+  h :: Nat -> Type
+  h x = case x of { Zero -> Fin Zero; Succ n -> Fin n }
+
+An unsigned let binding can also have a multiplicity metavariable. Unify such
+a multiplicity with Many when a type uses the variable. A lambda, an
+equation, or \case binds the same field with Many already.
 
 Seed 'mode_indices' only with runtime 'Name's referenced by this signature,
 excluding the signature's own @foreach@ binders. A @let@ alias supplies no
