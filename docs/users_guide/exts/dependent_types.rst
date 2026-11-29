@@ -439,6 +439,35 @@ shared-type binder groups, and dot or bar delimiters:
   ``let i = b.inner in i.letters`` instead. Dependent record update checks
   interrelated fields together.
 
+Limits of the draft proposals
+-----------------------------
+
+:extension:`ExistentialTypes` and :extension:`ExtendedLet` follow the current
+text of the unaccepted draft proposals #473 (pull request head
+``72de21d16a``) and #523 (pull request head ``f7861dfa72``). Their design can
+change. GHC does not yet implement these parts of draft #473:
+
+- Opening an inferred ``c /\ t`` and assuming ``c`` anywhere in the innermost
+  lambda or ``case`` (rule IGiven), and the draft's rule that rejects a
+  constraint that two such assumptions can solve. This needs assumptions that
+  become available after their scope starts, and a new kind of assumption in
+  the constraint solver. Use ``withEvidence``, ``discardEvidence`` or a match
+  on ``MkCPair``.
+- ``Witness`` as a type-level function of an expression. This needs
+  expressions in types. ``GHC.Exists.Witness`` is a different type: an erased
+  witness token.
+- An existential whose body has an unlifted kind ``TYPE rep``. The body of
+  ``exists`` must have kind ``Type``. This needs a change to the Core type of
+  existentials and a strict opening of a package.
+- Substitution of let-bound variables in the type of a ``let`` expression
+  (rule Let). For example, ``(let x = mk True in snd x) (fst (mk True))`` is
+  rejected, because the two packages do not share a witness. This also needs
+  expressions in types.
+- The ``@Pack`` form in expressions and patterns, and ``(/\#)``. Write
+  ``Pack @w`` to give a witness.
+
+Of draft #523, GHC does not yet implement wildcards in local synonyms.
+
 Term promotion, large eliminations, and compile-time evaluation
 ---------------------------------------------------------------
 
