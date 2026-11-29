@@ -29,7 +29,7 @@ This document summarizes how GHC implements [GHC Proposal #378 (*Design for Depe
 
 | Proposal | Feature | GHC Implementation |
 | :--- | :--- | :--- |
-| **`#281`** (and `#626`) | Visible `forall` (`forall a ->`), `type` herald, and `T2T` | Enabled via `RequiredTypeArguments` (implied by `DependentTypes`). `T2T` maps unadorned types, `foreach`, `exists`, `some`, and operator sections in required type arguments. |
+| **`#281`** (and `#626`) | Visible `forall` (`forall a ->`), `type` herald, and `T2T` | Enabled via `RequiredTypeArguments` (implied by `DependentTypes`). `T2T` maps unadorned types, `foreach`, and operator sections in required type arguments. `exists` and `some` are variables in term syntax, so these types need the `type` herald there. |
 | **`#282`** (and `#583`) | `OverloadedRecordDot` on dependent records and sums | Dot projection `r.field` and `Sigma` projection (`p.first`, `p.second`) substitute `r` into dependent field result types; dependent record updates check interrelated fields together. |
 | **`#425`** | Invisible `@k` binders in type declarations and `NoCUSKs` | `DependentTypes` implies `StandaloneKindSignatures` (which disables `CUSKs`). `CUSKs` remains enabled in `Haskell98` and `Haskell2010` for backward compatibility, with `-Wcusks` available for migration. |
 | **`#448`** | `TypeAbstractions` (`@a` and `@pat` in binders and patterns) | Supported across `forall .`, `forall ->`, `foreach .`, and GADT constructor patterns, including nested constructor patterns inside `@(Succ k)`. |

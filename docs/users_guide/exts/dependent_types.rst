@@ -99,7 +99,11 @@ Telescope binders in ``foreach`` follow the same syntactic rules as ``forall``:
 
 Invisible ``foreach (n :: Nat).`` binders have specified visibility by default.
 Callers can omit the argument for inference or pass an explicit override with
-``@arg``. Equations and lambdas can bind or pattern-match specified invisible
+``@arg``. GHC infers an omitted argument from the declared types of the later
+value arguments. When these do not determine it, GHC uses the expected result
+type of the call, in checking mode only. Thus
+``vReplicateImplicit 'x' :: Vec Char (Succ (Succ Zero))`` works, and so does the
+recursive call in ``case n of { Zero -> VNil; Succ _ -> VCons x (vReplicateImplicit x) }``. Equations and lambdas can bind or pattern-match specified invisible
 retained arguments with ``@pat``, or omit ``@pat`` to keep the signature binder
 name in scope::
 
@@ -111,6 +115,10 @@ name in scope::
 
     quickLength :: forall a. foreach (n :: Nat). Vec a n -> Nat
     quickLength @_ @n _ = n
+
+    -- The reversed order also works.
+    quickLength' :: foreach (n :: Nat). forall a. Vec a n -> Nat
+    quickLength' @n @_ _ = n
 
     skipInferred :: forall a. foreach {m :: Nat}. foreach (n :: Nat).
                     Vec a m -> Vec a n -> (Nat, Nat)
@@ -240,7 +248,11 @@ binders, unannotated and wildcard ``foreach`` binders, ``Type`` domains,
 function domains, and lifted algebraic or indexed GADT domains. GHC rejects
 newtype and unboxed ``foreach`` domains, both in signatures and in retained
 constructor fields, with ``GHC-83605``. In a signature, a newtype instance of a
-data family is allowed. Retained GADT constructors support
+data family is allowed. A retained constructor field can also have a closed
+ordinary data type such as ``Int`` as its domain, for example ``MkT :: foreach
+(b :: Int) -> Proxy b -> T``. Such a field is an opaque value:
+its index is the local runtime variable, and an equation can bind it only with
+a variable or a wildcard. Retained GADT constructors support
 existential ``forall`` binders, class and equality constraints, and visible or
 invisible ``foreach`` fields (such as
 ``MkT :: forall a -> foreach (n :: Nat) -> Vec a n -> T``). Unsigned aliases of
