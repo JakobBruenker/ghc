@@ -2,11 +2,11 @@
 {-# OPTIONS_GHC -Wall -Wno-name-shadowing -Werror #-}
 module NativeAutoNumLiteralsProvider
   ( Peano(..)
-  , plusP
-  , timesP
+  , plusP (..)
+  , timesP (..)
   , VecP(..)
   , replicateP
-  , appendP
+  , appendP (..)
   , vecPToList
   , ThreeTruesVec
   , sameModPlusProof

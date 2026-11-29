@@ -1,5 +1,5 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, TypeOperators #-}
-module NativeStructuralCountdownLib (Step(..), countdown, empty) where
+module NativeStructuralCountdownLib (Step(..), countdown (..), empty) where
 
 import Data.Type.Equality ((:~:)(Refl))
 

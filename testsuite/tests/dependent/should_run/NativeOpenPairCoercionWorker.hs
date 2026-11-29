@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns #-}
-module NativeOpenPairCoercionWorker (first, second, exchange, duplicate, same, duplicateRight) where
+module NativeOpenPairCoercionWorker (first (..), second (..), exchange (..), duplicate (..), same (..), duplicateRight (..)) where
 
 first :: (a, a) -> a
 first (x, _) = x

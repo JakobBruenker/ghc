@@ -21,7 +21,7 @@ module NativeLocalLookup (Nat(..), Fin(..), UTerm(..), Env, Clos(..), lookupEnv,
 module NativeLocalLookup (Nat(..), Fin(..), UTerm(..), Env(..), Clos(..), lookupEnv, EvalBig(..), firstVar) where
 #else
 module NativeLocalLookup
-  ( Nat(..), Fin(..), UTerm(..), Env(..), Clos(..), lookupEnv
+  ( Nat(..), Fin(..), UTerm(..), Env(..), Clos(..), lookupEnv (..)
   , EvalBig(..), FunctionalVar(..), IsLamClos(..), evalBigIsLam
   , evalDeterm, idClos, evalIdApp, evalConstOmega, evalKIdOmega
   , firstVar, nextVar ) where

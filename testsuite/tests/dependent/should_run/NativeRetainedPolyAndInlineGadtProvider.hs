@@ -6,7 +6,7 @@ module NativeRetainedPolyAndInlineGadtProvider
   , UTerm(..)
   , UCtx(..)
   , Chain(..)
-  , plug
+  , plug (..)
   ) where
 
 data Nat = Zero | Succ Nat

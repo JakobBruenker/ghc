@@ -1,5 +1,5 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns #-}
-module NativeRevExplicitListO2Ops (app, rev) where
+module NativeRevExplicitListO2Ops (app (..), rev (..)) where
 
 app :: [a] -> [a] -> [a]
 app []       ys = ys

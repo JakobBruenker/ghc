@@ -1,6 +1,6 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, TypeOperators #-}
 module NativeOrdinaryGadtSourceTree
-  ( Tree(..), focus, known, pairRoundTrip, swapPair, later ) where
+  ( Tree(..), focus (..), known, pairRoundTrip, swapPair (..), later ) where
 
 import Data.Type.Equality ((:~:)(Refl))
 

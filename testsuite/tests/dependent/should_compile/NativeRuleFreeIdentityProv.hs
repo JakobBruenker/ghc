@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
-module NativeRuleFreeIdentityProv (Nat (..), Fin (..), One, polyId) where
+module NativeRuleFreeIdentityProv (Nat (..), Fin (..), One, polyId (..)) where
 
 data Nat = Zero | Succ Nat
 

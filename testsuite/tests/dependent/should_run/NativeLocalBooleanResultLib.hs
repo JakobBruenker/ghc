@@ -1,6 +1,6 @@
 {-# LANGUAGE DataKinds, DependentTypes, GADTs #-}
 module NativeLocalBooleanResultLib
-  ( Index(..), Syntax(..), Step(..), substitute ) where
+  ( Index(..), Syntax(..), Step(..), substitute (..) ) where
 
 data Index = Z | S Index
 data Syntax = Var Index | Done | Nest Syntax

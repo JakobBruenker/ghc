@@ -1,5 +1,5 @@
 {-# LANGUAGE DataKinds, DependentTypes, GADTs, TypeOperators #-}
-module NativeOpenMonusVariants (monusMixed, monusLocal, monusLocalZero) where
+module NativeOpenMonusVariants (monusMixed (..), monusLocal (..), monusLocalZero) where
 
 import Data.Type.Equality ((:~:)(Refl))
 import PreludeMapLengthSize (Nat(..))

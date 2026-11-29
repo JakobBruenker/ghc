@@ -2,9 +2,9 @@
 -- Check interface serialization of SourceTable, CheckedClosureSourceTable,
 -- FinalCoreSourceTable, and -fno-write-source-equations suppression.
 module DepIfaceSerialization
-  ( Nat(..), flipBit, monus
+  ( Nat(..), flipBit (..), monus (..)
   , Sort(..), Scope(..), Slot(..), Expr(..)
-  , extendName, renameExpr, extendExpr, walk, replace
+  , extendName, renameExpr, extendExpr, walk (..), replace (..)
   ) where
 
 data Nat = Zero | Succ Nat

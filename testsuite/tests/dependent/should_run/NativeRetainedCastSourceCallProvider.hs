@@ -10,7 +10,7 @@ module NativeRetainedCastSourceCallProvider
   , rename
   , exts
   , subst
-  , substSingle
+  , substSingle (..)
   , Value (..)
   , Step (..)
   , Steps (..)

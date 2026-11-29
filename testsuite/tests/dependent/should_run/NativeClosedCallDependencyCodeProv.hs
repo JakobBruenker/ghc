@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
 {-# OPTIONS_GHC -O1 #-}
-module NativeClosedCallDependencyCodeProv (Nat (..), accPlus) where
+module NativeClosedCallDependencyCodeProv (Nat (..), accPlus (..)) where
 
 data Nat = Zero | Succ Nat
 

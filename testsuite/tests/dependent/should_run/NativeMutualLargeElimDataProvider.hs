@@ -4,7 +4,7 @@ module NativeMutualLargeElimDataProvider
   ( Val (..)
   , HaltsV (..)
   , LogArr (..)
-  , logVLam
+  , logVLam (..)
   , botProof
   , Nat (..)
   , Fin (..)
@@ -16,7 +16,7 @@ module NativeMutualLargeElimDataProvider
   , HaltsIx (..)
   , LogEIx
   , LogArrIx (..)
-  , logVLamIx
+  , logVLamIx (..)
   , fundamentalApp
   ) where
 

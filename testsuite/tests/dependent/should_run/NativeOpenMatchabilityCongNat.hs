@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns #-}
 {-# OPTIONS_GHC -fwrite-source-equations #-}
-module NativeOpenMatchabilityCongNat (Nat(..), add, addRight) where
+module NativeOpenMatchabilityCongNat (Nat(..), add (..), addRight) where
 
 data Nat = Z | S Nat
 

@@ -1,9 +1,9 @@
 {-# LANGUAGE DataKinds, ExplicitNamespaces, DependentTypes, ListTuplePuns, GADTs, KindSignatures, ScopedTypeVariables, TypeOperators #-}
 module NativeLargeElimTypeProvider
   ( Val(..)
-  , valPred
-  , valRel
-  , tupleOf
+  , valPred (..)
+  , valRel (..)
+  , tupleOf (..)
   , BoxVal(..)
   , idArr
   ) where

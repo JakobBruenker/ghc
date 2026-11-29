@@ -7,7 +7,7 @@
 {-# LANGUAGE UndecidableInstances #-}
 {-# OPTIONS_GHC -fwrite-source-equations #-}
 
-module NativeDepComposeListDefs (Nat (..), plus, foldr) where
+module NativeDepComposeListDefs (Nat (..), plus (..), foldr (..)) where
 
 import Prelude hiding (foldr)
 

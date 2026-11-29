@@ -9,15 +9,15 @@
 
 module NativeDepComposeLib
   ( Nat (..)
-  , plus
-  , minus
+  , plus (..)
+  , minus (..)
   , Vec (..)
-  , toListVec
-  , appendVec
-  , swapPair
-  , fmapMaybe
-  , shunt
-  , reverseShunt
+  , toListVec (..)
+  , appendVec (..)
+  , swapPair (..)
+  , fmapMaybe (..)
+  , shunt (..)
+  , reverseShunt (..)
   , (.)
   , ($)
   , cong

@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
 {-# OPTIONS_GHC -O0 #-}
-module NativeClosedCallPartialTableProv (Nat (..), accPlus) where
+module NativeClosedCallPartialTableProv (Nat (..), accPlus (..)) where
 
 data Nat = Zero | Succ Nat
 

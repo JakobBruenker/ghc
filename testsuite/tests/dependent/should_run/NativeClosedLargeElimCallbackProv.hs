@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
-module NativeClosedLargeElimCallbackProv (Nat (..), Fin (..), applyT, finSuccP) where
+module NativeClosedLargeElimCallbackProv (Nat (..), Fin (..), applyT (..), finSuccP (..)) where
 
 import Data.Kind (Type)
 

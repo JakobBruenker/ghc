@@ -2,23 +2,23 @@
 module NativePolyNestedDomainOpenEqProvider
   ( Iso (..)
   , Pair (..)
-  , assocProdTo
-  , assocProdFrom
-  , assocDirectTo
-  , assocDirectFrom
-  , unitRTo
-  , unitRToLazy
-  , unitRFrom
-  , unitLTo
-  , unitLFrom
-  , sumAssocTo
-  , sumAssocFrom
-  , distribRTo
-  , distribRFrom
-  , distribLTo
-  , distribLFrom
-  , unconsPair
-  , reconsPair
+  , assocProdTo (..)
+  , assocProdFrom (..)
+  , assocDirectTo (..)
+  , assocDirectFrom (..)
+  , unitRTo (..)
+  , unitRToLazy (..)
+  , unitRFrom (..)
+  , unitLTo (..)
+  , unitLFrom (..)
+  , sumAssocTo (..)
+  , sumAssocFrom (..)
+  , distribRTo (..)
+  , distribRFrom (..)
+  , distribLTo (..)
+  , distribLFrom (..)
+  , unconsPair (..)
+  , reconsPair (..)
   , prodAssocIso
   , prodAssocDirectIso
   , prodUnitRIso

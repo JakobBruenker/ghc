@@ -57,7 +57,8 @@ DepIfaceSerialization:
 	$(dep_iface_hc) -XDependentTypes -fno-write-source-equations -fexpose-all-unfoldings -outputdir no_closures -c DepIfaceSerialization.hs
 	'$(TEST_HC)' $(TEST_HC_OPTS) --show-iface no_closures/DepIfaceSerialization.hi > no_closures.iface
 	! grep -Fq 'CheckedClosureSourceTable' no_closures.iface
-	$(dep_iface_hc) -XNoDependentTypes -fno-write-source-equations -outputdir without_eqns -c DepIfaceSerialization.hs
+	sed '4,8s/ (\.\.)//g' DepIfaceSerialization.hs > without_eqns/DepIfaceSerialization.hs
+	$(dep_iface_hc) -XNoDependentTypes -fno-write-source-equations -outputdir without_eqns -c without_eqns/DepIfaceSerialization.hs
 	'$(TEST_HC)' $(TEST_HC_OPTS) --show-iface without_eqns/DepIfaceSerialization.hi > without_eqns.iface
 	! grep -Eq '  SourceTable |CheckedClosureSourceTable' without_eqns.iface
 	! $(dep_iface_hc) -i -iwithout_eqns -outputdir without_eqns -fno-code -c DepIfaceSerializationClient.hs 2>without_eqns.stderr

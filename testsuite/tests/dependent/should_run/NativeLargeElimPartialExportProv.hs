@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
 -- The export list hides the constructor Hidden.
-module NativeLargeElimPartialExportProv (T (MkT), tf) where
+module NativeLargeElimPartialExportProv (T (MkT), tf (..)) where
 
 import Data.Kind (Type)
 

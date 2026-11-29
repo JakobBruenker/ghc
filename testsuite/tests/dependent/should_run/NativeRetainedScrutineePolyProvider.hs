@@ -3,7 +3,7 @@ module NativeRetainedScrutineePolyProvider
   ( Nat (..)
   , Vec (..)
   , rev
-  , appList
+  , appList (..)
   , mapFlip
   ) where
 

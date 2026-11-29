@@ -1,6 +1,6 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, GADTs, TypeOperators #-}
 {-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
-module NativeLocalListAccumulatorLib (shunt, step, rev, reverseStep) where
+module NativeLocalListAccumulatorLib (shunt (..), step, rev (..), reverseStep) where
 
 import Data.Type.Equality ((:~:)(Refl))
 

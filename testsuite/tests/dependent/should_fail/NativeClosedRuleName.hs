@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
-module NativeClosedRuleName (rname) where
+module NativeClosedRuleName (rname (..)) where
 
 import NativeClosedRuleNat (Nat)
 

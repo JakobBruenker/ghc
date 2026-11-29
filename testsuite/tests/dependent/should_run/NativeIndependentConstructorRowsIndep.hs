@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
-module NativeIndependentConstructorRowsIndep (Term(..), Label(..), decorate) where
+module NativeIndependentConstructorRowsIndep (Term(..), Label(..), decorate (..)) where
 
 data Term = Empty | Atom Label | Next Term
 data Label = Here | There Label

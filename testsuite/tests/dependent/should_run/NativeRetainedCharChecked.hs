@@ -1,7 +1,7 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns, TypeOperators #-}
 {-# OPTIONS_GHC -fwrite-source-equations #-}
 module NativeRetainedCharChecked
-  ( flipChar
+  ( flipChar (..)
   , withProof
   , inlineValue
   , inlineWord

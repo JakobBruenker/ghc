@@ -1,8 +1,8 @@
 {-# LANGUAGE DependentTypes #-}
 {-# OPTIONS_GHC -O1 #-}
 module NativeSourceTypeAppProv
-  ( provId
-  , provTypeId
+  ( provId (..)
+  , provTypeId (..)
   ) where
 
 import Data.Kind (Type)

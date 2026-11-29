@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
-module NativeStructuralSizePredicateCount (Count(..), same) where
+module NativeStructuralSizePredicateCount (Count(..), same (..)) where
 
 data Count = Z | S Count
 

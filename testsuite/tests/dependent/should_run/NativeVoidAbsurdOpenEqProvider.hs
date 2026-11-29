@@ -2,17 +2,17 @@
 module NativeVoidAbsurdOpenEqProvider
   ( Iso (..)
   , Empty
-  , sumZeroRTo
-  , sumZeroRFrom
-  , sumZeroLTo
-  , sumZeroLFrom
+  , sumZeroRTo (..)
+  , sumZeroRFrom (..)
+  , sumZeroLTo (..)
+  , sumZeroLFrom (..)
   , sumZeroRIso
   , sumZeroLIso
-  , absurdRTo
-  , emptyLeftTo
-  , nestedVoidTo
-  , monoVoidTo
-  , maybeSumZeroR
+  , absurdRTo (..)
+  , emptyLeftTo (..)
+  , nestedVoidTo (..)
+  , monoVoidTo (..)
+  , maybeSumZeroR (..)
   ) where
 
 import Data.Kind (Type)

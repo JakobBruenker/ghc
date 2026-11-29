@@ -3,7 +3,7 @@
 {-# LANGUAGE TypeAbstractions, TypeApplications, TypeFamilies #-}
 module NativeProposal378PatternsAndT2TProvider
   ( Nat (..)
-  , plus
+  , plus (..)
   , Vec (..)
   , vecToList
   , T (..)

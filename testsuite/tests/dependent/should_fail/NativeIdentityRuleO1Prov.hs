@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
 {-# OPTIONS_GHC -Wno-inline-rule-shadowing #-}
-module NativeIdentityRuleO1Prov (Nat (..), Fin (..), One, polyId) where
+module NativeIdentityRuleO1Prov (Nat (..), Fin (..), One, polyId (..)) where
 
 data Nat = Zero | Succ Nat
 

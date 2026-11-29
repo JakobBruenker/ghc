@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
 -- Helpers whose rules change their values.
-module NativeClosedRuleHelper (h, hR, succN) where
+module NativeClosedRuleHelper (h (..), hR (..), succN (..)) where
 
 import NativeClosedRuleNat (Nat (..))
 

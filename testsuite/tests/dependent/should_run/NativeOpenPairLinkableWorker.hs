@@ -1,5 +1,5 @@
 {-# LANGUAGE DependentTypes, ListTuplePuns #-}
-module NativeOpenPairLinkableWorker (choose, marker) where
+module NativeOpenPairLinkableWorker (choose (..), marker) where
 
 import qualified NativeOpenPairLinkableAux as Aux
 

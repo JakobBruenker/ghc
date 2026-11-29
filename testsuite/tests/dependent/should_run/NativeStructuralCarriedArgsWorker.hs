@@ -1,7 +1,7 @@
 {-# LANGUAGE DataKinds, DependentTypes, GADTs, TypeOperators #-}
 module NativeStructuralCarriedArgsWorker
-  ( Term(..), Label(..), decorate, decorateLast, carryLast
-  , Nat(..), timesWild, timesNamed, pow ) where
+  ( Term(..), Label(..), decorate (..), decorateLast (..), carryLast (..)
+  , Nat(..), timesWild (..), timesNamed (..), pow ) where
 
 import Data.Type.Equality ((:~:)(Refl))
 

@@ -4,7 +4,7 @@
 module NativeProposal378SyntaxAndFlagsProvider
   ( Nat(..), Vec(..), Sort(..), Scope(..), Slot(..), Expr(..)
   , Pair2(..), Triple3(..), Proxy(..)
-  , plus, extendName, renameExpr, extendExpr, walk, replace
+  , plus (..), extendName, renameExpr, extendExpr, walk, replace (..)
   , PairVecs, ThreeVecs, PipeSomeVecs, ExistsVec, ExistsBarVec
   ) where
 

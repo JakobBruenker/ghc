@@ -1,7 +1,7 @@
 {-# LANGUAGE GHC2024, DataKinds, DependentTypes, EmptyCase, ExplicitNamespaces, LambdaCase, ListTuplePuns, TypeFamilies, UndecidableInstances #-}
 {-# OPTIONS_GHC -Wall -Werror -fwrite-source-equations #-}
 module HaskLibCore
-  ( Nat (..), plus, mul, natToInteger
+  ( Nat (..), plus (..), mul (..), natToInteger
   , Fin (..), mkFin, finToInt, oppositeFin
   , Vec (..), appendVec, fromListExact, toListVec, packListVec
   , Dec (..), Not, decToBool, DecEq (..)

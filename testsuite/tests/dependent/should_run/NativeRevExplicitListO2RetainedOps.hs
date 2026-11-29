@@ -1,5 +1,5 @@
 {-# LANGUAGE DataKinds, DependentTypes, ListTuplePuns #-}
-module NativeRevExplicitListO2RetainedOps (keepList, appRet, revRet) where
+module NativeRevExplicitListO2RetainedOps (keepList, appRet (..), revRet (..)) where
 
 keepList :: foreach (xs :: [a]) -> [a]
 keepList xs = xs

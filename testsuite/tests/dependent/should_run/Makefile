@@ -152,7 +152,7 @@ DepRecompMapRules:
 	  sed 's/= Succ (size xs)$$/= Succ (Succ (size xs))/' ../PreludeMapLengthSize.hs > PreludeMapLengthSize.hs && \
 	  ! $(HC_BASE) -v0 -O1 -fomit-interface-pragmas -fno-code -fwrite-interface --make CountOne.hs > changed.log 2>&1 && \
 	  grep -Fq '[GHC-83865]' changed.log && \
-	  sed -e '1s/DependentTypes, ListTuplePuns/DataKinds, NoDependentTypes, TypeOperators/' -e '/^{-# OPTIONS_GHC -fwrite-source-equations #-}/d' ../PreludeMapLengthSize.hs > PreludeMapLengthSize.hs && \
+	  sed -e '1s/DependentTypes, ListTuplePuns/DataKinds, NoDependentTypes, TypeOperators/' -e '3s/ (\.\.)//g' -e '/^{-# OPTIONS_GHC -fwrite-source-equations #-}/d' ../PreludeMapLengthSize.hs > PreludeMapLengthSize.hs && \
 	  ! $(HC_BASE) -v0 -O1 -fomit-interface-pragmas -fno-code -fwrite-interface --make CountOne.hs > withdrawn.log 2>&1 && \
 	  grep -Fq '[GHC-83865]' withdrawn.log && \
 	  cp ../PreludeMapLengthSize.hs PreludeMapLengthSize.hs && \
