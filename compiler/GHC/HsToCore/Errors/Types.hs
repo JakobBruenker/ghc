@@ -181,8 +181,8 @@ data DsMessage
   -- A data or newtype declaration has a non-strictly-positive recursive occurrence.
   | DsNonPositiveDatatype !Name
 
-  -- A top-level binding could not be verified as structurally total.
-  | DsNonTotalBinding !Name !String
+  -- A top-level binding could not be verified as total, with the reason.
+  | DsNonTotalBinding !Name !SDoc
 
   deriving Generic
 

@@ -1,24 +1,36 @@
--- | Structural totality and strict positivity checks for top-level bindings
--- and algebraic datatypes.
--- See Note [Advisory structural totality report].
+-- | Totality and strict positivity checks for top-level bindings and
+-- algebraic datatypes.
+-- See Note [Advisory totality report].
 module GHC.Tc.Gen.Totality
   ( TotalityStatus (..)
+  , TotalityReason (..)
   , checkModuleTotality
   ) where
 
 import GHC.Prelude
 
-import GHC.Builtin.KnownKeys (cONSTRAINTTyConKey, tYPETyConKey)
-import GHC.Core.ConLike (ConLike (..))
+import GHC.Builtin.KnownKeys
+  ( patErrorIdKey, recConErrorIdKey, recSelErrorIdKey, typeErrorIdKey, unpackCStringAppendIdKey
+  , unpackCStringAppendUtf8IdKey, unpackCStringFoldrIdKey, unpackCStringFoldrUtf8IdKey
+  , unpackCStringIdKey, unpackCStringUtf8IdKey, cstringLengthIdKey
+  , unsafeCoercePrimIdKey, unsafeEqualityProofIdKey, withDictClassKey
+  , cONSTRAINTTyConKey, tYPETyConKey )
+import GHC.Builtin.PrimOps (primOpOkForSpeculation)
+import GHC.Core (Alt (..), AltCon (..), Bind (..), CoreExpr, Expr (..), collectArgs, isValArg)
+import GHC.Core.Class (classKey)
+import GHC.Core.Coercion (coercionLKind, coercionRKind)
 import GHC.Core.Coercion.Axiom (CoAxBranch, coAxBranchRHS, coAxiomBranches, fromBranches)
 import GHC.Core.DataCon (DataCon, dataConFullSig, dataConOrigArgTys, dataConUnivTyVars, dataConTyCon, eqSpecPreds)
-import GHC.Core.FamInstEnv (FamInstEnvs, emptyFamInstEnvs, normaliseTypeWithFuel)
-import GHC.Core.Reduction (reductionReducedType)
+import GHC.Core.FamInstEnv (FamInstEnvs, normaliseTypeWithFuel)
+import GHC.Core.FVs (exprSomeFreeVarsList)
 import GHC.Core.Multiplicity (scaledThing)
-import GHC.Core.Predicate (isPredTy)
+import GHC.Core.Predicate (Pred (..), classifyPredType, isEqualityClass)
+import GHC.Core.Reduction (reductionReducedType)
+import GHC.Core.SimpleOpt (simpleOptExpr)
+import GHC.Core.Dependent (hasExistentialExpr, hasNativeDependentExpr)
 import GHC.Core.TyCo.Compare (eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType, tyConsOfType)
-import GHC.Core.TyCo.Rep (FunTyFlag (..), Kind, Type (..))
+import GHC.Core.TyCo.Rep (Coercion, Kind, Type (..))
 import GHC.Core.TyCon
   ( TyCon
   , closedFamilyTyConCoAxiom_maybe
@@ -26,19 +38,21 @@ import GHC.Core.TyCon
   , isAlgTyCon
   , isClassTyCon
   , isFamilyTyCon
-  , isNewTyCon
   , tyConDataCons
   , tyConName
   , tyConResKind
   , tyConTyVars
   )
-import GHC.Core.Type (coreFullView, expandTypeSynonyms, getTyVar_maybe, isUnliftedType, mkTyVarTys, splitAppTys, substTyWithUnchecked)
+import GHC.Core.Type (coreFullView, expandTypeSynonyms, getTyVar_maybe, mkTyVarTys, splitAppTys, substTyWithUnchecked, tcIsLiftedTypeKind)
 import GHC.Data.Bag (bagToList)
 import GHC.Data.Graph.Directed
   ( Node (..)
   , SCC (..)
+  , flattenSCC
   , stronglyConnCompFromEdgedVerticesUniq
   )
+import GHC.Data.OrdList (fromOL)
+import GHC.Driver.Config (initSimpleOpts)
 import GHC.Driver.Config.Diagnostic (initDiagOpts)
 import GHC.Driver.DynFlags
   ( DumpFlag (Opt_D_dump_totality)
@@ -55,10 +69,13 @@ import GHC.Hs
 import GHC.HsToCore.Binds (dsTopLHsBinds)
 import GHC.HsToCore.Errors.Types (DsMessage (..))
 import GHC.HsToCore.Monad (initDs)
+import GHC.HsToCore.Pmc.Ppr (pprUncovered)
+import GHC.HsToCore.Pmc.Utils (isMatchContextPmChecked)
 import GHC.HsToCore.Types (DsGblEnv (..))
+import GHC.Tc.Gen.SizeChange
+  ( SctVerdict (..), SizeArg (..), SizePat (..), callGraph, extendedSct, sizeChange )
 import GHC.Tc.Types (TcGblEnv (..))
 import GHC.Tc.Utils.Monad (updGblEnv)
-import GHC.Types.Basic (RecFlag (..))
 import GHC.Types.Error
   ( Messages
   , MsgEnvelope (..)
@@ -67,113 +84,117 @@ import GHC.Types.Error
   , getErrorMessages
   , getWarningMessages
   )
-import GHC.Utils.Error (mkMsgEnvelope)
-import GHC.Types.Id (Id, idMult, idName, idType, isClassOpId_maybe, isDataConId_maybe)
+import GHC.Types.Id
+  ( Id, idMult, idName, idType, isClassOpId_maybe, isDFunId, isDataConWorkId_maybe
+  , isDataConWrapId_maybe, isDeadEndId, isFCallId, isJoinId, isPrimOpId_maybe )
 import GHC.Types.Name
   ( Name
   , getOccName
   , isDerivedOccName
+  , isExternalName
   , nameModule_maybe
   , nameSrcSpan
   , stableNameCmp
   )
-import GHC.Types.Name.Env (NameEnv, extendNameEnv, extendNameEnvList, lookupNameEnv, mkNameEnv)
+import GHC.Types.Name.Env (NameEnv, emptyNameEnv, extendNameEnvList, lookupNameEnv, mkNameEnv)
 import GHC.Types.Name.Ppr (mkNamePprCtx)
 import GHC.Types.Name.Set (NameSet, elemNameSet, emptyNameSet, extendNameSet, extendNameSetList, mkNameSet, unitNameSet)
-import GHC.Types.Unique (hasKey)
-import GHC.Types.Unique.Set (nonDetEltsUniqSet)
 import GHC.Types.SrcLoc
   ( GenLocated (..)
   , SrcSpan (..)
   , isGeneratedSrcSpan
+  , leftmost_smallest
+  , srcSpanStartCol
+  , srcSpanStartLine
   , unLoc
   )
-import GHC.Types.Var (binderType, binderVar, tyVarKind, varType)
+import GHC.Types.Unique (hasKey)
+import GHC.Types.Unique.Set (nonDetEltsUniqSet)
+import GHC.Types.Var (Var, binderType, binderVar, isId, isInvisibleFunArg, tyVarKind, varType)
+import GHC.Types.Var.Env (VarEnv, delVarEnvList, emptyVarEnv, extendVarEnv, lookupVarEnv, mkVarEnv)
 import GHC.Types.Var.Set
   ( VarSet
   , delVarSet
   , elemVarSet
   , emptyVarSet
   , extendVarSet
+  , extendVarSetList
   , intersectVarSet
   , isEmptyVarSet
   , mkVarSet
-  , unionVarSet
-  , unionVarSets
   )
 import GHC.Unit.External (ExternalPackageState (..))
 import GHC.Unit.Module (Module)
+import GHC.Utils.Error (mkMsgEnvelope)
 import GHC.Utils.Logger (DumpFormat (FormatText), logHasDumpFlag, putDumpFileMaybe')
 import GHC.Utils.Misc (equalLength)
 import GHC.Utils.Outputable
-  ( Outputable (..)
-  , colon
-  , parens
-  , text
-  , vcat
-  , (<+>)
-  , (<>)
-  )
 
-import Control.Monad (foldM)
+import Data.Data (Data, cast, gmapQ)
 import Data.List (sortBy)
-import qualified Data.List.NonEmpty as NE
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import qualified Data.List as List
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
+import Data.Ord (comparing)
+import qualified Data.Semigroup as Semi
 
-{- Note [Advisory structural totality report]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+{- Note [Advisory totality report]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 GHC Proposal #378 (Section 4.10) keeps Haskell partial by default. Type
 conversion, proof erasure, and module interfaces do not assume termination.
 At the same time, authors of proofs and indexed programs want local feedback
-on strict positivity and whether a function is total on finite, total inputs;
-see GHC Proposal #378 (§4.13) and Casinghino, Sjöberg and Weirich (POPL 2014).
+on strict positivity and whether a function is total; see GHC Proposal #378
+(§4.13) and Casinghino, Sjöberg and Weirich (POPL 2014).
 
-Three opt-in controls drive checkModuleTotality (none enabled by -Wall or
+These opt-in controls drive checkModuleTotality (none enabled by -Wall or
 -XDependentTypes):
   1. -ddump-totality dumps one line per user binding (plus any non-positive
      local datatypes) through GHC's standard dump logger. It never fails
      compilation, even under -Werror.
   2. -Wnon-positive-datatypes emits DsNonPositiveDatatype warnings on user
      data and newtype declarations that contain a non-strictly-positive
-     recursive occurrence (including mutual recursion and expanded synonyms).
+     recursive occurrence (including mutual recursion, type families and
+     expanded synonyms).
   3. -Wnon-total-bindings emits DsNonTotalBinding warnings on user top-level
-     bindings classified as unknown.
+     bindings that are not verified as total.
   4. The warning group -Wtotality enables both -Wnon-positive-datatypes and
      -Wnon-total-bindings, so -Werror=totality rejects both as compile errors.
 
 None of these flags alter Core conversion, simplifier rules, or .hi files.
-Binding classification distinguishes three statuses:
-  * checked-structural: covered, unguarded equations over closed,
-    strictly positive algebraic data types; first-order argument and
-    result types; no external or higher-order calls; and either no
-    recursion or direct self-recursion on a strict constructor subterm
-    in one fixed parameter position.
-  * trusted-import: reserved for external functions with an explicit
-    verified contract. Ordinary Haskell imports carry no totality
-    contract, so calls to external functions stay unknown.
-  * unknown (reason): mutual recursion, uncovered or guarded equations,
-    higher-order calls or function-typed parameters, unlifted or
-    non-positive domains, calls to external imports, calls to local
-    bindings that are not checked-structural, or non-structural
-    recursive arguments.
+
+A binding is total when, for all finite total arguments, its evaluation to
+weak head normal form terminates without an exception and gives a total
+value. A function argument is total when it maps total inputs to total
+outputs (Danielsson, Hughes, Jansson and Gibbons, "Fast and Loose Reasoning
+is Morally Correct", POPL 2006). So `apply f x = f x` is total relative to
+`f`. The check does not check productivity: `ones = 1 : ones` is not total.
+
+A binding is `total` when it is covered, its desugared Core meets the
+obligations of Note [Totality of desugared Core], and its recursion passes
+the size-change test. Otherwise it is `unknown`, with one primary reason
+('TotalityReason'). The reasons have a fixed precedence ('reasonRank'), and
+among reasons of the same rank the first one in Core order wins, so the
+report is deterministic.
+
+The checker classifies every binding of the module, including generated
+ones such as record selectors, because user bindings call them. It reports
+only user-written bindings.
 
 Why recompute the call graph?
 Type inference breaks binding cycles at explicit type signatures (see
 Note [Polymorphic recursion] in GHC.Hs.Binds). A signed function in the
 zonked AST therefore sits in its own singleton AbsBinds even when it calls
-or is called by another top-level function. Furthermore, an unsigned
-recursive binding refers to abe_mono internally and abe_poly externally.
-Function checkModuleTotality maps every abe_mono and abe_poly Name to one
-canonical top-level Name and recomputes strongly connected components across
-all user top-level bindings before classification.
+or is called by another top-level function. checkModuleTotality takes the
+callees of each binding from the free variables of its desugared Core and
+recomputes strongly connected components across all top-level bindings.
 
 Why run pattern-match coverage privately?
 In default compilations without -Wincomplete-patterns, the desugarer skips
 exhaustiveness warnings in GHC.HsToCore.Pmc.reportWarnings. Conversely,
 enabling -Wincomplete-patterns globally would fail under -Werror. Function
-hasUncoveredPatterns runs GHC's pattern-match checker on each candidate
-binding in a private DsM state with incomplete-pattern flags enabled and
-inspects the resulting DsMessages in memory without emitting warnings.
+desugarBinding runs GHC's pattern-match checker on each binding in a private
+DsM state with incomplete-pattern flags enabled and inspects the resulting
+DsMessages in memory without emitting warnings. The same run gives the Core
+that the classifier inspects.
 
 The private check enables every exhaustiveness flag that GHC has for a match
 context ('exhaustiveWarningFlag' in GHC.HsToCore.Pmc.Utils), including
@@ -184,46 +205,228 @@ does not verify a COMPLETE pragma, so the pragma is not evidence: with
 check still knows the constructors of every data type
 ('vanillaCompleteMatchTC' in GHC.HsToCore.Pmc.Solver). A match on a pattern
 synonym is then always incomplete.
+
+When the check covers a binding, the `patError` calls in its Core are
+unreachable, but only if the checker ran on every match of the binding
+('allMatchesChecked'): it skips generated matches and some contexts.
+Otherwise `patError` is an ordinary bottoming call.
 -}
 
--- | Advisory totality classification for one top-level binding.
--- See Note [Advisory structural totality report].
+{- Note [Totality of desugared Core]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The classifier works on the desugared Core of each top-level binding, after
+the simple optimiser ('totalitySimpleOpt'). Core is small and has no
+syntactic sugar: guards, `where` and `let` helpers, `if`, multi-way `if`,
+literals, records and `seq` are all ordinary Core. Agda, foetus and Rocq
+also check elaborated core terms rather than source syntax.
+
+Units and nodes. A unit is one strongly connected component of the
+top-level bindings. Its nodes are the top-level members and every local
+`let`, `letrec` or join point binding in them. A node that is bound to a
+lambda has the lambda's value binders (dictionary and coercion binders
+included) as its own parameters, also when casts separate the lambdas
+('splitNodeRhs'). Another `let`-bound value is part of the node that binds
+it, but a `letrec`-bound value is a node with no own parameter. A top-level
+binding that is only a cast of another one, such as `f = f_inner |> co`
+from the desugarer, stands for that one: a call of `f` is a call of
+`f_inner`.
+
+Lambda lifting. A local node that is defined inside node N takes the
+parameters of N, as they are at the definition, before its own parameters.
+A call of the local node passes these parameters unchanged. This is how
+Agda gets where-functions: they are module-level functions with the module
+parameters. So a helper that passes a captured subterm back to the enclosing
+function, as in
+    f (Succ n) acc = go acc where go a = f n (Succ a)
+gives the call `go -> f` with `n` smaller than the parameter of `f`.
+
+Patterns. Each node keeps one 'SizePat' for each of its parameters. A `case`
+on a parameter, or on a variable inside a parameter's pattern, refines that
+pattern in the alternative, as `bs_pats` does in GHC.Tc.Gen.SourceTable. A
+case binder and a `let` of a variable are aliases. A cast does not change a
+size.
+
+Obligations. The walk visits every expression of a node and records these
+violations:
+  * a call of a bottoming identifier ('isDeadEndId', for example `error` and
+    `undefined`; `typeError` of a deferred type error; `recConError` of a
+    missing record field). `patError` counts only when the coverage check
+    did not cover the binding; see Note [Advisory totality report];
+  * a match on, or an application of, a constructor of a non-positive
+    TyCon (see Note [Positivity through type families and indices]);
+  * a cast whose source or target type reaches a non-positive TyCon. A
+    newtype has no match or construction in Core, only a cast, so without
+    this rule Curry's paradox through a newtype would pass;
+  * any occurrence, as a call or as a value, of a binding or an import whose
+    status is not total;
+  * a foreign call, a primitive operation that can fail
+    ('primOpOkForSpeculation'), and `unsafeEqualityProof`, `unsafeCoerce#`
+    and the method of `WithDict`;
+  * a method selection on a dictionary that the binding does not bind, and
+    an occurrence of a dictionary function or of a dictionary that the
+    module binds at the top level. Instances are not checked yet. Equality
+    evidence is a coercion, so it is total.
+
+A call of a function-typed or dictionary-typed variable (a parameter, a
+lambda-bound variable or a constructor field) is allowed: this is the
+relative totality of Note [Advisory totality report]. Strict positivity
+makes it sound: without it, a total argument is not well defined.
+
+Termination. The walk records every call of a node of the unit, with the
+caller's current patterns and the arguments. The nodes form SCCs. For a
+cyclic SCC, the calls between its members give the graphs of the
+size-change test, with the extended order and call contexts
+(see Note [Size-change termination] in GHC.Tc.Gen.SizeChange). A member
+that occurs as a value inside its own SCC, for example `size` in
+`mapL size ts` inside `size`, escapes the call graph, so the SCC is not
+total.
+
+A function whose result is a type (a large elimination) has the runtime Core
+`typeError "evaluated type expression"#`: its equations live only in its
+source table. The classifier does not check these functions yet.
+-}
+
+-- | Totality classification for one binding.
+-- See Note [Advisory totality report].
 data TotalityStatus
-  = TotalityCheckedStructural
-  | TotalityTrustedImport
-  | TotalityUnknown !String
-  deriving (Eq, Show)
+  = Total
+  | NotTotal !TotalityReason
+
+-- | Why a binding is not verified as total. See Note [Advisory totality report].
+data TotalityReason
+  = MissingCases !SDoc
+    -- ^ The coverage check found an uncovered case
+  | PartialSelector !Name
+    -- ^ A field selector that some constructors do not have
+  | CallsBottom !Name
+    -- ^ A call of a function that diverges or raises an exception
+  | DeferredTypeError
+  | MissingRecordField
+  | NonPositiveType !Name
+    -- ^ A match, construction or cast at a non-positive datatype
+  | EscapingRecursion !Name
+    -- ^ A recursive function occurs as a value inside its own recursion
+  | NoDecrease ![Name]
+    -- ^ The size-change test found a cycle of calls without a decrease
+  | TooManyGraphs
+  | CallsNotTotal !Name !TotalityReason
+    -- ^ A binding of this module that is not total
+  | CallsUnclassified !Name
+    -- ^ A binding of this module that the checker did not classify
+  | CallsUnchecked !Name
+    -- ^ An imported function without a totality verdict
+  | CallsInstanceMethod !Name
+  | UsesInstance !Type
+    -- ^ A dictionary of this class constraint from an instance
+  | ForeignCall !Name
+  | UnsafePrimOp !Name
+  | UnsafeId !Name
+  | UncheckedLargeElim
+  | UnsupportedBinding
+
+-- | The precedence of the reasons: the lowest rank is reported.
+-- See Note [Advisory totality report].
+reasonRank :: TotalityReason -> Int
+reasonRank r = case r of
+  MissingCases {}        -> 1
+  PartialSelector {}     -> 1
+  CallsBottom {}         -> 2
+  DeferredTypeError      -> 2
+  MissingRecordField     -> 2
+  NonPositiveType {}     -> 3
+  EscapingRecursion {}   -> 4
+  NoDecrease {}          -> 5
+  TooManyGraphs          -> 6
+  CallsNotTotal {}       -> 7
+  CallsUnclassified {}   -> 7
+  CallsUnchecked {}      -> 8
+  CallsInstanceMethod {} -> 8
+  UsesInstance {}        -> 8
+  ForeignCall {}         -> 9
+  UnsafePrimOp {}        -> 9
+  UnsafeId {}            -> 9
+  UncheckedLargeElim     -> 10
+  UnsupportedBinding     -> 10
 
 instance Outputable TotalityStatus where
-  ppr TotalityCheckedStructural = text "checked-structural"
-  ppr TotalityTrustedImport     = text "trusted-import"
-  ppr (TotalityUnknown reason)  = text "unknown" <+> parens (text reason)
+  ppr Total          = text "total"
+  ppr (NotTotal r)   = text "unknown" <+> parens (ppr r)
 
--- | Extracted metadata for one user-written top-level binding.
+instance Outputable TotalityReason where
+  ppr r = case r of
+    MissingCases d        -> text "missing cases:" <+> d
+    PartialSelector n     -> text "uses the partial field selector" <+> quotes (ppr n)
+    CallsBottom n         -> text "calls" <+> quotes (ppr n)
+    DeferredTypeError     -> text "deferred type error"
+    MissingRecordField    -> text "a record construction leaves a field undefined"
+    NonPositiveType n     -> text "uses the non-positive datatype" <+> quotes (ppr n)
+    EscapingRecursion n   -> text "recursive function" <+> quotes (ppr n) <+> text "is used as a value"
+    NoDecrease ns         -> text "recursion does not decrease:"
+                               <+> hsep (punctuate (text " ->") (map (quotes . ppr) ns))
+    TooManyGraphs         -> text "the size-change test exceeded 512 call graphs"
+    CallsNotTotal n inner -> text "calls" <+> quotes (ppr n) <> comma
+                               <+> text "which is not total" <+> parens (nested inner)
+    CallsUnclassified n   -> text "calls" <+> quotes (ppr n) <> comma <+> text "which is not checked"
+    CallsUnchecked n      -> text "calls" <+> quotes (ppr n)
+                               <+> parens (pprModuleOf n <+> text "has no totality information")
+    CallsInstanceMethod n -> text "calls the method" <+> quotes (ppr n)
+                               <+> text "of an instance; instances are not checked yet"
+    UsesInstance ty       -> text "uses the instance" <+> quotes (ppr ty)
+                               <> text "; instances are not checked yet"
+    ForeignCall n         -> text "calls the foreign function" <+> quotes (ppr n)
+    UnsafePrimOp n        -> text "uses the primitive operation" <+> quotes (ppr n)
+                               <+> text "which can fail"
+    UnsafeId n            -> text "uses" <+> quotes (ppr n)
+    UncheckedLargeElim    -> text "type-valued functions are not checked yet"
+    UnsupportedBinding    -> text "the binding could not be desugared"
+    where
+      -- One level of a chain of reasons. See Note [Advisory totality report].
+      nested (CallsNotTotal m _) = text "calls" <+> quotes (ppr m) <> comma <+> text "which is not total"
+      nested inner             = ppr inner
+      pprModuleOf n = case nameModule_maybe n of
+        Just m  -> text "module" <+> quotes (ppr m)
+        Nothing -> text "its module"
+
+-- | The name in a reason whose first source occurrence locates it.
+reasonCulprit :: TotalityReason -> Maybe Name
+reasonCulprit r = case r of
+  PartialSelector n     -> Just n
+  CallsBottom n         -> Just n
+  NonPositiveType _     -> Nothing
+  EscapingRecursion n   -> Just n
+  NoDecrease (_ : n : _) -> Just n
+  CallsNotTotal n _     -> Just n
+  CallsUnclassified n   -> Just n
+  CallsUnchecked n      -> Just n
+  CallsInstanceMethod n -> Just n
+  ForeignCall n         -> Just n
+  UnsafePrimOp n        -> Just n
+  UnsafeId n            -> Just n
+  _                     -> Nothing
+
+-- | Metadata for one top-level binding of the module.
 data TopBinding = TopBinding
   { tbPolyId     :: !Id
   , tbName       :: !Name
   , tbSpan       :: !SrcSpan
   , tbOuterBind  :: !(LHsBind GhcTc)
-  , tbInnerBind  :: !(HsBind GhcTc)
+  , tbUser       :: !Bool
+    -- ^ The user wrote it, so the report includes it
   }
 
--- | Per-parameter structural relationship for local variables in scope.
-data ParamEnv = ParamEnv
-  { peEqual    :: ![VarSet]
-  , peSubterms :: ![VarSet]
-  }
-
--- | A recorded direct self-call with its runtime arguments and active subterms.
-data SelfCall = SelfCall
-  { scArgs     :: ![LHsExpr GhcTc]
-  , scSubterms :: ![VarSet]
+-- | The private desugaring of one top-level binding.
+-- See Note [Advisory totality report].
+data BindingCore = BindingCore
+  { bc_coverage :: !(Maybe TotalityReason)
+  , bc_checked  :: !Bool
+    -- ^ The coverage check covered every match, so @patError@ is unreachable
+  , bc_pairs    :: ![(Id, CoreExpr)]
   }
 
 -- | Analyze local datatypes and zonked top-level bindings, dumping totality
 -- output when @-ddump-totality@ is set and returning any requested
 -- @-Wnon-positive-datatypes@ or @-Wnon-total-bindings@ warnings.
--- See Note [Advisory structural totality report].
+-- See Note [Advisory totality report].
 checkModuleTotality :: HscEnv -> TcGblEnv -> IO (Messages DsMessage)
 checkModuleTotality hsc_env tcg_env = do
   let dflags         = hsc_dflags hsc_env
@@ -237,35 +440,43 @@ checkModuleTotality hsc_env tcg_env = do
       want_non_total = wopt Opt_WarnNonTotalBindings dflags
 
   eps <- hscEPS hsc_env
-  let fam_envs = (eps_fam_inst_env eps, tcg_fam_inst_env tcg_env)
-      non_pos_tcs
-        | want_non_pos || want_dump = findNonPositiveDatatypes fam_envs this_mod (tcg_tcs tcg_env)
-        | otherwise                 = []
+  let fam_envs      = (eps_fam_inst_env eps, tcg_fam_inst_env tcg_env)
+      local_non_pos = findNonPositiveDatatypes fam_envs this_mod (tcg_tcs tcg_env)
+      non_pos_tcs   = filter isUserTyCon local_non_pos
 
   binding_results <-
     if want_non_total || want_dump
       then do
-        let (raw_tops, alias_pairs) = collectTopBindings this_mod (tcg_binds tcg_env)
-            tops        = sortBy compareTopBinding raw_tops
-            top_set     = mkNameSet (map tbName tops)
-            alias_env   = mkNameEnv alias_pairs
-            resolve v   = resolveTopCallee this_mod top_set alias_env v
-            nodes       = [ DigraphNode tb (tbName tb) (bindingCallees resolve (tbInnerBind tb))
-                          | tb <- tops
-                          ]
-            sccs        = stronglyConnCompFromEdgedVerticesUniq nodes
+        let tops        = sortBy compareTopBinding (collectTopBindings this_mod (tcg_binds tcg_env))
             pmc_hsc_env = hscUpdateFlags enablePmcFlags hsc_env
-        (status_env, _) <- foldM (classifyScc pmc_hsc_env tcg_env this_mod resolve)
-                                 (mkNameEnv [], mkNameEnv [])
-                                 sccs
+        cores <- mapM (desugarBinding pmc_hsc_env tcg_env) tops
+        let entries  = zip tops cores
+            top_set  = mkNameSet (map tbName tops)
+            universe = concatMap (\(_, bc) -> concatMap (coreTyCons . snd) (bc_pairs bc)) entries
+            ctx      = ClassifyCtx
+              { cc_this_mod  = this_mod
+              , cc_fam_envs  = fam_envs
+              , cc_non_pos   = nonPositiveTyCon fam_envs this_mod
+                                 (mkNameSet (map tyConName local_non_pos)) universe
+              }
+            nodes    = [ DigraphNode e (tbName tb) (bindingCallees top_set bc)
+                       | e@(tb, bc) <- entries ]
+            sccs     = stronglyConnCompFromEdgedVerticesUniq nodes
+            status_env = foldl' (classifyUnit ctx) emptyNameEnv sccs
         return
-          [ ( tb
-            , fromMaybe (TotalityUnknown "unanalyzed binding")
-                        (lookupNameEnv status_env (tbName tb))
-            )
+          [ (tb, fromMaybe (NotTotal UnsupportedBinding) (lookupNameEnv status_env (tbName tb)))
           | tb <- tops
+          , tbUser tb
           ]
       else return []
+
+  let locate tb r = case reasonCulprit r >>= \n -> occurrenceSpan n (tbOuterBind tb) of
+        Just (RealSrcSpan sp _) ->
+          text "at" <+> int (srcSpanStartLine sp) <> colon <> int (srcSpanStartCol sp)
+        _ -> empty
+      pprResult tb status = case status of
+        Total      -> text "total"
+        NotTotal r -> text "unknown" <+> parens (ppr r <+> locate tb r)
 
   if want_dump
     then do
@@ -274,11 +485,13 @@ checkModuleTotality hsc_env tcg_env = do
             | tc <- non_pos_tcs
             ]
           bind_lines =
-            [ ppr (getOccName (tbName tb)) <> colon <+> ppr status
+            [ ppr (getOccName (tbName tb)) <> colon <+> pprResult tb status
             | (tb, status) <- binding_results
             ]
+      -- The user style prints the names as the warnings do.
       putDumpFileMaybe' logger name_ppr_ctx Opt_D_dump_totality "Totality" FormatText
-                        (vcat (tc_lines ++ bind_lines))
+                        (withPprStyle (mkUserStyle name_ppr_ctx AllTheWay)
+                                      (vcat (tc_lines ++ bind_lines)))
     else return ()
 
   let non_pos_msgs
@@ -296,25 +509,20 @@ checkModuleTotality hsc_env tcg_env = do
         | want_non_total =
             foldr
               (\(tb, status) acc -> case status of
-                TotalityUnknown reason ->
-                  mkMsgEnvelope diag_opts (tbSpan tb) name_ppr_ctx (DsNonTotalBinding (tbName tb) reason)
+                NotTotal r ->
+                  mkMsgEnvelope diag_opts (tbSpan tb) name_ppr_ctx
+                    (DsNonTotalBinding (tbName tb) (ppr r <+> locate tb r))
                     `addMessage` acc
-                _ -> acc)
+                Total -> acc)
               non_pos_msgs
               binding_results
         | otherwise = non_pos_msgs
 
   return all_msgs
-
--- | Enable pattern-match exhaustiveness checks in a local 'DynFlags' copy.
--- See Note [Advisory structural totality report].
-enablePmcFlags :: DynFlags -> DynFlags
-enablePmcFlags dflags =
-  foldl' wopt_set (gopt_unset dflags Opt_Hpc)
-    [ Opt_WarnIncompletePatterns
-    , Opt_WarnIncompleteUniPatterns
-    , Opt_WarnIncompleteRecordSelectors
-    , Opt_WarnIncompletePatternsRecUpd ]
+  where
+    isUserTyCon tc =
+      let nm = tyConName tc
+      in not (isDerivedOccName (getOccName nm)) && not (isGeneratedSrcSpan (nameSrcSpan nm))
 
 -- | Order top-level bindings deterministically by source span and name.
 compareTopBinding :: TopBinding -> TopBinding -> Ordering
@@ -333,20 +541,667 @@ compareSpanAndName sp1 nm1 sp2 nm2 =
     compareSpan _                  (RealSrcSpan _ _)  = GT
     compareSpan _                  _                  = EQ
 
--- | Find user-written data and newtype declarations in the module that contain
--- a non-strictly-positive recursive occurrence.
+-- | Collect the top-level bindings of this module, user-written or not.
+collectTopBindings :: Module -> LHsBinds GhcTc -> [TopBinding]
+collectTopBindings this_mod binds = concatMap top binds
+  where
+    local nm = nameModule_maybe nm == Just this_mod
+
+    mk poly loc outer = TopBinding
+      { tbPolyId    = poly
+      , tbName      = idName poly
+      , tbSpan      = loc
+      , tbOuterBind = outer
+      , tbUser      = not (isDerivedOccName (getOccName (idName poly)))
+                        && not (isGeneratedSrcSpan (nameSrcSpan (idName poly)))
+                        && not (isGeneratedSrcSpan loc)
+      }
+
+    top lbind@(L loc bind) = case bind of
+      XHsBindsLR abs_b@(AbsBinds { abs_exports = exports, abs_binds = inner_binds }) ->
+        let mono_to_abe = mkNameEnv
+              [ (idName (abe_mono abe), abe)
+              | abe <- exports
+              , local (idName (abe_poly abe))
+              ]
+        in concatMap (innerTop lbind loc abs_b mono_to_abe) inner_binds
+      FunBind { fun_id = L _ poly }
+        | local (idName poly) -> [mk poly (locA loc) lbind]
+      PatBind { pat_lhs = lhs } ->
+        [ mk bndr (locA loc) lbind
+        | bndr <- collectPatBinders CollNoDictBinders lhs
+        , local (idName bndr)
+        ]
+      _ -> []
+
+    -- Each export of an AbsBinds is desugared alone, so that the other
+    -- members become local nodes. See Note [Totality of desugared Core].
+    innerTop outer_lbind outer_loc abs_b mono_to_abe (L inner_loc inner) = case inner of
+      FunBind { fun_id = L _ mono }
+        | Just abe <- lookupNameEnv mono_to_abe (idName mono) ->
+            [ mk (abe_poly abe) (locA inner_loc)
+                 (L outer_loc (XHsBindsLR (abs_b { abs_exports = [abe] }))) ]
+      PatBind { pat_lhs = lhs } ->
+        [ mk poly (locA inner_loc) outer_lbind
+        | bndr <- collectPatBinders CollNoDictBinders lhs
+        , Just (ABE { abe_poly = poly }) <- [lookupNameEnv mono_to_abe (idName bndr)]
+        ]
+      _ -> []
+
+-- | The top-level bindings of this module that a binding's Core refers to.
+bindingCallees :: NameSet -> BindingCore -> [Name]
+bindingCallees top_set bc =
+  [ nm
+  | (_, rhs) <- bc_pairs bc
+  , v <- exprSomeFreeVarsList isId rhs
+  , let nm = idName v
+  , nm `elemNameSet` top_set
+  ]
+
+-- | Enable pattern-match exhaustiveness checks in a local 'DynFlags' copy.
+-- See Note [Advisory totality report].
+enablePmcFlags :: DynFlags -> DynFlags
+enablePmcFlags dflags =
+  foldl' wopt_set (gopt_unset dflags Opt_Hpc)
+    [ Opt_WarnIncompletePatterns
+    , Opt_WarnIncompleteUniPatterns
+    , Opt_WarnIncompleteRecordSelectors
+    , Opt_WarnIncompletePatternsRecUpd ]
+
+-- | Desugar one binding privately: run the coverage check without COMPLETE
+-- pragmas and keep the Core. See Note [Advisory totality report].
+desugarBinding :: HscEnv -> TcGblEnv -> TopBinding -> IO BindingCore
+desugarBinding pmc_hsc_env tcg_env tb = do
+  (msgs, mb_res) <- initDs pmc_hsc_env tcg_env $
+    updGblEnv (\env -> env { ds_complete_matches = [] }) (dsTopLHsBinds [tbOuterBind tb])
+  let dflags   = hsc_dflags pmc_hsc_env
+      opts     = initSimpleOpts dflags
+      warns    = bagToList (getWarningMessages msgs)
+      errs     = bagToList (getErrorMessages msgs)
+      coverage = listToMaybe (mapMaybe (incompleteReason . errMsgDiagnostic) warns)
+  pure $ case mb_res of
+    Just core | null errs ->
+      BindingCore
+        { bc_coverage = coverage
+        , bc_checked  = isNothing coverage && allMatchesChecked dflags (tbOuterBind tb)
+        , bc_pairs    = [ (b, totalitySimpleOpt opts e) | (b, e) <- fromOL core ]
+        }
+    _ -> BindingCore { bc_coverage = Just UnsupportedBinding, bc_checked = False, bc_pairs = [] }
+  where
+    totalitySimpleOpt opts e
+      | hasExistentialExpr e || hasNativeDependentExpr e = e
+      | otherwise                                        = simpleOptExpr opts e
+
+-- | The coverage reason of a pattern-match checker message.
+incompleteReason :: DsMessage -> Maybe TotalityReason
+incompleteReason msg = case msg of
+  DsNonExhaustivePatterns _ _ _ args nablas -> Just $ MissingCases $ case (args, nablas) of
+    ([], _)         -> text "the guards do not cover every case"
+    (_, nabla : _)  -> pprUncovered nabla (map fst args)
+    _               -> text "an incomplete match"
+  DsIncompleteRecordSelector name _ _ -> Just (PartialSelector name)
+  DsMaxPmCheckModelsReached {}        -> Just (MissingCases (text "the coverage check gave up"))
+  _                                   -> Nothing
+
+-- | Did the coverage check run on every match of the binding?
+-- See Note [Advisory totality report].
+allMatchesChecked :: DynFlags -> LHsBind GhcTc -> Bool
+allMatchesChecked dflags = go
+  where
+    go :: Data a => a -> Bool
+    go node
+      | Just mg <- cast node :: Maybe (MatchGroup GhcTc (LHsExpr GhcTc)) =
+          groupChecked mg && and (gmapQ go node)
+      | Just mg <- cast node :: Maybe (MatchGroup GhcTc (LHsCmd GhcTc)) =
+          groupChecked mg && and (gmapQ go node)
+      | otherwise = and (gmapQ go node)
+
+    groupChecked :: MatchGroup GhcTc body -> Bool
+    groupChecked (MG { mg_ext = MatchGroupTc { mg_origin = origin }, mg_alts = L _ alts }) =
+      and [ isMatchContextPmChecked dflags origin (m_ctxt m) | L _ m <- alts ]
+
+-- | The first source occurrence of a name in a binding.
+occurrenceSpan :: Name -> LHsBind GhcTc -> Maybe SrcSpan
+occurrenceSpan nm bind = case sortBy leftmost_smallest (go bind) of
+  sp : _ -> Just sp
+  []     -> Nothing
+  where
+    go :: Data a => a -> [SrcSpan]
+    go node
+      | Just (L l e) <- (cast node :: Maybe (LHsExpr GhcTc))
+      , Just v <- occVar e
+      , sameBinder (idName v) = [locA l]
+      | otherwise = concat (gmapQ go node)
+
+    occVar :: HsExpr GhcTc -> Maybe Id
+    occVar (HsVar _ (L _ v))       = Just v
+    occVar (XExpr (HsRecSelTc fo)) = Just (unLoc (foLabel fo))
+    occVar (XExpr (WrapExpr _ e))  = occVar e
+    occVar _                       = Nothing
+
+    -- The monomorphic Id of a binding has another Name than the
+    -- polymorphic one, but the same occurrence name and binding site.
+    sameBinder v = v == nm || (getOccName v == getOccName nm && nameSrcSpan v == nameSrcSpan nm)
+
+-- | Context for the classification of the units of a module.
+data ClassifyCtx = ClassifyCtx
+  { cc_this_mod :: !Module
+  , cc_fam_envs :: !FamInstEnvs
+  , cc_non_pos  :: !(TyCon -> Bool)
+  }
+
+-- | Classify one SCC of top-level bindings (a unit), after the units it
+-- depends on. See Note [Totality of desugared Core].
+classifyUnit :: ClassifyCtx -> NameEnv TotalityStatus -> SCC (TopBinding, BindingCore)
+             -> NameEnv TotalityStatus
+classifyUnit ctx status_env scc =
+  extendNameEnvList status_env (analyseUnit ctx status_env members)
+  where
+    members = sortBy (\(a, _) (b, _) -> compareTopBinding a b) (flattenSCC scc)
+
+-- | The parameters of a node: how many come from the enclosing node, and how
+-- many are its own. See Note [Totality of desugared Core].
+data NodeShape = NodeShape
+  { ns_prefix :: !Int
+  , ns_arity  :: !Int
+  }
+
+-- | A node of a unit, ready to walk.
+data NodeDef = NodeDef
+  { nd_var   :: !Id
+  , nd_body  :: !CoreExpr
+  , nd_env   :: !WalkEnv
+  , nd_extra :: ![TotalityReason]
+    -- ^ Reasons that do not come from the walk, such as missing cases
+  }
+
+-- | The walk environment of one node.
+data WalkEnv = WalkEnv
+  { we_self    :: !Id
+  , we_pats    :: ![SizePat]
+  , we_aliases :: !(VarEnv Id)
+  , we_known   :: !(VarEnv (DataCon, [Id]))
+  , we_nodes   :: !(VarEnv NodeShape)
+  , we_checked :: !Bool
+  , we_bound   :: !VarSet
+    -- ^ The variables that the top-level binding binds. Other free
+    -- variables that are not top-level bindings are evidence bindings of
+    -- the module.
+  }
+
+-- | One call of a node of the unit.
+data CallSite = CallSite
+  { cs_caller :: !Id
+  , cs_callee :: !Id
+  , cs_pats   :: ![SizePat]
+  , cs_args   :: ![SizeArg]
+  }
+
+-- | What the walk of a node finds.
+data WalkOut = WalkOut
+  { wo_bad   :: [TotalityReason]
+  , wo_calls :: [CallSite]
+  , wo_refs  :: [Id]
+  , wo_vals  :: [Id]
+  , wo_defs  :: [NodeDef]
+  }
+
+instance Semi.Semigroup WalkOut where
+  (<>) = andOut
+
+-- | Combine the findings of two walks.
+andOut :: WalkOut -> WalkOut -> WalkOut
+andOut (WalkOut a1 b1 c1 d1 e1) (WalkOut a2 b2 c2 d2 e2) =
+  WalkOut (a1 ++ a2) (b1 ++ b2) (c1 ++ c2) (d1 ++ d2) (e1 ++ e2)
+
+instance Monoid WalkOut where
+  mempty = WalkOut [] [] [] [] []
+
+bad :: TotalityReason -> WalkOut
+bad r = mempty { wo_bad = [r] }
+
+-- | Classify the members of one unit. See Note [Totality of desugared Core].
+analyseUnit :: ClassifyCtx -> NameEnv TotalityStatus -> [(TopBinding, BindingCore)]
+            -> [(Name, TotalityStatus)]
+analyseUnit ctx status_env members =
+  [ (tbName tb, status)
+  | (tb, bc) <- members
+  , let status = case bc_coverage bc of
+          Just r | null (bc_pairs bc) -> NotTotal r
+          _ -> case [ b | (b, _) <- bc_pairs bc, idName b == tbName tb ] of
+                 b : _ -> fromMaybe (NotTotal UnsupportedBinding) (lookupVarEnv node_status b)
+                 []    -> NotTotal UnsupportedBinding
+  ]
+  where
+    -- The pairs of all members, once each: the members of a pattern
+    -- binding share one desugaring.
+    top_pairs :: [(Id, CoreExpr, BindingCore)]
+    top_pairs = go emptyNameSet [ (b, rhs, bc) | (_, bc) <- members, (b, rhs) <- bc_pairs bc ]
+      where
+        go _ [] = []
+        go seen (p@(b, _, _) : ps)
+          | idName b `elemNameSet` seen = go seen ps
+          | otherwise = p : go (extendNameSet seen (idName b)) ps
+
+    -- The node that a call of a top-level binding calls, with its shape. A
+    -- binding that is only a cast of another one, as the desugarer makes for
+    -- some signatures, stands for that one.
+    top_shapes :: NameEnv (Id, NodeShape)
+    top_shapes = mkNameEnv [ (idName b, target emptyVarSet b rhs) | (b, rhs, _) <- top_pairs ]
+      where
+        rhss = mkVarEnv [ (b, rhs) | (b, rhs, _) <- top_pairs ]
+        -- The set stops a cycle of aliases such as @x = y; y = x@.
+        target seen b rhs = case splitNodeRhs rhs of
+          (_, [], Var y)
+            | not (y `elemVarSet` seen'), Just rhs' <- lookupVarEnv rhss y -> target seen' y rhs'
+          (_, bndrs, _) -> (b, NodeShape 0 (length (filter isId bndrs)))
+          where seen' = extendVarSet seen b
+
+    top_defs =
+      [ NodeDef
+          { nd_var   = b
+          , nd_body  = inner
+          , nd_env   = WalkEnv
+              { we_self    = b
+              , we_pats    = map SizeVar own
+              , we_aliases = emptyVarEnv
+              , we_known   = emptyVarEnv
+              , we_nodes   = emptyVarEnv
+              , we_checked = bc_checked bc
+              , we_bound   = mkVarSet own
+              }
+          , nd_extra = [ r | (tb, bc') <- members, tbName tb == idName b, Just r <- [bc_coverage bc'] ]
+                       ++ [ UncheckedLargeElim | isLargeElim (idType b) ]
+                       ++ mapMaybe (castReason ctx) rhs_cos
+          }
+      | (b, rhs, bc) <- top_pairs
+      , let (rhs_cos, bndrs, inner) = splitNodeRhs rhs
+            own = filter isId bndrs
+      ]
+
+    walked :: [(NodeDef, WalkOut)]
+    walked = go top_defs
+      where
+        go [] = []
+        go (d : ds) = let out = walkNode ctx status_env top_shapes d
+                      in (d, out) : go (wo_defs out ++ ds)
+
+    order :: VarEnv Int
+    order = mkVarEnv [ (nd_var d, i) | (i, (d, _)) <- zip [0 ..] walked ]
+
+    node_sccs = stronglyConnCompFromEdgedVerticesUniq
+      [ DigraphNode dw (nd_var d) (filter (isJust . lookupVarEnv order) (wo_refs out))
+      | dw@(d, out) <- walked ]
+
+    node_status :: VarEnv TotalityStatus
+    node_status = foldl' classifyNodeScc emptyVarEnv node_sccs
+
+    classifyNodeScc acc scc =
+      let ms      = sortBy (comparing (\(d, _) -> lookupVarEnv order (nd_var d))) (flattenSCC scc)
+          in_scc  = mkVarSet (map (nd_var . fst) ms)
+          callee_bad out =
+            [ CallsNotTotal (idName v) r
+            | v <- wo_refs out
+            , not (v `elemVarSet` in_scc)
+            , Just (NotTotal r) <- [lookupVarEnv acc v] ]
+          own (d, out)
+            | any isLargeElimReason (nd_extra d) = Just UncheckedLargeElim
+            | otherwise = case nd_extra d ++ wo_bad out ++ callee_bad out of
+                [] -> Nothing
+                rs -> Just (List.minimumBy (comparing reasonRank) rs)
+          isLargeElimReason UncheckedLargeElim = True
+          isLargeElimReason _                  = False
+          owns = [ (d, r) | m@(d, _) <- ms, Just r <- [own m] ]
+          escapes = [ v | (_, out) <- ms, v <- wo_vals out, v `elemVarSet` in_scc ]
+          cyclic = case scc of
+            CyclicSCC {} -> True
+            AcyclicSCC _ -> False
+          calls = [ c | (_, out) <- ms, c <- wo_calls out, cs_callee c `elemVarSet` in_scc ]
+          verdict
+            | (d0, r0) : _ <- owns =
+                \d -> case lookup (nd_var d) [ (nd_var d', r) | (d', r) <- owns ] of
+                        Just r  -> NotTotal r
+                        Nothing -> NotTotal (CallsNotTotal (idName (nd_var d0)) r0)
+            | v : _ <- escapes = const (NotTotal (EscapingRecursion (idName v)))
+            | cyclic = let status = sizeChangeStatus ms calls
+                       in \d -> startCycleAt (idName (nd_var d)) status
+            | otherwise = const Total
+      in foldl' (\m (d, _) -> extendVarEnv m (nd_var d) (verdict d)) acc ms
+
+    sizeChangeStatus ms calls =
+      let idx = mkVarEnv [ (nd_var d, i) | (i, (d, _)) <- zip [0 :: Int ..] ms ]
+          ix v = fromMaybe 0 (lookupVarEnv idx v)
+          graphs = [ callGraph extendedSct (ix (cs_caller c)) (cs_pats c) (ix (cs_callee c)) (cs_args c)
+                   | c <- calls ]
+      in case sizeChange graphs of
+           SctTerminates -> Total
+           SctTooLarge   -> NotTotal TooManyGraphs
+           SctNoDecrease _ path ->
+             let path_calls = [ c | i <- path, Just c <- [listToMaybe (drop i calls)] ]
+                 names = case path_calls of
+                   c : _ -> idName (cs_caller c) : map (idName . cs_callee) path_calls
+                   []    -> []
+             in NotTotal (NoDecrease names)
+
+    -- Report the cycle of a 'NoDecrease' reason from the node itself.
+    startCycleAt n (NotTotal (NoDecrease ns@(_ : _)))
+      | (pre, post@(_ : _)) <- break (== n) (init ns) = NotTotal (NoDecrease (post ++ pre ++ [n]))
+    startCycleAt _ status = status
+
+    isLargeElim ty = tcIsLiftedTypeKind (resultType ty)
+    resultType ty = case coreFullView ty of
+      ForAllTy _ _ body   -> resultType body
+      FunTy _ _ _ _ body  -> resultType body
+      DepFunTy _ _ body   -> resultType body
+      DepDictTy _ body    -> resultType body
+      other               -> other
+
+-- | Walk the body of one node. See Note [Totality of desugared Core].
+walkNode :: ClassifyCtx -> NameEnv TotalityStatus -> NameEnv (Id, NodeShape) -> NodeDef
+         -> WalkOut
+walkNode ctx status_env top_shapes def = walkExpr (nd_env def) (nd_body def)
+  where
+    this_mod = cc_this_mod ctx
+    non_pos  = cc_non_pos ctx
+
+    walkExpr :: WalkEnv -> CoreExpr -> WalkOut
+    walkExpr env expr = case expr of
+      Var v -> walkHead env v []
+      Lit _ -> mempty
+      App {} -> case collectArgs expr of
+        (f, args)
+          | (head_cos, Var v) <- peelHead f -> foldMap castOut head_cos `andOut` walkHead env v args
+          | otherwise -> walkExpr env f `andOut` foldMap (walkExpr env) args
+      Lam b body -> walkExpr (forget [b] env) body
+      Let bind body -> walkLet env bind body
+      Case scrut b _ alts ->
+        walkExpr env scrut `andOut` foldMap (walkAlt env scrut b) alts
+      Cast inner co -> castOut co `andOut` walkExpr env inner
+      Tick _ inner -> walkExpr env inner
+      Type _ -> mempty
+      Coercion _ -> mempty
+      Pack _ _ inner -> walkExpr env inner
+      Unpack _ x pkg body ->
+        walkExpr env pkg `andOut` walkExpr (aliasTo x pkg (forget [x] env)) body
+
+    castOut co = maybe mempty bad (castReason ctx co)
+
+    walkHead :: WalkEnv -> Id -> [CoreExpr] -> WalkOut
+    walkHead env v args = headOut `andOut` foldMap (walkExpr env) args
+      where
+        val_args = filter isValArg args
+        headOut = case nodeShape env v of
+          _ | isDFunId v -> bad (UsesInstance (dfunHead (idType v)))
+          Just (node, shape)
+            | length val_args >= ns_arity shape ->
+                mempty { wo_calls = [ CallSite
+                                        { cs_caller = we_self env
+                                        , cs_callee = node
+                                        , cs_pats   = we_pats env
+                                        , cs_args   = map patArg (take (ns_prefix shape) (we_pats env))
+                                                      ++ map (sizeArgOf env) (take (ns_arity shape) val_args) } ]
+                       , wo_refs = [node] }
+            | otherwise -> mempty { wo_refs = [node], wo_vals = [node] }
+          Nothing -> idOut env v val_args
+
+    nodeShape env v = case lookupVarEnv (we_nodes env) v of
+      Just s  -> Just (v, s)
+      Nothing -> lookupNameEnv top_shapes (idName v)
+
+    idOut :: WalkEnv -> Id -> [CoreExpr] -> WalkOut
+    idOut env v val_args
+      | v `hasKey` patErrorIdKey =
+          if we_checked env then mempty else bad (CallsBottom name)
+      | v `hasKey` typeErrorIdKey = bad DeferredTypeError
+      | v `hasKey` recConErrorIdKey = bad MissingRecordField
+      | v `hasKey` recSelErrorIdKey = bad (PartialSelector (idName (we_self env)))
+      | v `hasKey` unsafeEqualityProofIdKey || v `hasKey` unsafeCoercePrimIdKey = bad (UnsafeId name)
+      | isDeadEndId v = bad (CallsBottom name)
+      | Just dc <- dataConOf v =
+          if non_pos (dataConTyCon dc) then bad (NonPositiveType (tyConName (dataConTyCon dc))) else mempty
+      | isFCallId v = bad (ForeignCall name)
+      | Just op <- isPrimOpId_maybe v =
+          if primOpOkForSpeculation op then mempty else bad (UnsafePrimOp name)
+      | any (v `hasKey`) literalKeys = mempty
+      | Just cls <- isClassOpId_maybe v =
+          if classKey cls == withDictClassKey then bad (UnsafeId name)
+          else case val_args of
+            d : _ | localDictionary env d -> mempty
+            _ -> bad (CallsInstanceMethod name)
+      | not (isExternalName name) =
+          if v `elemVarSet` we_bound env || isEqualityEvidence (idType v)
+            then mempty
+            else bad (UsesInstance (idType v))
+      | nameModule_maybe name == Just this_mod = case lookupNameEnv status_env name of
+          Just Total        -> mempty
+          Just (NotTotal r) -> bad (CallsNotTotal name r)
+          Nothing           -> bad (CallsUnclassified name)
+      | otherwise = bad (CallsUnchecked name)
+      where
+        name = idName v
+
+    dataConOf v = case isDataConWorkId_maybe v of
+      Just dc -> Just dc
+      Nothing -> isDataConWrapId_maybe v
+
+    literalKeys =
+      [ unpackCStringIdKey, unpackCStringUtf8IdKey, unpackCStringAppendIdKey
+      , unpackCStringAppendUtf8IdKey, unpackCStringFoldrIdKey, unpackCStringFoldrUtf8IdKey
+      , cstringLengthIdKey ]
+
+    -- A dictionary built from variables, possibly through superclass
+    -- selectors. Relative totality allows its methods.
+    localDictionary env d = case collectArgs (stripCasts d) of
+      (Var x, [])   -> x `elemVarSet` we_bound env && isNothing (lookupVarEnv (we_nodes env) x)
+      (Var sel, as) | isJust (isClassOpId_maybe sel), [inner] <- filter isValArg as
+                    -> localDictionary env inner
+      _ -> False
+
+    peelHead e = case e of
+      Cast inner co -> let (inner_cos, h) = peelHead inner in (co : inner_cos, h)
+      Tick _ inner  -> peelHead inner
+      _             -> ([], e)
+
+    stripCasts e = case e of
+      Cast inner _ -> stripCasts inner
+      Tick _ inner -> stripCasts inner
+      _            -> e
+
+    walkLet :: WalkEnv -> Bind Id -> CoreExpr -> WalkOut
+    walkLet env (NonRec b rhs) body
+      | isNodeRhs b rhs =
+          let (shape, d) = localNode env env b rhs
+              env' = env { we_nodes = extendVarEnv (we_nodes env) b shape }
+          in mempty { wo_defs = [d] } `andOut` walkExpr (withNode (forget [b] env') (b, shape)) body
+      | otherwise = walkExpr env rhs `andOut` walkExpr (aliasTo b rhs (forget [b] env)) body
+    walkLet env (Rec pairs) body =
+      let shapes = [ (b, NodeShape (length (we_pats env)) (ownArity b rhs)) | (b, rhs) <- pairs ]
+          env'   = env { we_nodes = foldl' (\m (b, s) -> extendVarEnv m b s) (we_nodes env) shapes }
+          defs   = [ snd (localNode env env' b rhs) | (b, rhs) <- pairs ]
+      in mempty { wo_defs = defs } `andOut` walkExpr env' body
+
+    withNode env (b, shape) = env { we_nodes = extendVarEnv (we_nodes env) b shape }
+
+    isNodeRhs b rhs = isJoinId b || ownArity b rhs > 0
+    ownArity _ rhs = let (_, bndrs, _) = splitNodeRhs rhs in length (filter isId bndrs)
+
+    -- A local node: its lifted parameters are the current parameters of the
+    -- enclosing node, then its own. See Note [Totality of desugared Core].
+    localNode :: WalkEnv -> WalkEnv -> Id -> CoreExpr -> (NodeShape, NodeDef)
+    localNode outer scope b rhs =
+      let (rhs_cos, bndrs, inner) = splitNodeRhs rhs
+          own   = filter isId bndrs
+          shape = NodeShape (length (we_pats outer)) (length own)
+          env   = (forget own scope)
+                    { we_self = b
+                    , we_pats = we_pats outer ++ map SizeVar own }
+      in (shape, NodeDef { nd_var = b, nd_body = inner, nd_env = env
+                         , nd_extra = mapMaybe (castReason ctx) rhs_cos })
+
+    walkAlt :: WalkEnv -> CoreExpr -> Id -> Alt Id -> WalkOut
+    walkAlt env scrut b (Alt con fields rhs) = posOut `andOut` walkExpr env2 rhs
+      where
+        posOut = case con of
+          DataAlt dc | non_pos (dataConTyCon dc) -> bad (NonPositiveType (tyConName (dataConTyCon dc)))
+          _ -> mempty
+        env1 = aliasTo b scrut (forget (b : fields) env)
+        env2 = case (con, scrutVar env scrut) of
+          (DataAlt dc, Just v) -> refine dc (filter isId fields) v env1
+          _                    -> env1
+
+    scrutVar env e = case stripCasts e of
+      Var v -> Just (resolve env v)
+      _     -> Nothing
+
+    resolve env v = maybe v (resolve env) (lookupVarEnv (we_aliases env) v)
+
+    -- Replace the pattern variable v by the constructor pattern of the
+    -- alternative, and record v as a known constructor application.
+    refine dc fields v env =
+      env { we_pats  = map (replacePat v (SizeCon dc [] (map SizeVar fields))) (we_pats env)
+          , we_known = extendVarEnv (we_known env) v (dc, fields) }
+
+    replacePat v new pat = case pat of
+      SizeVar u | u == v    -> new
+                | otherwise -> pat
+      SizeCon dc ts ps      -> SizeCon dc ts (map (replacePat v new) ps)
+
+    aliasTo b e env = case stripCasts e of
+      Var v | v /= b -> env { we_aliases = extendVarEnv (we_aliases env) b (resolve env v) }
+      _              -> env
+
+    forget vs env = env
+      { we_bound   = extendVarSetList (we_bound env) vs
+      , we_aliases = delVarEnvList (we_aliases env) vs
+      , we_known   = delVarEnvList (we_known env) vs
+      , we_nodes   = delVarEnvList (we_nodes env) vs }
+
+    patArg (SizeVar v)        = ArgVar v
+    patArg (SizeCon dc ts ps) = ArgCon dc ts (map patArg ps)
+
+    -- The size of an argument, as far as a pattern can describe it.
+    sizeArgOf :: WalkEnv -> CoreExpr -> SizeArg
+    sizeArgOf env e = case collectArgs (stripCasts e) of
+      (Var f, args)
+        | Just dc <- dataConOf f
+        -> ArgCon dc [] (map (sizeArgOf env) (filter isValArg args))
+      (Var x, []) ->
+        let x' = resolve env x
+        in case lookupVarEnv (we_known env) x' of
+             Just (dc, fs) -> ArgCon dc [] (map (sizeArgOf env . Var) fs)
+             Nothing       -> ArgVar x'
+      (Var f, _)
+        | not (isExternalName (idName f)), isNothing (nodeShape env f)
+        -> ArgApp (resolve env f)
+      _ -> ArgOther
+
+-- | The lambdas of a node, also under casts and ticks: the casts, the
+-- binders and the body. A call of the node passes its arguments to the
+-- lambdas.
+splitNodeRhs :: CoreExpr -> ([Coercion], [Var], CoreExpr)
+splitNodeRhs e = case e of
+  Cast inner co -> let (cs, bs, body) = splitNodeRhs inner in (co : cs, bs, body)
+  Tick _ inner  -> splitNodeRhs inner
+  Lam b inner   -> let (cs, bs, body) = splitNodeRhs inner in (cs, b : bs, body)
+  _             -> ([], [], e)
+
+-- | A cast through a non-positive datatype is a positivity obligation.
+-- See Note [Totality of desugared Core].
+castReason :: ClassifyCtx -> Coercion -> Maybe TotalityReason
+castReason ctx co =
+  listToMaybe [ NonPositiveType (tyConName tc)
+              | ty <- [coercionLKind co, coercionRKind co]
+              , tc <- reachableTyCons (cc_fam_envs ctx) ty, cc_non_pos ctx tc ]
+
+-- | The class constraint that a dictionary function gives.
+dfunHead :: Type -> Type
+dfunHead ty = case coreFullView ty of
+  ForAllTy _ _ body                          -> dfunHead body
+  FunTy { ft_af = af, ft_res = body }
+    | isInvisibleFunArg af                   -> dfunHead body
+  DepDictTy _ body                           -> dfunHead body
+  _                                          -> ty
+
+-- | Is this the type of equality evidence? Such evidence is a coercion, so
+-- it is total.
+isEqualityEvidence :: Type -> Bool
+isEqualityEvidence ty = case classifyPredType ty of
+  EqPred {}       -> True
+  ClassPred cls _ -> isEqualityClass cls
+  _               -> False
+
+-- | The TyCons whose positivity a binding's Core can need.
+coreTyCons :: CoreExpr -> [TyCon]
+coreTyCons expr = case expr of
+  Var v | Just dc <- isDataConWorkId_maybe v -> [dataConTyCon dc]
+        | Just dc <- isDataConWrapId_maybe v -> [dataConTyCon dc]
+        | otherwise -> []
+  Lit _ -> []
+  App f a -> coreTyCons f ++ coreTyCons a
+  Lam _ b -> coreTyCons b
+  Let (NonRec _ r) b -> coreTyCons r ++ coreTyCons b
+  Let (Rec ps) b -> concatMap (coreTyCons . snd) ps ++ coreTyCons b
+  Case s _ _ alts -> coreTyCons s ++ concat [ altTcs con ++ coreTyCons r | Alt con _ r <- alts ]
+  Cast e co -> coreTyCons e ++ nonDetEltsUniqSet (tyConsOfType (coercionLKind co))
+                            ++ nonDetEltsUniqSet (tyConsOfType (coercionRKind co))
+  Tick _ e -> coreTyCons e
+  Type _ -> []
+  Coercion _ -> []
+  Pack _ _ e -> coreTyCons e
+  Unpack _ _ p b -> coreTyCons p ++ coreTyCons b
+  where
+    altTcs (DataAlt dc) = [dataConTyCon dc]
+    altTcs _            = []
+
+-- | Is a TyCon not strictly positive? A local TyCon uses the analysis of the
+-- whole module; an imported one gets its own SCC. The table is lazy, so each
+-- TyCon is analysed at most once.
+-- See Note [Positivity through type families and indices].
+nonPositiveTyCon :: FamInstEnvs -> Module -> NameSet -> [TyCon] -> TyCon -> Bool
+nonPositiveTyCon fam_envs this_mod local_non_pos universe = \tc ->
+  fromMaybe (compute tc) (lookupNameEnv memo (tyConName tc))
+  where
+    memo = mkNameEnv [ (tyConName tc, compute tc) | tc <- universe ]
+    compute tc
+      | nameModule_maybe (tyConName tc) == Just this_mod = tyConName tc `elemNameSet` local_non_pos
+      | not (isAlgTyCon tc) || isClassTyCon tc || isAbstractTyCon tc || isFamilyTyCon tc = False
+      | otherwise = not (isStrictlyPositiveDatatype fam_envs (importedScc tc) tc)
+
+    -- The TyCons that are mutually recursive with an imported TyCon.
+    importedScc tc =
+      let fwd = reach tc
+      in extendNameSet (mkNameSet [ tyConName t | t <- fwd, tyConName tc `elem` map tyConName (reach t) ])
+                       (tyConName tc)
+
+    reach start = go emptyNameSet [start] []
+      where
+        go _ [] acc = acc
+        go seen (t : ts) acc
+          | tyConName t `elemNameSet` seen = go seen ts acc
+          | otherwise =
+              let next = [ t'
+                         | dc <- tyConDataCons t
+                         , let (_, _, eq_spec, theta, orig_args, _) = dataConFullSig dc
+                         , ty <- eqSpecPreds eq_spec ++ theta ++ map scaledThing orig_args
+                         , t' <- reachableTyCons fam_envs ty
+                         , isAlgTyCon t', not (isClassTyCon t') ]
+              in go (extendNameSet seen (tyConName t)) (next ++ ts) (next ++ acc)
+
+-- | Find the data and newtype declarations of the module that contain a
+-- non-strictly-positive recursive occurrence.
 -- See Note [Positivity through type families and indices].
 findNonPositiveDatatypes :: FamInstEnvs -> Module -> [TyCon] -> [TyCon]
 findNonPositiveDatatypes fam_envs this_mod tcs =
   [ tc
-  | tc <- user_tcs
+  | tc <- sortBy (\a b -> compareSpanAndName (nameSrcSpan (tyConName a)) (tyConName a)
+                                             (nameSrcSpan (tyConName b)) (tyConName b)) local_tcs
   , let scc_names = fromMaybe (unitNameSet (tyConName tc))
                               (lookupNameEnv scc_env (tyConName tc))
   , not (isStrictlyPositiveDatatype fam_envs scc_names tc)
   ]
   where
-    -- The recursion analysis includes generated TyCons, such as the
-    -- representation TyCons of data family instances; the report does not.
+    -- The analysis includes generated TyCons, such as the representation
+    -- TyCons of data family instances; the report leaves them out.
     local_tcs =
       [ tc
       | tc <- tcs
@@ -355,14 +1210,6 @@ findNonPositiveDatatypes fam_envs this_mod tcs =
       , not (isFamilyTyCon tc)
       , not (isAbstractTyCon tc)
       , nameModule_maybe (tyConName tc) == Just this_mod
-      ]
-    user_tcs = sortBy (\a b -> compareSpanAndName (nameSrcSpan (tyConName a)) (tyConName a)
-                                                  (nameSrcSpan (tyConName b)) (tyConName b))
-      [ tc
-      | tc <- local_tcs
-      , let nm = tyConName tc
-      , not (isDerivedOccName (getOccName nm))
-      , not (isGeneratedSrcSpan (nameSrcSpan nm))
       ]
     local_set = mkNameSet (map tyConName local_tcs)
     nodes =
@@ -526,794 +1373,16 @@ isStrictlyPositiveDatatype fam_envs scc_names tc =
           constraints = eqSpecPreds eq_spec ++ theta
           risky = mkVarSet [ tv | tv <- ex_tvs, kindHoldsTypes (tyVarKind tv) ]
       in not (any (mentionsTyCons fam_envs scc_names) constraints)
-           && all (strictlyPositiveInSet fam_envs True scc_names risky . scaledThing) orig_args
+           && all (strictlyPositiveInSet fam_envs scc_names risky . scaledThing) orig_args
 
--- | Extract user-written top-level bindings and map mono/poly names to canonical names.
-collectTopBindings :: Module -> LHsBinds GhcTc -> ([TopBinding], [(Name, Name)])
-collectTopBindings this_mod binds = foldr step ([], []) binds
-  where
-    isUserName nm =
-      nameModule_maybe nm == Just this_mod
-        && not (isDerivedOccName (getOccName nm))
-        && not (isGeneratedSrcSpan (nameSrcSpan nm))
-
-    step lbind@(L loc bind) (acc_tops, acc_aliases) =
-      case bind of
-        XHsBindsLR abs_b@(AbsBinds { abs_exports = exports, abs_binds = inner_binds }) ->
-          let new_aliases =
-                [ (nm, idName poly)
-                | ABE { abe_poly = poly, abe_mono = mono } <- exports
-                , isUserName (idName poly)
-                , nm <- [idName poly, idName mono]
-                ]
-              mono_to_abe = mkNameEnv
-                [ (idName mono, abe)
-                | abe@(ABE { abe_poly = poly, abe_mono = mono }) <- exports
-                , isUserName (idName poly)
-                ]
-              new_tops = concatMap (extractInner lbind loc abs_b mono_to_abe) inner_binds
-          in (new_tops ++ acc_tops, new_aliases ++ acc_aliases)
-        FunBind { fun_id = L _ poly }
-          | isUserName (idName poly)
-          , not (isGeneratedSrcSpan (locA loc)) ->
-              let tb = TopBinding
-                    { tbPolyId    = poly
-                    , tbName      = idName poly
-                    , tbSpan      = locA loc
-                    , tbOuterBind = lbind
-                    , tbInnerBind = bind
-                    }
-              in (tb : acc_tops, (idName poly, idName poly) : acc_aliases)
-        PatBind { pat_lhs = lhs }
-          | not (isGeneratedSrcSpan (locA loc)) ->
-              let bndrs = filter (isUserName . idName)
-                            (collectPatBinders CollNoDictBinders lhs)
-                  tbs =
-                    [ TopBinding
-                        { tbPolyId    = bndr
-                        , tbName      = idName bndr
-                        , tbSpan      = locA loc
-                        , tbOuterBind = lbind
-                        , tbInnerBind = bind
-                        }
-                    | bndr <- bndrs
-                    ]
-                  aliases = [(idName bndr, idName bndr) | bndr <- bndrs]
-              in (tbs ++ acc_tops, aliases ++ acc_aliases)
-        _ -> (acc_tops, acc_aliases)
-
-    extractInner outer_lbind outer_loc abs_b mono_to_abe (L inner_loc inner) =
-      case inner of
-        FunBind { fun_id = L _ mono }
-          | Just abe@(ABE { abe_poly = poly }) <- lookupNameEnv mono_to_abe (idName mono)
-          , not (isGeneratedSrcSpan (locA inner_loc)) ->
-              let single_outer = L outer_loc (XHsBindsLR (abs_b { abs_exports = [abe] }))
-              in [ TopBinding
-                     { tbPolyId    = poly
-                     , tbName      = idName poly
-                     , tbSpan      = locA inner_loc
-                     , tbOuterBind = single_outer
-                     , tbInnerBind = inner
-                     }
-                 ]
-        PatBind { pat_lhs = lhs }
-          | not (isGeneratedSrcSpan (locA inner_loc)) ->
-              let bndrs = collectPatBinders CollNoDictBinders lhs
-              in [ TopBinding
-                     { tbPolyId    = poly
-                     , tbName      = idName poly
-                     , tbSpan      = locA inner_loc
-                     , tbOuterBind = outer_lbind
-                     , tbInnerBind = inner
-                     }
-                 | bndr <- bndrs
-                 , Just (ABE { abe_poly = poly }) <- [lookupNameEnv mono_to_abe (idName bndr)]
-                 ]
-        _ -> []
-
--- | Resolve an identifier occurrence to a canonical top-level binding in this module.
-resolveTopCallee :: Module -> NameSet -> NameEnv Name -> Id -> Maybe Name
-resolveTopCallee this_mod top_set alias_env v
-  | Just target <- lookupNameEnv alias_env nm = Just target
-  | nameModule_maybe nm == Just this_mod
-  , nm `elemNameSet` top_set                  = Just nm
-  | otherwise                                 = Nothing
-  where
-    nm = idName v
-
--- | Collect all canonical top-level callees referenced inside a binding body.
-bindingCallees :: (Id -> Maybe Name) -> HsBind GhcTc -> [Name]
-bindingCallees resolve bind = dedup emptyNameSet (goBind bind [])
-  where
-    dedup :: NameSet -> [Name] -> [Name]
-    dedup _ [] = []
-    dedup seen (nm : nms)
-      | nm `elemNameSet` seen = dedup seen nms
-      | otherwise             = nm : dedup (extendNameSet seen nm) nms
-
-    goBind :: HsBind GhcTc -> [Name] -> [Name]
-    goBind (FunBind { fun_matches = mg }) acc = goMatchGroup mg acc
-    goBind (PatBind { pat_lhs = p, pat_rhs = grhss }) acc = goLPat p (goGRHSs grhss acc)
-    goBind (VarBind { var_rhs = rhs }) acc = goLExpr rhs acc
-    goBind (XHsBindsLR (AbsBinds { abs_binds = bs })) acc = foldr (goBind . unLoc) acc bs
-    goBind (PatSynBind {}) acc = acc
-
-    goMatchGroup :: MatchGroup GhcTc (LHsExpr GhcTc) -> [Name] -> [Name]
-    goMatchGroup (MG { mg_alts = L _ alts }) acc = foldr (goMatch . unLoc) acc alts
-
-    goMatch :: Match GhcTc (LHsExpr GhcTc) -> [Name] -> [Name]
-    goMatch (Match { m_pats = L _ pats, m_grhss = grhss }) acc =
-      foldr goLPat (goGRHSs grhss acc) pats
-
-    goGRHSs :: GRHSs GhcTc (LHsExpr GhcTc) -> [Name] -> [Name]
-    goGRHSs (GRHSs { grhssGRHSs = grhss, grhssLocalBinds = L _ lbinds }) acc =
-      foldr (goGRHS . unLoc) (goLocalBinds lbinds acc) (NE.toList grhss)
-
-    goGRHS :: GRHS GhcTc (LHsExpr GhcTc) -> [Name] -> [Name]
-    goGRHS (GRHS _ guards body) acc = foldr (goStmt . unLoc) (goLExpr body acc) guards
-
-    goLocalBinds :: HsLocalBinds GhcTc -> [Name] -> [Name]
-    goLocalBinds (HsValBinds _ (ValBinds _ vbs)) acc =
-      foldr (goBind . unLoc) acc (val_binds vbs)
-    goLocalBinds (HsValBinds _ (XValBindsLR (HsVBG grps _))) acc =
-      foldr (\(_, bs) a -> foldr (goBind . unLoc) a bs) acc grps
-    goLocalBinds (HsIPBinds _ (IPBinds _ ip_binds)) acc =
-      foldr (\(L _ (IPBind _ _ e)) -> goLExpr e) acc ip_binds
-    goLocalBinds (EmptyLocalBinds _) acc = acc
-
-    goStmt :: ExprStmt GhcTc -> [Name] -> [Name]
-    goStmt (LastStmt _ body _ _) acc = goLExpr body acc
-    goStmt (BindStmt _ pat rhs)  acc = goLPat pat (goLExpr rhs acc)
-    goStmt (BodyStmt _ body _ _) acc = goLExpr body acc
-    goStmt (LetStmt _ (L _ lbs)) acc = goLocalBinds lbs acc
-    goStmt (ParStmt _ blocks _ _) acc =
-      foldr (\(ParStmtBlock _ stmts _ _) a -> foldr (goStmt . unLoc) a stmts) acc blocks
-    goStmt (TransStmt { trS_stmts = stmts, trS_using = u, trS_by = mb_by }) acc =
-      foldr (goStmt . unLoc) (goLExpr u (maybe acc (`goLExpr` acc) mb_by)) stmts
-    goStmt (RecStmt { recS_stmts = L _ stmts }) acc = foldr (goStmt . unLoc) acc stmts
-    goStmt (XStmtLR (ApplicativeStmt _ args _)) acc =
-      foldr (\(_, arg) -> goAppArg arg) acc args
-
-    goAppArg :: ApplicativeArg GhcTc -> [Name] -> [Name]
-    goAppArg (ApplicativeArgOne _ pat expr _) acc = goLPat pat (goLExpr expr acc)
-    goAppArg (ApplicativeArgMany _ stmts ret pat _) acc =
-      foldr (goStmt . unLoc) (goExpr ret (goLPat pat acc)) stmts
-
-    goLPat :: LPat GhcTc -> [Name] -> [Name]
-    goLPat (L _ pat) = goPat pat
-
-    goPat :: Pat GhcTc -> [Name] -> [Name]
-    goPat (ParPat _ p)        acc = goLPat p acc
-    goPat (LazyPat _ p)       acc = goLPat p acc
-    goPat (BangPat _ p)       acc = goLPat p acc
-    goPat (AsPat _ _ p)       acc = goLPat p acc
-    goPat (SigPat _ p _)      acc = goLPat p acc
-    goPat (ModifiedPat _ _ p) acc = goLPat p acc
-    goPat (ListPat _ ps)      acc = foldr goLPat acc ps
-    goPat (TuplePat _ ps _)   acc = foldr goLPat acc ps
-    goPat (SumPat _ p _ _)    acc = goLPat p acc
-    goPat (OrPat _ ps)        acc = foldr goLPat acc (NE.toList ps)
-    goPat (ViewPat _ e p)     acc = goLExpr e (goLPat p acc)
-    goPat (ConPat { pat_args = details }) acc =
-      foldr goLPat acc (conPatArgs details)
-    goPat (XPat (CoPat _ inner _))          acc = goPat inner acc
-    goPat (XPat (ExpansionPat _ expanded))  acc = goPat expanded acc
-    goPat (XPat (NativeExistsPat _ _ _ _ inner)) acc = goPat inner acc
-    goPat _ acc = acc
-
-    goLExpr :: LHsExpr GhcTc -> [Name] -> [Name]
-    goLExpr (L _ e) = goExpr e
-
-    goExpr :: HsExpr GhcTc -> [Name] -> [Name]
-    goExpr (HsVar _ (L _ v)) acc
-      | Just target <- resolve v     = target : acc
-      | otherwise                    = acc
-    goExpr (HsLam _ _ mg)            acc = goMatchGroup mg acc
-    goExpr (HsApp _ f a)             acc = goLExpr f (goLExpr a acc)
-    goExpr (HsAppType _ f _)         acc = goLExpr f acc
-    goExpr (HsAppRetained _ f a)     acc = goLExpr f (goLExpr a acc)
-    goExpr (NegApp _ e _)            acc = goLExpr e acc
-    goExpr (HsPar _ e)               acc = goLExpr e acc
-    goExpr (ExplicitTuple _ args _)  acc = foldr goTupArg acc args
-    goExpr (ExplicitSum _ _ _ e)     acc = goLExpr e acc
-    goExpr (HsCase _ s mg)           acc = goLExpr s (goMatchGroup mg acc)
-    goExpr (HsIf _ c t f)            acc = goLExpr c (goLExpr t (goLExpr f acc))
-    goExpr (HsMultiIf _ grhss)       acc = foldr (goGRHS . unLoc) acc (NE.toList grhss)
-    goExpr (HsLet _ (L _ lbs) body)  acc = goLocalBinds lbs (goLExpr body acc)
-    goExpr (HsDo _ _ (L _ stmts))    acc = foldr (goStmt . unLoc) acc stmts
-    goExpr (ExplicitList _ es)       acc = foldr goLExpr acc es
-    goExpr (RecordCon { rcon_flds = HsRecFields { rec_flds = flds } }) acc =
-      foldr (\(L _ fb) -> goLExpr (hfbRHS fb)) acc flds
-    goExpr (ExprWithTySig _ e _)     acc = goLExpr e acc
-    goExpr (ArithSeq _ _ info)       acc = goArithSeq info acc
-    goExpr (HsStatic _ e)            acc = goLExpr e acc
-    goExpr (HsPragE _ _ e)           acc = goLExpr e acc
-    goExpr (HsProc _ p _)            acc = goLPat p acc
-    goExpr (XExpr xexpr)             acc = goXXExpr xexpr acc
-    goExpr _                         acc = acc
-
-    goTupArg :: HsTupArg GhcTc -> [Name] -> [Name]
-    goTupArg (Present _ e) acc = goLExpr e acc
-    goTupArg (Missing _)   acc = acc
-
-    goArithSeq :: ArithSeqInfo GhcTc -> [Name] -> [Name]
-    goArithSeq (From e1)          acc = goLExpr e1 acc
-    goArithSeq (FromThen e1 e2)   acc = goLExpr e1 (goLExpr e2 acc)
-    goArithSeq (FromTo e1 e2)     acc = goLExpr e1 (goLExpr e2 acc)
-    goArithSeq (FromThenTo a b c) acc = goLExpr a (goLExpr b (goLExpr c acc))
-
-    goXXExpr :: XXExprGhcTc -> [Name] -> [Name]
-    goXXExpr (WrapExpr _ e)                    acc = goExpr e acc
-    goXXExpr (ExpandedThingTc (HSE _ e))       acc = goLExpr e acc
-    goXXExpr (NativeExistsPack _ _ e)          acc = goLExpr e acc
-    goXXExpr (NativeExistsUnpack _ _ _ p body) acc = goLExpr p (goLExpr body acc)
-    goXXExpr (NativeCaseAlias s _ _ _ body)    acc = goLExpr s (goLExpr body acc)
-    goXXExpr (NativeLetAlias r _ _ _ _ body)   acc = goLExpr r (goLExpr body acc)
-    goXXExpr (HsTick _ e)                      acc = goLExpr e acc
-    goXXExpr (HsBinTick _ _ e)                 acc = goLExpr e acc
-    goXXExpr (HsRecSelTc (FieldOcc _ (L _ sel))) acc
-      | Just target <- resolve sel                 = target : acc
-      | otherwise                                  = acc
-    goXXExpr (ConLikeTc _)                     acc = acc
-
--- | Extract sub-patterns from constructor pattern details.
-conPatArgs :: HsConPatDetails GhcTc -> [LPat GhcTc]
-conPatArgs (PrefixCon _ ps) = ps
-conPatArgs (InfixCon _ p1 p2) = [p1, p2]
-conPatArgs (RecCon _ (HsRecFields { rec_flds = flds })) = map (hfbRHS . unLoc) flds
-
--- | Classify one strongly connected component in bottom-up topological order.
-classifyScc
-  :: HscEnv
-  -> TcGblEnv
-  -> Module
-  -> (Id -> Maybe Name)
-  -> (NameEnv TotalityStatus, NameEnv Int)
-  -> SCC TopBinding
-  -> IO (NameEnv TotalityStatus, NameEnv Int)
-classifyScc pmc_hsc_env tcg_env this_mod resolve (status_env, arity_env) scc =
-  case scc of
-    CyclicSCC tbs@(_ : _ : _) ->
-      let updates = [(tbName tb, TotalityUnknown "mutual recursion") | tb <- tbs]
-      in pure (extendNameEnvList status_env updates, arity_env)
-    CyclicSCC [tb] ->
-      classifySingle pmc_hsc_env tcg_env this_mod resolve (status_env, arity_env) True tb
-    CyclicSCC [] ->
-      pure (status_env, arity_env)
-    AcyclicSCC tb ->
-      classifySingle pmc_hsc_env tcg_env this_mod resolve (status_env, arity_env) False tb
-
--- | Classify a single non-mutually-recursive top-level binding.
-classifySingle
-  :: HscEnv
-  -> TcGblEnv
-  -> Module
-  -> (Id -> Maybe Name)
-  -> (NameEnv TotalityStatus, NameEnv Int)
-  -> Bool
-  -> TopBinding
-  -> IO (NameEnv TotalityStatus, NameEnv Int)
-classifySingle pmc_hsc_env tcg_env this_mod resolve (status_env, arity_env) is_cyclic tb = do
-  uncovered <- hasUncoveredPatterns pmc_hsc_env tcg_env (tbOuterBind tb)
-  let (status, mb_arity) =
-        evaluateBinding this_mod resolve status_env arity_env uncovered is_cyclic tb
-      status_env' = extendNameEnv status_env (tbName tb) status
-      arity_env'  = case mb_arity of
-                      Just ar -> extendNameEnv arity_env (tbName tb) ar
-                      Nothing -> arity_env
-  pure (status_env', arity_env')
-
--- | Run GHC's pattern-match checker privately on one binding to detect missing
--- cases. The check does not use COMPLETE pragmas.
--- See Note [Advisory structural totality report].
-hasUncoveredPatterns :: HscEnv -> TcGblEnv -> LHsBind GhcTc -> IO Bool
-hasUncoveredPatterns pmc_hsc_env tcg_env lbind = do
-  (msgs, mb_res) <- initDs pmc_hsc_env tcg_env $
-    updGblEnv (\env -> env { ds_complete_matches = [] }) (dsTopLHsBinds [lbind])
-  let warns = bagToList (getWarningMessages msgs)
-      errs  = bagToList (getErrorMessages msgs)
-  pure (isNothing mb_res || not (null errs) || any isIncompleteDiag warns)
-  where
-    isIncompleteDiag :: MsgEnvelope DsMessage -> Bool
-    isIncompleteDiag env = case errMsgDiagnostic env of
-      DsNonExhaustivePatterns {}   -> True
-      DsIncompleteRecordSelector {} -> True
-      DsMaxPmCheckModelsReached {} -> True
-      _                            -> False
-
--- | Pure totality check for a single top-level binding once PMC results are known.
-evaluateBinding
-  :: Module
-  -> (Id -> Maybe Name)
-  -> NameEnv TotalityStatus
-  -> NameEnv Int
-  -> Bool
-  -> Bool
-  -> TopBinding
-  -> (TotalityStatus, Maybe Int)
-evaluateBinding this_mod resolve status_env arity_env pmc_uncovered is_cyclic tb =
-  case tbInnerBind tb of
-    FunBind { fun_matches = MG { mg_alts = L _ matches } } ->
-      case checkFunMatches matches of
-        Left reason -> (TotalityUnknown reason, Nothing)
-        Right (param_arity, match_envs)
-          | pmc_uncovered ->
-              (TotalityUnknown "partial or guarded equations", Nothing)
-          | otherwise ->
-              case traverse (uncurry (checkGRHSsBody this_mod resolve status_env arity_env (tbName tb)))
-                            match_envs of
-                Left reason -> (TotalityUnknown reason, Nothing)
-                Right call_lists ->
-                  case checkFirstOrderSignature param_arity (idType (tbPolyId tb)) of
-                    Left reason -> (TotalityUnknown reason, Nothing)
-                    Right () ->
-                      let self_calls = concat call_lists
-                      in if (not is_cyclic && null self_calls) || hasDecreasingPosition param_arity self_calls
-                           then (TotalityCheckedStructural, Just param_arity)
-                           else (TotalityUnknown "non-structural recursive call", Nothing)
-    PatBind { pat_lhs = lhs, pat_rhs = grhss }
-      | pmc_uncovered ->
-          (TotalityUnknown "partial or guarded equations", Nothing)
-      | otherwise ->
-          case checkPattern lhs of
-            Left reason -> (TotalityUnknown reason, Nothing)
-            Right _ ->
-              case checkGRHSsBody this_mod resolve status_env arity_env (tbName tb)
-                                  (ParamEnv [] []) grhss of
-                Left reason -> (TotalityUnknown reason, Nothing)
-                Right self_calls ->
-                  case checkFirstOrderSignature 0 (idType (tbPolyId tb)) of
-                    Left reason -> (TotalityUnknown reason, Nothing)
-                    Right ()
-                      | not is_cyclic && null self_calls ->
-                          (TotalityCheckedStructural, Just 0)
-                      | otherwise ->
-                          (TotalityUnknown "non-structural recursive call", Nothing)
-    _ -> (TotalityUnknown "unsupported binding form", Nothing)
-
--- | Validate equation patterns and guards and build initial subterm environments.
-checkFunMatches
-  :: [LMatch GhcTc (LHsExpr GhcTc)]
-  -> Either String (Int, [(ParamEnv, GRHSs GhcTc (LHsExpr GhcTc))])
-checkFunMatches [] = Left "partial or guarded equations"
-checkFunMatches matches = do
-  rows <- traverse checkOne matches
-  let arities = map fst rows
-  case arities of
-    ar : rest | all (== ar) rest -> Right (ar, map snd rows)
-    _                            -> Left "partial or guarded equations"
-  where
-    checkOne (L _ (Match { m_pats = L _ raw_pats, m_grhss = grhss })) = do
-      let val_pats = filter (not . isPredVarPat) raw_pats
-      pat_infos <- traverse checkPattern val_pats
-      let env = ParamEnv
-            { peEqual    = map fst pat_infos
-            , peSubterms = map snd pat_infos
-            }
-      pure (length val_pats, (env, grhss))
-
--- | Detect inserted dictionary or equality evidence patterns in retained equations.
-isPredVarPat :: LPat GhcTc -> Bool
-isPredVarPat (L _ pat0) = go pat0
-  where
-    go (VarPat _ (L _ v))            = isPredTy (varType v)
-    go (ParPat _ (L _ p))            = go p
-    go (LazyPat _ (L _ p))           = go p
-    go (BangPat _ (L _ p))           = go p
-    go (XPat (CoPat _ inner _))      = go inner
-    go (XPat (ExpansionPat _ inner)) = go inner
-    go _                             = False
-
--- | Validate a pattern and return @(equalVars, strictSubtermVars)@.
-checkPattern :: LPat GhcTc -> Either String (VarSet, VarSet)
-checkPattern (L _ pat0) = go False pat0
-  where
-    insertBinder :: Bool -> Id -> (VarSet, VarSet) -> (VarSet, VarSet)
-    insertBinder True  v (eqs, subs) = (eqs, extendVarSet subs v)
-    insertBinder False v (eqs, subs) = (extendVarSet eqs v, subs)
-
-    go :: Bool -> Pat GhcTc -> Either String (VarSet, VarSet)
-    go under_con pat = case pat of
-      WildPat _ ->
-        Right (emptyVarSet, emptyVarSet)
-      VarPat _ (L _ v)
-        | isPredTy (varType v) ->
-            Right (emptyVarSet, emptyVarSet)
-        | otherwise ->
-            Right (insertBinder under_con v (emptyVarSet, emptyVarSet))
-      ParPat _ (L _ p) ->
-        go under_con p
-      BangPat _ (L _ p) ->
-        go under_con p
-      SigPat _ (L _ p) _ ->
-        go under_con p
-      ModifiedPat _ _ (L _ p) ->
-        go under_con p
-      LazyPat _ (L _ p)
-        | isIrrefutableVarPat p -> go under_con p
-        | otherwise             -> Left "partial or guarded equations"
-      AsPat _ (L _ v) (L _ p) ->
-        insertBinder under_con v <$> go under_con p
-      TuplePat _ ps Boxed -> do
-        parts <- traverse (\(L _ p) -> go under_con p) ps
-        Right (unionVarSets (map fst parts), unionVarSets (map snd parts))
-      TuplePat _ _ Unboxed ->
-        Left "unlifted or non-positive domain"
-      ListPat _ ps -> do
-        let step_con = under_con || not (null ps)
-        parts <- traverse (\(L _ p) -> go step_con p) ps
-        Right (unionVarSets (map fst parts), unionVarSets (map snd parts))
-      ConPat { pat_con = L _ (RealDataCon dc), pat_args = details } -> do
-        let tc = dataConTyCon dc
-        if not (isClosedPositiveAlgTyCon tc)
-          then Left "unlifted or non-positive domain"
-          else do
-            parts <- traverse (\(L _ p) -> go True p) (conPatArgs details)
-            Right (emptyVarSet, unionVarSets (map snd parts))
-      ConPat { pat_con = L _ (PatSynCon _) } ->
-        Left "partial or guarded equations"
-      XPat (CoPat _ inner _) ->
-        go under_con inner
-      XPat (ExpansionPat _ inner) ->
-        go under_con inner
-      XPat (NativeExistsPat _ _ payload _ inner) ->
-        insertBinder under_con payload <$> go under_con inner
-      InvisPat {} ->
-        Right (emptyVarSet, emptyVarSet)
-      EmbTyPat {} ->
-        Right (emptyVarSet, emptyVarSet)
-      _ ->
-        Left "partial or guarded equations"
-
-    isIrrefutableVarPat (VarPat {})             = True
-    isIrrefutableVarPat (WildPat {})            = True
-    isIrrefutableVarPat (ParPat _ (L _ inner))  = isIrrefutableVarPat inner
-    isIrrefutableVarPat _                       = False
-
--- | Check unguarded 'GRHSs' and any local @where@ bindings.
-checkGRHSsBody
-  :: Module
-  -> (Id -> Maybe Name)
-  -> NameEnv TotalityStatus
-  -> NameEnv Int
-  -> Name
-  -> ParamEnv
-  -> GRHSs GhcTc (LHsExpr GhcTc)
-  -> Either String [SelfCall]
-checkGRHSsBody this_mod resolve status_env arity_env self_name param_env
-               (GRHSs { grhssGRHSs = grhss, grhssLocalBinds = L _ lbinds }) = do
-  local_calls <- checkLocalBinds this_mod resolve status_env arity_env self_name param_env lbinds
-  case NE.toList grhss of
-    [L _ (GRHS _ [] body)] -> do
-      rhs_calls <- checkExpr this_mod resolve status_env arity_env self_name param_env body
-      Right (local_calls ++ rhs_calls)
-    _ -> Left "partial or guarded equations"
-
--- | Conservatively check non-recursive local @let@ and @where@ bindings.
-checkLocalBinds
-  :: Module
-  -> (Id -> Maybe Name)
-  -> NameEnv TotalityStatus
-  -> NameEnv Int
-  -> Name
-  -> ParamEnv
-  -> HsLocalBinds GhcTc
-  -> Either String [SelfCall]
-checkLocalBinds _ _ _ _ _ _ (EmptyLocalBinds _) = Right []
-checkLocalBinds _ _ _ _ _ _ (HsIPBinds {})      = Left "higher-order call"
-checkLocalBinds _ _ _ _ _ _ (HsValBinds _ (ValBinds {})) =
-  Left "unsupported local binding"
-checkLocalBinds this_mod resolve status_env arity_env self_name param_env
-                (HsValBinds _ (XValBindsLR (HsVBG grps _))) =
-  fmap concat (traverse checkGroup grps)
-  where
-    checkGroup (Recursive, _) = Left "non-structural recursive call"
-    checkGroup (NonRecursive, bs) = fmap concat (traverse (checkOneLocal . unLoc) bs)
-
-    checkOneLocal (XHsBindsLR (AbsBinds { abs_binds = inner_bs })) =
-      fmap concat (traverse (checkOneLocal . unLoc) inner_bs)
-    checkOneLocal (FunBind { fun_id = L _ fid, fun_matches = MG { mg_alts = L _ [L _ m] } })
-      | Match { m_pats = L _ pats, m_grhss = grhss } <- m
-      , null (filter (not . isPredVarPat) pats)
-      , Right () <- checkFirstOrderSignature 0 (idType fid) =
-          checkGRHSsBody this_mod resolve status_env arity_env self_name param_env grhss
-    checkOneLocal (PatBind { pat_lhs = lhs, pat_rhs = grhss }) = do
-      _ <- checkPattern lhs
-      checkGRHSsBody this_mod resolve status_env arity_env self_name param_env grhss
-    checkOneLocal (VarBind { var_rhs = rhs }) =
-      checkExpr this_mod resolve status_env arity_env self_name param_env rhs
-    checkOneLocal _ =
-      Left "higher-order call"
-
--- | Check an expression and collect all direct self-calls.
-checkExpr
-  :: Module
-  -> (Id -> Maybe Name)
-  -> NameEnv TotalityStatus
-  -> NameEnv Int
-  -> Name
-  -> ParamEnv
-  -> LHsExpr GhcTc
-  -> Either String [SelfCall]
-checkExpr this_mod resolve status_env arity_env self_name param_env lexpr =
-  let (head_expr, val_args) = peelAppSpine lexpr
-  in case head_expr of
-       XExpr (ConLikeTc (RealDataCon dc)) ->
-         checkConCall dc val_args
-       XExpr (ConLikeTc (PatSynCon _)) ->
-         Left "partial or guarded equations"
-       HsVar _ (L _ v)
-         | Just dc <- isDataConId_maybe v ->
-             checkConCall dc val_args
-         | Just target <- resolve v ->
-             checkLocalTopCall target val_args
-         | isJust (isClassOpId_maybe v) ->
-             if nameModule_maybe (idName v) == Just this_mod
-               then Left "higher-order call"
-               else Left "imports external function"
-         | isJust (nameModule_maybe (idName v)) ->
-             Left "imports external function"
-         | not (null val_args) ->
-             Left "higher-order call"
-         | otherwise ->
-             Right []
-       XExpr (HsRecSelTc (FieldOcc _ (L _ sel)))
-         | Just target <- resolve sel ->
-             checkLocalTopCall target val_args
-         | isJust (nameModule_maybe (idName sel))
-         , nameModule_maybe (idName sel) /= Just this_mod ->
-             Left "imports external function"
-         | length val_args <= 1 ->
-             checkArgs val_args
-         | otherwise ->
-             Left "higher-order call"
-       _ | not (null val_args) ->
-             Left "higher-order call"
-         | otherwise ->
-             checkNonApp head_expr
-  where
-    checkArgs :: [LHsExpr GhcTc] -> Either String [SelfCall]
-    checkArgs args =
-      fmap concat (traverse (checkExpr this_mod resolve status_env arity_env self_name param_env) args)
-
-    checkConCall :: DataCon -> [LHsExpr GhcTc] -> Either String [SelfCall]
-    checkConCall dc args
-      | not (isClosedPositiveAlgTyCon (dataConTyCon dc)) =
-          Left "unlifted or non-positive domain"
-      | otherwise =
-          checkArgs args
-
-    checkLocalTopCall :: Name -> [LHsExpr GhcTc] -> Either String [SelfCall]
-    checkLocalTopCall target args
-      | target == self_name = do
-          nested <- checkArgs args
-          let here = SelfCall { scArgs = args, scSubterms = peSubterms param_env }
-          Right (here : nested)
-      | otherwise =
-          case lookupNameEnv status_env target of
-            Just TotalityCheckedStructural ->
-              case lookupNameEnv arity_env target of
-                Just expected_ar | length args == expected_ar -> checkArgs args
-                _ -> Left "higher-order call"
-            Just TotalityTrustedImport ->
-              checkArgs args
-            _ ->
-              Left "calls non-total local function"
-
-    checkNonApp :: HsExpr GhcTc -> Either String [SelfCall]
-    checkNonApp expr = case expr of
-      ExplicitTuple _ tup_args Boxed ->
-        case traverse tupArgExpr tup_args of
-          Just es -> checkArgs es
-          Nothing -> Left "higher-order type"
-      ExplicitTuple _ _ Unboxed ->
-        Left "unlifted or non-positive domain"
-      ExplicitList _ es ->
-        checkArgs es
-      RecordCon { rcon_con = L _ (RealDataCon dc), rcon_flds = HsRecFields { rec_flds = flds } } ->
-        checkConCall dc (map (hfbRHS . unLoc) flds)
-      RecordCon { rcon_con = L _ (PatSynCon _) } ->
-        Left "partial or guarded equations"
-      HsIf _ c t f ->
-        checkArgs [c, t, f]
-      HsCase _ scrut (MG { mg_alts = L _ alts }) -> do
-        scrut_calls <- checkArgs [scrut]
-        let mb_scrut_var = unwrapExprVar scrut
-        alt_calls <- traverse (checkCaseAlt mb_scrut_var . unLoc) alts
-        Right (scrut_calls ++ concat alt_calls)
-      HsLet _ (L _ lbs) body -> do
-        lb_calls <- checkLocalBinds this_mod resolve status_env arity_env self_name param_env lbs
-        body_calls <- checkArgs [body]
-        Right (lb_calls ++ body_calls)
-      HsLam {} ->
-        Left "higher-order type"
-      HsMultiIf {} ->
-        Left "partial or guarded equations"
-      XExpr (NativeExistsPack _ _ payload) ->
-        checkArgs [payload]
-      XExpr (NativeExistsUnpack _ _ _ pkg body) ->
-        checkArgs [pkg, body]
-      XExpr (NativeCaseAlias scrut alias_id _ _ body) -> do
-        scrut_calls <- checkArgs [scrut]
-        let param_env' = extendAliasEnv (unwrapExprVar scrut) alias_id param_env
-        body_calls <- checkExpr this_mod resolve status_env arity_env self_name param_env' body
-        Right (scrut_calls ++ body_calls)
-      XExpr (NativeLetAlias rhs _ alias_id _ _ body) -> do
-        rhs_calls <- checkArgs [rhs]
-        let param_env' = extendAliasEnv (unwrapExprVar rhs) alias_id param_env
-        body_calls <- checkExpr this_mod resolve status_env arity_env self_name param_env' body
-        Right (rhs_calls ++ body_calls)
-      HsLit {} ->
-        Right []
-      _ ->
-        Left "imports external function"
-
-    tupArgExpr :: HsTupArg GhcTc -> Maybe (LHsExpr GhcTc)
-    tupArgExpr (Present _ e) = Just e
-    tupArgExpr (Missing _)   = Nothing
-
-    checkCaseAlt :: Maybe Id -> Match GhcTc (LHsExpr GhcTc) -> Either String [SelfCall]
-    checkCaseAlt mb_scrut_var (Match { m_pats = L _ raw_pats, m_grhss = grhss }) =
-      case filter (not . isPredVarPat) raw_pats of
-        [pat] -> do
-          (eqs, subs) <- checkPattern pat
-          let param_env' = refineCaseEnv mb_scrut_var eqs subs param_env
-          checkGRHSsBody this_mod resolve status_env arity_env self_name param_env' grhss
-        _ -> Left "partial or guarded equations"
-
--- | Map a per-parameter update across both parallel lists of a 'ParamEnv'.
-mapParamEnv :: ((VarSet, VarSet) -> (VarSet, VarSet)) -> ParamEnv -> ParamEnv
-mapParamEnv step (ParamEnv eq_list sub_list) =
-  let (eq_list', sub_list') = unzip (zipWith (curry step) eq_list sub_list)
-  in ParamEnv eq_list' sub_list'
-
--- | Propagate parameter equality and strict subterm sets across a @case@ alternative.
-refineCaseEnv :: Maybe Id -> VarSet -> VarSet -> ParamEnv -> ParamEnv
-refineCaseEnv Nothing _ _ env = env
-refineCaseEnv (Just scrut_var) pat_eqs pat_subs env =
-  mapParamEnv step env
-  where
-    step (eqs, subs)
-      | scrut_var `elemVarSet` subs =
-          (eqs, subs `unionVarSet` pat_eqs `unionVarSet` pat_subs)
-      | scrut_var `elemVarSet` eqs =
-          (eqs `unionVarSet` pat_eqs, subs `unionVarSet` pat_subs)
-      | otherwise =
-          (eqs, subs)
-
--- | Propagate parameter equality and subterm sets across a local variable alias.
-extendAliasEnv :: Maybe Id -> Id -> ParamEnv -> ParamEnv
-extendAliasEnv Nothing _ env = env
-extendAliasEnv (Just src) dst env =
-  mapParamEnv step env
-  where
-    step (eqs, subs) =
-      ( if src `elemVarSet` eqs then extendVarSet eqs dst else eqs
-      , if src `elemVarSet` subs then extendVarSet subs dst else subs
-      )
-
--- | Peel wrappers and collect runtime value arguments in left-to-right call order.
-peelAppSpine :: LHsExpr GhcTc -> (HsExpr GhcTc, [LHsExpr GhcTc])
-peelAppSpine lexpr = go (unLoc lexpr) []
-  where
-    go :: HsExpr GhcTc -> [LHsExpr GhcTc] -> (HsExpr GhcTc, [LHsExpr GhcTc])
-    go (HsPar _ (L _ e)) args                      = go e args
-    go (HsPragE _ _ (L _ e)) args                  = go e args
-    go (ExprWithTySig _ (L _ e) _) args            = go e args
-    go (HsAppType _ (L _ f) _) args                = go f args
-    go (HsApp _ (L _ f) arg) args                  = go f (arg : args)
-    go (HsAppRetained _ (L _ f) arg) args          = go f (arg : args)
-    go (XExpr (WrapExpr _ e)) args                 = go e args
-    go (XExpr (ExpandedThingTc (HSE _ (L _ e)))) a = go e a
-    go (XExpr (HsTick _ (L _ e))) args             = go e args
-    go (XExpr (HsBinTick _ _ (L _ e))) args        = go e args
-    go expr args                                   = (expr, args)
-
--- | Extract a bare variable from an expression, looking through erased wrappers.
-unwrapExprVar :: LHsExpr GhcTc -> Maybe Id
-unwrapExprVar lexpr =
-  case peelAppSpine lexpr of
-    (HsVar _ (L _ v), []) | isNothing (isDataConId_maybe v) -> Just v
-    _                                                       -> Nothing
-
--- | Check whether one fixed parameter position strictly decreases at every self-call.
-hasDecreasingPosition :: Int -> [SelfCall] -> Bool
-hasDecreasingPosition param_arity self_calls
-  | param_arity <= 0 || null self_calls = False
-  | any (\sc -> length (scArgs sc) /= param_arity) self_calls = False
-  | otherwise = any decreasesAt [0 .. param_arity - 1]
-  where
-    decreasesAt :: Int -> Bool
-    decreasesAt pos = all (decreasesCall pos) self_calls
-
-    decreasesCall :: Int -> SelfCall -> Bool
-    decreasesCall pos (SelfCall { scArgs = args, scSubterms = subs_by_pos })
-      | arg_expr : _ <- drop pos args
-      , subs : _     <- drop pos subs_by_pos
-      , Just v       <- unwrapExprVar arg_expr
-      = v `elemVarSet` subs
-      | otherwise = False
-
--- | Check that @param_arity@ value parameters and the remaining result are first-order and lifted.
-checkFirstOrderSignature :: Int -> Type -> Either String ()
-checkFirstOrderSignature arity0 ty0 = peelParams arity0 (coreFullView ty0)
-  where
-    peelParams :: Int -> Type -> Either String ()
-    peelParams remaining ty = case coreFullView ty of
-      ForAllTy _ _ body ->
-        peelParams remaining body
-      FunTy FTF_C_T _ _ _ body ->
-        peelParams remaining body
-      DepDictTy _ body ->
-        peelParams remaining body
-      FunTy FTF_T_T _ _ arg_ty body
-        | remaining > 0 -> do
-            checkValueDomain arg_ty
-            peelParams (remaining - 1) body
-        | otherwise ->
-            Left "higher-order type"
-      DepFunTy _ binder body
-        | remaining > 0 -> do
-            checkValueDomain (varType binder)
-            peelParams (remaining - 1) body
-        | otherwise ->
-            Left "higher-order type"
-      FunTy _ _ _ arg_ty body
-        | remaining > 0 -> do
-            checkValueDomain arg_ty
-            peelParams (remaining - 1) body
-        | otherwise ->
-            Left "unlifted or non-positive domain"
-      other
-        | remaining == 0 -> checkValueDomain other
-        | otherwise      -> Left "higher-order type"
-
-    checkValueDomain :: Type -> Either String ()
-    checkValueDomain ty
-      | isUnliftedType ty    = Left "unlifted or non-positive domain"
-      | containsFunctionTy ty = Left "higher-order type"
-      | otherwise            = Right ()
-
--- | Detect value function arrows inside a parameter or result type.
-containsFunctionTy :: Type -> Bool
-containsFunctionTy ty0 = case coreFullView ty0 of
-  FunTy FTF_T_T _ _ _ _   -> True
-  FunTy FTF_C_T _ _ _ res -> containsFunctionTy res
-  FunTy _ _ _ a b         -> containsFunctionTy a || containsFunctionTy b
-  DepFunTy {}             -> True
-  ForAllTy _ _ body       -> containsFunctionTy body
-  ExistsTy _ _ body       -> containsFunctionTy body
-  DepDictTy _ body        -> containsFunctionTy body
-  TyConApp _ args         -> any containsFunctionTy args
-  AppTy f a               -> containsFunctionTy f || containsFunctionTy a
-  CastTy t _              -> containsFunctionTy t
-  _                       -> False
-
--- | Check that a 'TyCon' is a closed algebraic data type with strictly positive fields.
-isClosedPositiveAlgTyCon :: TyCon -> Bool
-isClosedPositiveAlgTyCon tc =
-  isAlgTyCon tc
-    && not (isNewTyCon tc)
-    && not (isClassTyCon tc)
-    && not (isFamilyTyCon tc)
-    && not (isAbstractTyCon tc)
-    && all strictlyPositiveCon (tyConDataCons tc)
-  where
-    rec_set = unitNameSet (tyConName tc)
-    strictlyPositiveCon :: DataCon -> Bool
-    strictlyPositiveCon dc =
-      let (_, _, eq_spec, _, _, _) = dataConFullSig dc
-      in not (any (mentionsTyCons emptyFamInstEnvs rec_set) (eqSpecPreds eq_spec))
-           && all (strictlyPositiveInSet emptyFamInstEnvs False rec_set emptyVarSet . scaledThing)
-                  (dataConOrigArgTys dc)
 
 -- | Check that no 'TyCon' in 'initial_rec_tcs' occurs to the left of an arrow,
 -- inside a binder kind, under a type family, or in a non-strictly-positive
 -- container argument; and that no variable in @risky_tvs@ occurs there
 -- either. A risky variable in a strictly positive position is harmless.
 -- See Note [Positivity through type families and indices].
-strictlyPositiveInSet :: FamInstEnvs -> Bool -> NameSet -> VarSet -> Type -> Bool
-strictlyPositiveInSet fam_envs allow_newtypes initial_rec_tcs risky_tvs ty_in =
+strictlyPositiveInSet :: FamInstEnvs -> NameSet -> VarSet -> Type -> Bool
+strictlyPositiveInSet fam_envs initial_rec_tcs risky_tvs ty_in =
   go initial_rec_tcs emptyVarSet (normaliseField fam_envs ty_in)
   where
     -- No occurrence: no variable that carries a recursive TyCon, and no
@@ -1354,7 +1423,6 @@ strictlyPositiveInSet fam_envs allow_newtypes initial_rec_tcs risky_tvs ty_in =
             -> all (no_occ rec_tcs pos_tvs) args
           TyConApp tc args
             | isAlgTyCon tc
-            , allow_newtypes || not (isNewTyCon tc)
             , not (isClassTyCon tc)
             , not (isFamilyTyCon tc)
             , not (isAbstractTyCon tc)

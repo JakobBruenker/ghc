@@ -940,7 +940,7 @@ the warning group :ghc-flag:`-Wtotality`, or the dump flag
     compile errors.
 
 .. ghc-flag:: -Wnon-total-bindings
-    :shortdesc: Warn on top-level bindings not verified as structurally total.
+    :shortdesc: Warn on top-level bindings not verified as total.
     :type: dynamic
     :reverse: -Wno-non-total-bindings
     :category: warnings
@@ -948,12 +948,12 @@ the warning group :ghc-flag:`-Wtotality`, or the dump flag
     :default: off
     :since: 10.2
 
-    Warn when a zonked top-level value binding cannot be verified as
-    ``checked-structural`` (for example, non-structural recursion, mutual
-    recursion, partial or guarded equations, higher-order calls, unlifted or
-    non-positive domains, or calls to unverified imports). Use
-    ``-Werror=non-total-bindings`` to reject unverified bindings as compile
-    errors.
+    Warn when a top-level value binding cannot be verified as ``total``
+    (see :ghc-flag:`-ddump-totality`). The warning gives the reason, for
+    example missing cases, a call of ``error``, recursion that does not
+    decrease, a non-positive datatype, or a call of an imported function
+    without totality information. Use ``-Werror=non-total-bindings`` to
+    reject unverified bindings as compile errors.
 
 .. ghc-flag:: -Wtotality
     :shortdesc: Enable -Wnon-positive-datatypes and -Wnon-total-bindings.
@@ -969,7 +969,7 @@ the warning group :ghc-flag:`-Wtotality`, or the dump flag
     checks into compile errors.
 
 .. ghc-flag:: -ddump-totality
-    :shortdesc: Dump structural totality classifications for top-level bindings.
+    :shortdesc: Dump totality classifications for top-level bindings.
     :type: dynamic
     :category: debugging
 
@@ -988,14 +988,25 @@ the warning group :ghc-flag:`-Wtotality`, or the dump flag
     updates, and it does not use ``COMPLETE`` pragmas, because GHC does not
     verify them. GHC classifies each binding into one of two categories:
 
-    - ``checked-structural``: exhaustive unguarded equations over closed,
-      strictly positive first-order algebraic types, calling only
-      ``checked-structural`` local functions, with direct self-recursion on a
-      strict constructor subterm in one fixed parameter position.
-    - ``unknown (<reason>)``: non-certified forms, reporting the blocking
-      reason (such as ``non-structural recursive call``, ``mutual recursion``,
-      ``partial or guarded equations``, ``higher-order call``,
-      ``imports external function``, or ``calls non-total local function``).
+    - ``total``: for total arguments, the binding gives a total result. A
+      function argument is total when it gives total results for total
+      arguments, so ``apply f x = f x`` is total. The check works on the
+      desugared Core of the binding. Its matches must cover every case. It
+      must not call a function that fails, such as ``error``, or use a
+      non-positive datatype, an unsafe primitive operation or a foreign
+      function. Its recursion, including mutual recursion and recursion
+      through local helpers, must pass the size-change termination test of
+      Lee, Jones and Ben-Amram (POPL 2001). A recursive call decreases when
+      an argument is a strict part of a constructor pattern of the caller.
+    - ``unknown (<reason>)``: GHC could not verify the binding. The reason
+      names the first cause, such as ``missing cases: B``,
+      ``calls ‘error’``, ``recursion does not decrease: ‘f’ -> ‘f’``, or
+      ``calls ‘g’, which is not total``, and the source position of the
+      call when there is one.
+
+    Instances, imported functions and type-valued functions are not checked
+    yet, so a binding that uses them is ``unknown``. The check does not
+    check productivity: ``ones = 1 : ones`` is ``unknown``.
 
 Standard GHC plugins (:ghc-flag:`-fplugin=⟨module⟩`) work with
 :extension:`DependentTypes`: source, renamer, splice, driver, interface,

@@ -14,8 +14,8 @@ NativeTotalityWarnings.hs:20:1: warning: [GHC-92841] [-Wnon-positive-datatypes (
     Datatype ‘BadWrap’ is not strictly positive.
 
 NativeTotalityWarnings.hs:39:1: warning: [GHC-92842] [-Wnon-total-bindings (in -Wtotality)]
-    Binding ‘selfApp’ could not be verified as structurally total (unlifted or non-positive domain).
+    Binding ‘selfApp’ could not be verified as total: uses the non-positive datatype ‘Bad’.
 
 NativeTotalityWarnings.hs:42:1: warning: [GHC-92842] [-Wnon-total-bindings (in -Wtotality)]
-    Binding ‘boom’ could not be verified as structurally total (calls non-total local function).
+    Binding ‘boom’ could not be verified as total: uses the non-positive datatype ‘Bad’.
 

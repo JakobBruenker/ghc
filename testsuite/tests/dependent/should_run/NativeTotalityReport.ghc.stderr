@@ -1,20 +1,20 @@
 
 ==================== Totality ====================
-plus: checked-structural
-appendVec: checked-structural
-lookupVec: checked-structural
-congSucc: checked-structural
-plusAssoc: checked-structural
-stepHelper: checked-structural
-callsCheckedHelper: checked-structural
-divergentHelper: unknown (non-structural recursive call)
-callsDivergentHelper: unknown (calls non-total local function)
-loop: unknown (non-structural recursive call)
-apply: unknown (higher-order call)
-headOnly: unknown (partial or guarded equations)
-revExternal: unknown (imports external function)
-evenN: unknown (mutual recursion)
-oddN: unknown (mutual recursion)
-main: unknown (imports external function)
+plus: total
+appendVec: total
+lookupVec: total
+congSucc: total
+plusAssoc: total
+stepHelper: total
+callsCheckedHelper: total
+divergentHelper: unknown (recursion does not decrease: ‘divergentHelper’ -> ‘divergentHelper’ at 68:21)
+callsDivergentHelper: unknown (calls ‘divergentHelper’, which is not total (recursion does not decrease: ‘divergentHelper’ -> ‘divergentHelper’) at 73:33)
+loop: unknown (recursion does not decrease: ‘loop’ -> ‘loop’ at 77:10)
+apply: total
+headOnly: unknown (missing cases: [])
+revExternal: unknown (calls ‘Prelude.reverse’ (module ‘GHC.Internal.List’ has no totality information) at 89:18)
+evenN: total
+oddN: total
+main: unknown (calls ‘ok’, which is not total (calls ‘headOnly’, which is not total) at 114:8)
 
 

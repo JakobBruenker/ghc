@@ -271,8 +271,7 @@ instance Diagnostic DsMessage where
       text "Datatype" <+> quotes (ppr name) <+> text "is not strictly positive."
     DsNonTotalBinding name reason -> mkSimpleDecorated $
       text "Binding" <+> quotes (ppr name)
-        <+> text "could not be verified as structurally total"
-        <+> parens (text reason) <> dot
+        <+> text "could not be verified as total:" <+> reason <> dot
 
   diagnosticReason = \case
     DsUnknownMessage m          -> diagnosticReason m
