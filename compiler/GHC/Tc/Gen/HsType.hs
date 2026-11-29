@@ -145,7 +145,7 @@ import GHC.Core.Coercion (coercionKind, emptyLiftingContext,
                           mkGReflRightMCo, mkNomReflCo, mkTransCo, mkTyConAppCo,
                           tyCoVarsOfCo)
 import GHC.Core.Coercion.Axiom (Branched, ClosedTyFam(CTF, CTF_Abstract, CTF_Scoped),
-                                CoAxBranch, CoAxiom(..), coAxBranchRHS, coAxiomBranches,
+                                CoAxBranch, CoAxiom(..), coAxBranchLHS, coAxBranchRHS, coAxiomBranches,
                                 fromBranches)
 import GHC.Core.TyCon
 import GHC.Core.ConLike
@@ -5433,12 +5433,14 @@ tcClosedCaseExecutableOwner nested rdr name args staging
           -- a large elimination, even when the owner's code is loadable.
           (_, _, final_kind) = splitPiTys (tyConResKind table)
           type_result = tcIsLiftedTypeKind final_kind
-      owner <- if (expect_eager || staged || nested_case) && not type_result
+          -- See Note [Closed calls of partial source tables].
+          uncovered = all closedConstructorLiteral args && uncoveredRootConstructor table args
+      owner <- if (expect_eager || staged || nested_case || uncovered) && not type_result
                  then sourceTableOwner table else pure Nothing
       case owner of
         Just fun
           | not (nameIsLocalOrFrom (tcg_semantic_mod env) (getName fun))
-          , staged || (expect_eager && sourceTableKeepsExecutable fun) ||
+          , staged || uncovered || (expect_eager && sourceTableKeepsExecutable fun) ||
                       (nested_case && isFinalStructuralSource fun) -> do
           imported <- isClosedOrdinaryImport rdr (getName fun)
           if imported
@@ -5448,6 +5450,46 @@ tcClosedCaseExecutableOwner nested rdr name args staging
             else pure Nothing
         _ -> pure Nothing
   | otherwise = pure Nothing
+
+{- Note [Closed calls of partial source tables]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A provider compiled at -O0 can publish a partial table. For example, the
+unoptimised Core of an accumulator loop gives only the equation
+`T:accPlus 'Zero acc = acc`. A ground call such as
+`accPlus (Succ Zero) Zero` then matches no equation and stays stuck,
+although the owner's code can compute it.
+
+So when every operand is a closed constructor literal, and the root
+constructor of one operand occurs in no equation at its column, GHC runs
+the owner through the closed evaluator, if the owner's code is loadable.
+A covered call still reduces through the family. The evaluator runs the
+same function that the equations describe, so both give the same value.
+-}
+
+-- | Whether the root constructor of an operand occurs in no equation of
+-- the source family at its column.
+-- See Note [Closed calls of partial source tables].
+uncoveredRootConstructor :: TyCon -> [LHsType GhcRn] -> Bool
+uncoveredRootConstructor table args
+  | Just axiom <- closedFamilyTyConCoAxiom_maybe table
+  , let branches = fromBranches (coAxiomBranches axiom)
+        columns = [ i | (i, b) <- zip [0 ..] (tyConBinders table), isVisibleTyConBinder b ]
+  , not (null branches), equalLength columns args
+  = or (zipWith (uncovered branches) columns args)
+  | otherwise = False
+  where
+    -- Only a constructor of the column's datatype counts. Any other
+    -- operand is ill-kinded, and the ordinary kind check reports it.
+    uncovered branches i arg
+      | Just con <- root_con arg
+      , Just cons@(dc : _) <- traverse (pattern_con . (!! i) . coAxBranchLHS) branches
+      = con `elem` map dataConName (tyConDataCons (dataConTyCon dc))
+        && con `notElem` map dataConName cons
+      | otherwise = False
+    pattern_con ty = isPromotedDataCon_maybe =<< tyConAppTyCon_maybe ty
+    root_con arg = case splitHsAppTys (unLoc (ignoreParens arg)) of
+      (L _ (HsTyVar _ _ (L _ (WithUserRdr _ con))), _) | isDataConName con -> Just con
+      _ -> Nothing
 
 bareClosedCallback :: LHsType GhcRn -> Maybe (SrcSpan, RdrName, Name)
 bareClosedCallback arg

@@ -374,3 +374,7 @@ test('NativeClosedCallDependencyCode',
      [req_interp, req_rts_linker, only_ways(['normal']),
       extra_files(['NativeClosedCallDependencyCodeProv.hs'])],
      multimod_compile_and_run, ['NativeClosedCallDependencyCode', ''])
+test('NativeClosedCallPartialTable',
+     [req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['NativeClosedCallPartialTableProv.hs'])],
+     multimod_compile_and_run, ['NativeClosedCallPartialTable', ''])
