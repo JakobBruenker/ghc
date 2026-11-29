@@ -157,6 +157,24 @@ Scope-indexed functions outside inline-closure chains share `compileIndexedCore`
      `certifiedShape` accepts a non-recursive function with one parameter, as
      it does a recursive one. Only a non-recursive function with a callback
      parameter has an additional shape check on its result.
+  7. A recursive call passes each value parameter in one of three forms. It
+     passes the parameter unchanged. It passes a value built from the fields
+     of the pattern of that parameter, which is smaller or the same. Or, if
+     the row matches the parameter only with a variable, it passes any leaf
+     expression without a recursive call. Examples are a changed accumulator
+     (`depthAcc (S acc) b`) and a changed callback built by a certified call
+     (`mapVars (extU f) b`). At least one parameter must get smaller.
+     Every parameter that a row scrutinises has a constructor pattern in that
+     row, because `descendTree` expands each `DEFAULT` branch into the missing
+     constructors. So a scrutinised parameter never grows. A rebuilt value
+     that is not smaller is the same value, so it selects the same branch.
+     Along a chain of calls, the first scrutinised parameter of the tree
+     eventually stays the same, then the next one on the path stays the same,
+     and so on. The tree is finite, so a chain in which each call makes a
+     scrutinised parameter smaller is finite. This is a lexicographic order
+     along the decision tree; compare the size-change argument in
+     Note [Size-change termination for nominal source tables] in
+     GHC.Tc.Gen.SourceTable.
 -}
 
 type BindEnv = VarEnv CoreExpr
@@ -855,7 +873,7 @@ compileIndexedCore bindings resolveTable mb_case_names mb_expected owner rhs = d
                     let (raw_fun, args) = Core.collectArgs expr
                     Core.Var callee <- MaybeT (pure (unwrapCast raw_fun))
                     if callee == owner || (isJust mb_pack && Just callee == mb_worker)
-                      then guard allow_self *> compileSelf uc callee expr args
+                      then guard allow_self *> compileSelf fl uc callee expr args
                       else compileVarOrCb fl callee expr args <|>
                            compileCon fl callee expr args <|>
                            compileTableCall fl callee expr args <|>
@@ -927,7 +945,7 @@ compileIndexedCore bindings resolveTable mb_case_names mb_expected owner rhs = d
                     pure (False, [], const (mkTyConApp map_tc map_prefix))
               compileInlinedCb _ _ _ _ = MaybeT (pure Nothing)
 
-              compileSelf uc callee expr args = case mb_pack of
+              compileSelf fl uc callee expr args = case mb_pack of
                 Just (package, outer_pat) | input_v : _ <- val_params -> do
                   guard (uc && is_prenex)
                   IndexedConstructor _ _ _ original_fields <- pure outer_pat
@@ -991,16 +1009,22 @@ compileIndexedCore bindings resolveTable mb_case_names mb_expected owner rhs = d
                         | Just (Core.Var actual_v) <- unwrapCast arg_e
                         , actual_v == param_v
                         , Just param_ty <- lookup param_v param_lhs_env
-                        = Just (False, param_ty)
-                        | otherwise = do
-                            pat <- lookup param_v row_pats
-                            checkSubterm pat arg_e
-                  checked_params <- MaybeT (pure (traverse checkParam (zip val_params suffix)))
-                  let (decreased_flags, arg_tys) = unzip checked_params
+                        = pure (False, [], const param_ty)
+                        | Just pat <- lookup param_v row_pats
+                        , Just (decreased, arg_ty) <- checkSubterm pat arg_e
+                        = pure (decreased, [], const arg_ty)
+                        -- See item 7 of Note [Indexed GADT decision-tree and continuation compilation].
+                        | Just IndexedVariable{} <- lookup param_v row_pats = do
+                            (arg_self, arg_tables, arg_fn) <- go fl False arg_e
+                            guard (not arg_self)
+                            pure (False, arg_tables, arg_fn)
+                        | otherwise = MaybeT (pure Nothing)
+                  checked_params <- traverse checkParam (zip val_params suffix)
+                  let (decreased_flags, table_lists, arg_fns) = unzip3 checked_params
                   guard (or decreased_flags &&
-                         eqTypes (map typeKind arg_tys) (map (substTyWith prenex_tvs tys . varType) val_params) &&
+                         eqTypes (map (typeKind . ($ header)) arg_fns) (map (substTyWith prenex_tvs tys . varType) val_params) &&
                          specialize (exprType expr) `eqType` substTyWith prenex_tvs tys inst_out_ty)
-                  pure (True, [], \fam -> mkTyConApp fam (tys ++ arg_tys))
+                  pure (True, concat table_lists, \fam -> mkTyConApp fam (tys ++ map ($ fam) arg_fns))
 
           compileRow mb_cnames (row_pats, proofs, leaf_or_rc) = do
             let equalities = map CoVarCo proofs

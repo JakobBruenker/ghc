@@ -212,3 +212,4 @@ test('NativeLargeElimHiddenRhsRec', req_th, compile, [''])
 test('NativeNonRecIndexed',
      [extra_files(['NativeNonRecIndexedProv.hs'])],
      multimod_compile, ['NativeNonRecIndexed', '-v0 -dcore-lint'])
+test('NativeIndexedAccumulator', normal, compile, ['-dcore-lint'])
