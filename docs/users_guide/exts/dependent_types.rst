@@ -686,6 +686,11 @@ importer are the same type. Inside ``Prev``, ``half`` reduces as usual.
   control function bodies.
 - The defining module decides. An import list or a re-export accepts
   ``f (..)``, but it cannot remove a body that the defining module exports.
+  This deviates from the import side of the thesis rule. One interface
+  serves all importers, and Idris 2 (``export`` and ``public export``) and
+  Lean 4 (``@[expose]``) also control bodies only where a function is
+  defined. ``docs/dependent-haskell/AMBIGUITIES.md`` (entries B1 to B5) in
+  the GHC source tree gives the reasons for these rules.
 - A function that the module does not export keeps its body. An exported
   body that calls it can reduce in importers.
 - The rule also applies to a function without certified equations. An

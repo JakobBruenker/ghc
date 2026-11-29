@@ -68,15 +68,29 @@ Proposal #378 does not discuss this topic.
 - **Sources:** The thesis does not discuss this case. Idris 2: "`public
   export` definitions cannot use `private` or `export` names". Lean 4: "No
   information from the private scope can be used in the public scope".
-- **Resolution:** If the body of an item `f (..)` uses a function `g`
-  whose body is not exported, GHC reports an error at the definition of
-  `f`. The user exports `g (..)`, or exports `f` without `(..)`.
-  Constructors, types, and functions from modules without
-  `-XDependentTypes` are always permitted.
-- **Reason:** Idris 2 and Lean 4 agree. The rule exports no body that the
-  author did not export, and it needs no reachability analysis.
-- **Status:** Planned. At present GHC exports the equations of an
-  unexported function, so that an exported body can call it.
+- **Resolution:** `f (..)` exports the implementation of `f` with the
+  functions that it uses. So a function that the module does not export
+  keeps its body, and an exported body can call it. A new warning,
+  `-Wexported-body-uses-withheld` (GHC-52961), is on by default. It fires
+  in a `-XDependentTypes` module with an export list when a published body
+  uses a function `g` whose body is withheld: a local `g` that the export
+  list exports only as `g`, or an imported `g` whose defining module
+  withholds its body. A published body is the body of an item `f (..)`, of
+  a function that the module does not export, or of an instance method.
+  Importers cannot reduce a call of `f` past `g`. The warning is at the
+  definition that uses `g`.
+- **Reason:** The resolution follows the thesis: `f (..)` "also includes
+  pred's implementation", and the functions that the implementation uses
+  are part of it. Where Idris 2 and Lean 4 reject the definition, GHC
+  warns.
+- **Status:** Implemented. See `withheldBodyUses` and
+  `Note [Exporting function bodies]` in `GHC.Tc.Gen.SourceTable`.
+- **Scope for improvement:** `-Werror=exported-body-uses-withheld` gives
+  the Idris 2 rule. GHC could publish only the bodies of the unexported
+  functions that a published body reaches. That makes interfaces smaller
+  and avoids some recompilation. The roots of that reachability must
+  include instance methods, associated type instances, and the types of
+  exported things.
 
 ### B4. Instance methods
 
@@ -84,11 +98,12 @@ Proposal #378 does not discuss this topic.
   instances. Lean 4 always exposes the body of an `instance`, and a single
   field can be marked `private`. The Idris 2 documentation does not discuss
   the visibility of implementations.
-- **Resolution:** Open. The two options are an error, as in B3, or a
-  method body that importers cannot reduce when it uses a hidden name.
-- **Reason:** Haskell has no syntax to hide one method of an instance. The
-  choice depends on how much existing code each option breaks.
-- **Status:** Open. The number of affected instances is being measured.
+- **Resolution:** GHC publishes the body of an instance method as it
+  publishes the body of an item `f (..)`, as Lean 4 does. The warning of B3
+  also covers a method body that uses a function whose body is withheld,
+  and the functions that only types use.
+- **Reason:** Haskell has no syntax to hide one method of an instance.
+- **Status:** Implemented.
 
 ### B5. Computation with a body that is not exported
 
@@ -101,6 +116,7 @@ Proposal #378 does not discuss this topic.
   `f` to evaluate a closed call.
 - **Reason:** Without this, a closed call such as `f 4` still reveals the
   body of `f`.
-- **Status:** Partly implemented. Open calls are stuck. A closed call of a
-  function without exported equations still runs its compiled code. A fix
-  is planned.
+- **Status:** Implemented. An open call is stuck. The interface marks a
+  function without equations whose body is withheld with `WithheldBodyId`,
+  and GHC refuses to run its compiled code in a closed call. See
+  `Note [Exporting function bodies]` in `GHC.Tc.Gen.SourceTable`.
