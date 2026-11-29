@@ -97,6 +97,16 @@ Telescope binders in ``foreach`` follow the same syntactic rules as ``forall``:
   variables in term syntax, so write ``f (type (exists n. Vec Int n))`` or
   ``f @(exists n. Vec Int n)``.
 
+A signature that starts with an invisible ``foreach .`` obeys the
+forall-or-nothing rule, as one that starts with an invisible ``forall .``:
+GHC quantifies no type variable implicitly there. So write
+``vReplicateImplicit :: forall {a}. foreach (n :: Nat). a -> Vec a n``, or
+bind ``a`` with ``forall a.`` before or after the ``foreach``. GHC Proposal
+#378 shows the signature without ``forall {a}.`` in its section 4.8; that
+example contradicts its section 4.14 and accepted proposals #99 and #155. A
+signature that starts with a visible ``foreach ->`` quantifies its free type
+variables implicitly, before the ``foreach``, as specified variables.
+
 Invisible ``foreach (n :: Nat).`` binders have specified visibility by default.
 Callers can omit the argument for inference or pass an explicit override with
 ``@arg``. GHC infers an omitted argument from the declared types of the later

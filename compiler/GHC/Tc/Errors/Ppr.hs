@@ -3769,6 +3769,16 @@ pprRetainedQuantificationError reason = case reason of
          , text "Supply an argument with" <+> quotes (text "@...")
            <+> text "or use a later value argument whose type determines a runtime value of type"
            <+> ppr (varType binder) <> dot ]
+  RetainedForEachImplicitVariable tv ->
+    vcat [ text "Not in scope: type variable" <+> quotes (ppr tv) <> dot
+         , text "A signature that starts with an invisible" <+> quotes (text "foreach")
+           <+> text "binds no type variable implicitly (the forall-or-nothing rule)."
+         , text "Bind" <+> quotes (ppr tv) <+> text "explicitly: write"
+           <+> quotes (text "forall {" <> ppr tv <> text "}.") <+> text "or"
+           <+> quotes (text "forall" <+> ppr tv <> dot)
+           <+> text "before the" <+> quotes (text "foreach") <> comma
+           <+> text "or" <+> quotes (text "forall" <+> ppr tv <> dot)
+           <+> text "after its binders." ]
   RetainedArgumentExtension ->
     text "Illegal explicit retained argument."
   RetainedExplicitArgument ty ->

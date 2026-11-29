@@ -5403,6 +5403,9 @@ data RetainedQuantificationError
   | RetainedBinderNeedsType
   | RetainedInvisibleField
   | RetainedInvisibleArgument Id
+  | RetainedForEachImplicitVariable RdrName
+    -- ^ See Note [Implicit quantification under an outermost foreach]
+    -- in GHC.Hs.Utils.
   | RetainedArgumentExtension
   | RetainedExplicitArgument Type
   | RetainedUnsupportedDomain Type

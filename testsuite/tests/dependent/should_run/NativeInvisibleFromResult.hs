@@ -21,9 +21,10 @@ toInt :: Nat -> Int
 toInt Zero = 0
 toInt (Succ n) = 1 + toInt n
 
--- GHC Proposal #378 (section 4.8), verbatim. The recursive call gets its
+-- GHC Proposal #378 (section 4.8), with forall {a}. (the forall-or-nothing
+-- rule applies to an outermost foreach .). The recursive call gets its
 -- invisible argument from the expected result type.
-vReplicateImplicit :: foreach (n :: Nat). a -> Vec n a
+vReplicateImplicit :: forall {a}. foreach (n :: Nat). a -> Vec n a
 vReplicateImplicit x = case n of   -- n is in scope from -XScopedTypeVariables
   Zero   -> Nil
   Succ _ -> x :> vReplicateImplicit x

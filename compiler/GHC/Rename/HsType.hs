@@ -53,7 +53,7 @@ import {-# SOURCE #-} GHC.Rename.Splice( rnSpliceType, rnSpliceTypeWith,
                                         checkThLocalTyName, checkThLocalNameNoLift )
 
 import GHC.Core.TyCo.FVs ( tyCoVarsOfTypeList )
-import GHC.Core.TyCo.Rep ( Type )
+import GHC.Core.TyCo.Rep ( Type, DepFunTyFlag (DepFunInvisible) )
 import GHC.Core.TyCon    ( isKindName )
 import GHC.Driver.DynFlags ( baseUnitId, getDynFlags )
 import GHC.Driver.Flags
@@ -353,6 +353,7 @@ rnHsSigWcType doc (HsWC { hswc_body =
              Nothing -> pure ()
              Just wc_loc -> setSrcSpan wc_loc $
                failWithTc $ TcRnRetainedQuantificationError RetainedPartialSignature
+       ; checkForEachForallOrNothing outer_bndrs body_ty imp_tv_nms
        ; bindHsOuterTyVarBndrs doc Nothing imp_tv_nms outer_bndrs $ \outer_bndrs' ->
     do { let env = mkTyKiEnv doc TypeLevel RnTypeBody
        ; (wcs, body_ty', fvs) <-
@@ -774,6 +775,7 @@ rnHsSigType ctx level
            HsOuterExplicit{} -> checkPolyKinds env (HsSigType sig_ty)
            HsOuterImplicit{} -> pure ()
        ; imp_vars <- filterInScopeM $ extractHsTyRdrTyVars body
+       ; checkForEachForallOrNothing outer_bndrs body imp_vars
        ; bindHsOuterTyVarBndrs ctx Nothing imp_vars outer_bndrs $ \outer_bndrs' ->
     do { (body', fvs) <- rnLHsTyKi env body
 
@@ -782,6 +784,19 @@ rnHsSigType ctx level
                 , fvs ) } }
   where
     env = mkTyKiEnv ctx level RnTypeBody
+
+-- | Explain an unbound variable of a signature that starts with an
+-- invisible @foreach@. The forall-or-nothing rule binds nothing implicitly
+-- there. See Note [Implicit quantification under an outermost foreach]
+-- in GHC.Hs.Utils.
+checkForEachForallOrNothing :: HsOuterTyVarBndrs flag GhcPs -> LHsType GhcPs
+                            -> FreeKiTyVars -> RnM ()
+checkForEachForallOrNothing HsOuterExplicit{ hso_bndrs = [] }
+                            (L _ (HsForEachTy { hst_xforeach = ann })) (L loc tv : _)
+  | hsForEachVisibility ann == DepFunInvisible
+  = setSrcSpanA loc $ failWithTc $ TcRnRetainedQuantificationError $
+      RetainedForEachImplicitVariable tv
+checkForEachForallOrNothing _ _ _ = pure ()
 
 -- | Create new renamed type variables corresponding to source-level ones.
 -- Duplicates are permitted, but will be removed. This is intended especially for

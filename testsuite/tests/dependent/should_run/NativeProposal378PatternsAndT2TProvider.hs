@@ -43,9 +43,9 @@ data ShowVec where
   MkShow :: forall a. Show a => foreach (n :: Nat) -> Vec a n -> ShowVec
 
 data InvisVec a where
-  MkInvis      :: foreach (n :: Nat). Vec a n -> InvisVec a
+  MkInvis      :: forall a. foreach (n :: Nat). Vec a n -> InvisVec a
   MkInvisBrace :: forall {a}. foreach (n :: Nat). Vec a n -> InvisVec a
-  MkInvisInf   :: foreach {n :: Nat}. Vec a n -> InvisVec a
+  MkInvisInf   :: forall a. foreach {n :: Nat}. Vec a n -> InvisVec a
 
 mkInvisTrue :: InvisVec Bool
 mkInvisTrue = MkInvis (VCons True (VCons False VNil))

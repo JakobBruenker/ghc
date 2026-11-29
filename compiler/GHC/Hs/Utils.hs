@@ -763,7 +763,54 @@ hsTypeToHsSigType lty@(L loc ty) = case ty of
                                         , hsf_invis_bndrs = bndrs }
              , hst_body = body }
     -> L loc $ HsSig noExtField (HsOuterExplicit an ma bndrs) body
+  -- An outermost invisible foreach is an explicit invisible quantifier too.
+  -- See Note [Implicit quantification under an outermost foreach].
+  HsForEachTy { hst_xforeach = ann }
+    | hsForEachVisibility ann == DepFunInvisible
+    -> L (l2l loc) $ HsSig noExtField (HsOuterExplicit noAnn Nothing []) lty
   _ -> L (l2l loc) $ mkHsImplicitSigType lty -- The annotations are in lty, erase them from loc
+
+{- Note [Implicit quantification under an outermost foreach]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC Proposal #378 contradicts itself here. Section 4.8 gives
+
+  vReplicateImplicit :: foreach (n :: Nat). a -> Vec n a
+  vReplicateImplicit @Zero     _ = Nil
+  vReplicateImplicit @(Succ _) x = x :> vReplicateImplicit x
+
+This works only if the implicit a is not a specified binder before n, or
+@Zero would bind a. But section 4.14 says of
+
+  quickLength :: forall (a :: Type). foreach (n :: Nat). Vec a n -> Nat
+
+"The forall a. is necessary in quickLength is necessary because of the
+forall-or-nothing rule". Then the 4.8 signature is ill-formed, because a
+is not bound.
+
+Accepted proposals settle it. #99 makes every user-written type variable
+specified; only braces make one inferred. #448 puts implicitly quantified
+variables at the top of a signature. #155, the source of the @Zero form,
+binds only specified variables with @. So with an implicit a, @Zero binds
+a. #378 (section 4.4) classifies foreach . as invisible, and GHC's
+forall-or-nothing rule applies to an "outermost, explicit, invisible"
+quantifier (User's Guide, explicit_forall.rst). So GHC follows section
+4.14 and these proposals:
+
+* An outermost invisible foreach . is an explicit invisible quantifier.
+  hsTypeToHsSigType gives the signature an explicit outer telescope with
+  no binders, so the renamer quantifies nothing implicitly. The 4.8
+  signature is rejected; write forall {a}. foreach (n :: Nat). a -> Vec n a,
+  or bind a with forall a. before or after the foreach.
+* An outermost visible foreach -> does not trigger the rule, as for
+  forall ->. Implicit variables stay first and specified.
+
+The 4.8 example is an erratum. We rejected two alternatives. Inferred
+specificity for implicit variables next to a foreach contradicts #99.
+Placing implicit variables after the foreach binders contradicts #448.
+Observable consequence: @ at call sites and in patterns never meets an
+implicit variable of such a signature, because there is none.
+docs/dependent-haskell/PROPOSAL-378.md records this inconsistency.
+-}
 
 -- | Convert an 'LHsType' to an 'LHsSigWcType'.
 hsTypeToHsSigWcType :: LHsType GhcPs -> LHsSigWcType GhcPs
