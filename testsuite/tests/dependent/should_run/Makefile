@@ -8,7 +8,8 @@ DEPENDENT_BASE_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-ba
 DEPENDENT_OBS_EQ_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-obs-eq) $(abspath $(TOP)/../../../dependent-obs-eq) $(abspath $(TOP)/../../../../dependent-obs-eq) $(abspath $(TOP)/../../../../../dependent-obs-eq) $(abspath $(TOP)/../../../../../../dependent-obs-eq)))
 
 .PHONY: DepRecompHomeRules DepRecompScopedDictionary DepRecompTypeLambda \
-        DepRecompSourceUpgrade DepRecompClosedEval \
+        DepRecompSourceUpgrade DepRecompMapRules DepRecompLocalOpen \
+        DepRecompImplicitExistential DepRecompClosedEval \
         DepIfaceBinaryMutate DepIfaceGadtFieldsMutate \
         DepInstalledBootIfaceDb DepPackageFacadeDb \
         DepPluginsPackageDb DepObsEqPackageDb
@@ -92,7 +93,8 @@ DepRecompTypeLambda:
 	  ! $(HC_BASE) -v1 -fomit-interface-pragmas --make -no-link Ordinary.hs > field.log 2>&1 && \
 	  grep -Fq '[GHC-25897]' field.log )
 
-# 2. Source-equation & rule interface upgrades across separate compilation and --make.
+# 2a. Character-case source-equation and rule interface upgrades across
+#     separate compilation and --make.
 DepRecompSourceUpgrade:
 	@set -euo pipefail; \
 	mkdir -p ch_prov ch_exp ch_cli ch_fwd ch_rules; \
@@ -130,6 +132,9 @@ DepRecompSourceUpgrade:
 	cp recomp_source_upgrade/CharOrphan.hs ch_rules/Orphan.hs; \
 	sed '/^import CharacterExport/a import Orphan ()' NativeOpenCharFamily.hs > ch_rules/Client.hs; \
 	( cd ch_rules && ! $(HC_BASE) -v0 -O1 -i -i. -fno-omit-interface-pragmas -fno-ignore-interface-pragmas --make Client.hs -o stale > invalid.log 2>&1 && grep -Fq '[GHC-83605]' invalid.log )
+
+# 2b. Prelude map source-equation and rewrite-rule interface upgrades.
+DepRecompMapRules:
 	@set -euo pipefail; \
 	mkdir -p mp_recomp mp_cons mp_cons_cli mp_comp mp_comp_cli; \
 	cp PreludeMapLengthSource.hs recomp_source_upgrade/CountOne.hs mp_recomp/; \
@@ -159,6 +164,9 @@ DepRecompSourceUpgrade:
 	( cd mp_comp && $(HC_BASE) -v0 -O1 -fenable-rewrite-rules -DCOMPOSE_RULE -DFORCE_INTERMEDIATE -fforce-recomp -c NativeOpenInstalledMapProducer.hs ); \
 	cp mp_comp/NativeOpenInstalledMapProducer.hi mp_comp_cli/; \
 	( cd mp_comp_cli && ! $(HC_BASE) -v0 -O1 -i -i. -fenable-rewrite-rules -c TwiceProof.hs > changed.log 2>&1 && grep -Fq '[GHC-83605]' changed.log )
+
+# 2c. Local open family source upgrades and stale objects.
+DepRecompLocalOpen:
 	@set -euo pipefail; \
 	mkdir -p lo_prov lo_cli lo_stale; \
 	cp NativeLocalOpenProducer.hs lo_prov/; \
@@ -179,6 +187,10 @@ DepRecompSourceUpgrade:
 	  cp ../recomp_source_upgrade/StaleOpenBad.hs NativeLocalOpenStale.hs && \
 	  ! $(HC_BASE) -v0 -O0 -fforce-recomp -c NativeLocalOpenStale.hs > bad.log 2>&1 && \
 	  grep -Fq '[GHC-83865]' bad.log )
+
+# 2d. Implicit existential interfaces: compression levels, HIE files, and a
+#     linear let rule.
+DepRecompImplicitExistential:
 	@set -euo pipefail; \
 	mkdir -p ie_prov ie_cli; \
 	for level in 1 2 3; do \

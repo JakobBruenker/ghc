@@ -261,11 +261,24 @@ test('DepRecompTypeLambda',
 test('DepRecompSourceUpgrade',
      [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
       extra_files(['recomp_source_upgrade', 'CharacterCase.hs', 'CharacterExport.hs',
-                   'NativeOpenCharFamily.hs', 'PreludeMapLengthSize.hs', 'PreludeMapLengthSource.hs',
-                   'PreludeMapSource.hs', 'NativeOpenInstalledMapProducer.hs',
-                   'NativeLocalOpenProducer.hs', 'NativeLocalOpen.hs',
-                   'implicit-existential-source'])],
+                   'NativeOpenCharFamily.hs'])],
      makefile_test, ['DepRecompSourceUpgrade'])
+
+test('DepRecompMapRules',
+     [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['recomp_source_upgrade', 'PreludeMapLengthSize.hs', 'PreludeMapLengthSource.hs',
+                   'PreludeMapSource.hs', 'NativeOpenInstalledMapProducer.hs'])],
+     makefile_test, ['DepRecompMapRules'])
+
+test('DepRecompLocalOpen',
+     [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['recomp_source_upgrade', 'NativeLocalOpenProducer.hs', 'NativeLocalOpen.hs'])],
+     makefile_test, ['DepRecompLocalOpen'])
+
+test('DepRecompImplicitExistential',
+     [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['implicit-existential-source'])],
+     makefile_test, ['DepRecompImplicitExistential'])
 
 test('DepRecompClosedEval',
      [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
