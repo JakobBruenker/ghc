@@ -133,3 +133,4 @@ test('NativeSourceTypeApp',
      multimod_compile, ['NativeSourceTypeApp', '-v0 -dcore-lint'])
 test('NativeTotalityWarnings', normal, compile, ['-Wtotality'])
 test('NativeTypeRhsLocalBinds', normal, compile, [''])
+test('NativeSourceFamilyConParam', normal, compile, ['-dcore-lint'])

@@ -6061,7 +6061,9 @@ tcInferTyApps_nosat index_level expected_kind mode orig_hs_ty fun orig_hs_args
     is_tycon_app_hs_ty (L _ (HsParTy _ inner))  = is_tycon_app_hs_ty inner
     is_tycon_app_hs_ty (L _ (HsAppTy _ f _))    = is_tycon_app_hs_ty f
     is_tycon_app_hs_ty (L _ (HsAppKindTy _ f _)) = is_tycon_app_hs_ty f
-    is_tycon_app_hs_ty (L _ (HsTyVar _ _ (L _ (WithUserRdr _ nm)))) = isTyConName nm || isTyVarName nm
+    -- See Note [Matchability forgetfulness in visible type applications].
+    is_tycon_app_hs_ty (L _ (HsTyVar _ _ (L _ (WithUserRdr _ nm)))) =
+      isTyConName nm || isTyVarName nm || isDataConName nm
     is_tycon_app_hs_ty _ = False
 
     -- This slot supplies the kind for a wildcard or an exact annotation.
@@ -6557,6 +6559,19 @@ Partially applied to [a, x], $eta$EqP$2$M has kind a %U -> Type with no
 higher-order Matchable binder in the module interface, and saturating it at z
 reduces to EqP @a x z via a closed family axiom. Do not trigger when either
 matchability is an unfilled metavariable or when any arrow requires U -> M.
+
+A visible argument of a source family T:f gets the same treatment. The
+parameters of a promoted term function have unmatchable arrow kinds. The
+argument can be a type constructor, a promoted data constructor, or a type
+variable, applied to some arguments. For example, with
+
+  compM :: (Nat -> Type) -> (Nat -> Nat) -> Nat -> Type
+
+both Fin and Succ in compM Fin Succ Zero become eta families. This follows
+rule Sub_Fun of Eisenberg's thesis (2016, §6.4.2): a matchable function is
+acceptable where an unmatchable one is expected. GHC Proposal #242 does not
+include this subsumption. Apply it only to the parameters of promoted term
+functions. Ordinary type families and type synonyms keep the rule of #242.
 -}
 
 -- | Extract @(kind, ty)@ when a type is @TypeRep \@kind ty@, peeling outer

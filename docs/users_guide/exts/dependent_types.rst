@@ -377,6 +377,14 @@ GHC synthesizes a promoted closed type family for type-level calls such as
 list eliminations (``forall a. [a] -> Type``), and functions mutually recursive
 with datatypes follow the same rule.
 
+The parameters of a promoted function have unmatchable arrow kinds. When the
+function has checked equations, GHC also accepts a type constructor or a
+promoted data constructor at such a parameter and eta-expands it. For example,
+with ``compM :: (Nat -> Type) -> (Nat -> Nat) -> Nat -> Type`` and
+``compM f g x = f (g x)``, the type ``compM Fin Succ Zero`` reduces to
+``Fin (Succ Zero)``. A call that GHC evaluates without checked equations does
+not get this conversion.
+
 Nonrecursive local ``let`` and ``where`` bindings in the static subset unfold
 their definitions in dependent types while keeping lazy runtime sharing. This
 includes checked arithmetic, constructors, and unary function compositions::
