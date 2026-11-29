@@ -37,7 +37,7 @@ module GHC.Driver.Main.Compile
 import GHC.Prelude
 
 import GHC.Driver.Main.Hsc
-    ( add_iface_to_hpt, iface_core_bindings, ioMsgMaybe, checkNativeDependentModule, nativeCodeGenFlags )
+    ( add_iface_to_hpt, iface_core_bindings, ioMsgMaybe, checkNativeDependentModule )
 
 
 import GHC.Driver.Plugins
@@ -565,7 +565,7 @@ hscGenHardCode hsc_env cgguts mod_loc output_filename = do
 
         -- See Note [Compiling native dependent modules] in GHC.Driver.Main.Passes.
         native <- checkNativeDependentModule hsc_env core_binds [] (cg_tycons cgguts)
-        let dflags = nativeCodeGenFlags native (hsc_dflags hsc_env)
+        let dflags = hsc_dflags hsc_env
             scoped = native && hasScopedDictionaryProgram core_binds
         when (native && not (backendWritesFiles (backend dflags))) $
           throwGhcExceptionIO (Sorry "Native dependent Core requires an object backend at hscGenHardCode.")
@@ -798,7 +798,7 @@ hscGenerateByteCode hsc_env cgguts location = do
     -- See Note [Compiling native dependent modules] in GHC.Driver.Main.Passes.
     native <- checkNativeDependentModule hsc_env core_binds [] tycons
     let scoped = native && hasScopedDictionaryProgram core_binds
-        dflags = nativeCodeGenFlags native (hsc_dflags hsc_env)
+        dflags = hsc_dflags hsc_env
         platform = targetPlatform dflags
 
     -------------------

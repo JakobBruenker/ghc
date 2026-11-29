@@ -47,7 +47,6 @@ import GHC.Driver.Main.Hsc
       nativeOptLevel,
       checkNativeDependentModule,
       hasNativeDependentModuleBody,
-      nativeCodeGenFlags,
       hscSimpleIface )
 
 import GHC.Driver.Plugins
@@ -1239,9 +1238,9 @@ externaliseExportedMethodWorkers name_cache mod tcs binds
 validateRetainedSourceBodies :: Maybe (IORef NameSet) -> HscEnv -> ModGuts -> IO (Maybe ModGuts)
 validateRetainedSourceBodies mb_mut_ref env guts
   | supportsNativeGentle simplified = do
-      gentle <- simplifyRetainedGentle lint_env result
-      after_plugins <- if hasActiveCorePlugins lint_env
-        then runRetainedCorePluginPassesWithPluginMutations mb_mut_ref lint_env gentle
+      gentle <- simplifyRetainedGentle no_rules_env result
+      after_plugins <- if hasActiveCorePlugins no_rules_env
+        then runRetainedCorePluginPassesWithPluginMutations mb_mut_ref no_rules_env gentle
         else pure gentle
       pure $ if supportsNativeGentle (mg_binds after_plugins)
              then Just after_plugins
@@ -1249,8 +1248,8 @@ validateRetainedSourceBodies mb_mut_ref env guts
   | hasScopedDictionaryProgram simplified
   , not (supportsScopedDictionaryCore simplified && no_binder_rules)
   = pure Nothing
-  | hasActiveCorePlugins lint_env = do
-      after_plugins <- runRetainedCorePluginPassesWithPluginMutations mb_mut_ref lint_env result
+  | hasActiveCorePlugins no_rules_env = do
+      after_plugins <- runRetainedCorePluginPassesWithPluginMutations mb_mut_ref no_rules_env result
       pure $ if not (hasScopedDictionaryProgram (mg_binds after_plugins))
                 || supportsScopedDictionaryCore (mg_binds after_plugins)
              then Just after_plugins
@@ -1261,8 +1260,7 @@ validateRetainedSourceBodies mb_mut_ref env guts
     simplified = simpleOptNativeProgram (mg_binds guts)
     result = guts { mg_binds = simplified }
     no_binder_rules = all (null . idCoreRules) (bindersOfBinds simplified)
-    lint_env = hscUpdateFlags
-      (\df -> gopt_set (gopt_unset df Opt_EnableRewriteRules) Opt_DoCoreLinting) env
+    no_rules_env = hscUpdateFlags (`gopt_unset` Opt_EnableRewriteRules) env
 
 -- | Run the active optimization pipeline on a no-code retained module with early lookups.
 validateRetainedLookupBodies :: Maybe (IORef NameSet) -> HscEnv -> ModGuts -> IO (Maybe ModGuts)
@@ -1271,8 +1269,7 @@ validateRetainedLookupBodies mb_mut_ref env guts
   , Just _ <- nativeOptLevel (dflags { backend = ncgBackend })
   , null (mg_rules guts)
   , supportsNativeRuleBinds simplified
-  = Just <$> core2coreRetainedWithPluginMutations mb_mut_ref
-                               (hscUpdateFlags (`gopt_set` Opt_DoCoreLinting) env)
+  = Just <$> core2coreRetainedWithPluginMutations mb_mut_ref env
                                (guts { mg_binds = simplified })
   | not (any (\(levels, flag) -> 0 `notElem` levels && gopt flag dflags) optLevelFlags)
   , null (mg_rules guts)
@@ -1948,7 +1945,7 @@ hscSimplifyWithPluginMutations mb_mut_ref plugins ds_result = do
         then do
           let binds = mg_binds ds_result
               rules = mg_rules ds_result
-              env = hscUpdateFlags (`gopt_set` Opt_DoCoreLinting) hsc_env_with_plugins
+              env = hsc_env_with_plugins
               finish = endScopedDictionaryPassIO (hsc_logger env)
                 . initEndPassConfig (hsc_dflags env) (interactiveInScope (hsc_IC env)) alwaysQualify
               module_loc = mg_loc ds_result
@@ -1985,11 +1982,10 @@ hscSimplifyWithPluginMutations mb_mut_ref plugins ds_result = do
           return optimized
       else if native
         then do
-          let lint_env = hscUpdateFlags (`gopt_set` Opt_DoCoreLinting) hsc_env_with_plugins
-              name_ppr_ctx = alwaysQualify
+          let name_ppr_ctx = alwaysQualify
               binds = mg_binds ds_result
               rules = mg_rules ds_result
-              report = throw_driver lint_env
+              report = throw_driver hsc_env_with_plugins
               module_loc = mg_loc ds_result
               check_binds_supported pred_fn level candidate_binds =
                 unless (pred_fn candidate_binds) $
@@ -2003,38 +1999,38 @@ hscSimplifyWithPluginMutations mb_mut_ref plugins ds_result = do
                     [] -> report module_loc (DriverUnsupportedRetainedBinding Nothing level)
           -- Desugaring can bind a GADT's existential with a type let.
           -- See Note [Substituting type-lets] in GHC.Core.Lint.SubstTypeLets.
-          endPassHscEnvIO lint_env name_ppr_ctx CoreDesugar binds rules
+          endPassHscEnvIO hsc_env_with_plugins name_ppr_ctx CoreDesugar binds rules
           let simplified = simpleOptNativeProgram binds
-          endPassHscEnvIO lint_env name_ppr_ctx CoreDesugarOpt simplified rules
+          endPassHscEnvIO hsc_env_with_plugins name_ppr_ctx CoreDesugarOpt simplified rules
           let result = ds_result { mg_binds = simplified }
-          case nativeOptLevel (hsc_dflags lint_env) of
+          case nativeOptLevel (hsc_dflags hsc_env_with_plugins) of
             Just level -> do
               forM_ rules $ \rule -> do
-                allowed <- checkImportedPackageRule lint_env (mg_module ds_result) simplified rule
+                allowed <- checkImportedPackageRule hsc_env_with_plugins (mg_module ds_result) simplified rule
                 unless allowed $
                   report module_loc (DriverUnsupportedRetainedRule (ru_name rule) level)
               check_binds_supported supportsNativeRuleBinds level
                 (stripSupportedAutoRules simplified)
-              optimized <- core2coreRetainedWithPluginMutations mb_mut_ref lint_env result
-              endPassHscEnvIO lint_env name_ppr_ctx CoreDesugarOpt (mg_binds optimized) (mg_rules optimized)
-              when (hasActiveCorePlugins lint_env) $
+              optimized <- core2coreRetainedWithPluginMutations mb_mut_ref hsc_env_with_plugins result
+              endPassHscEnvIO hsc_env_with_plugins name_ppr_ctx CoreDesugarOpt (mg_binds optimized) (mg_rules optimized)
+              when (hasActiveCorePlugins hsc_env_with_plugins) $
                 check_binds_supported supportsNativeRuleBinds level
                   (stripSupportedAutoRules (mg_binds optimized))
               return optimized
             Nothing | null rules && supportsNativeGentle simplified -> do
-              gentle <- simplifyRetainedGentle lint_env result
-              endPassHscEnvIO lint_env name_ppr_ctx CoreDesugarOpt (mg_binds gentle) rules
-              if hasActiveCorePlugins lint_env
+              gentle <- simplifyRetainedGentle hsc_env_with_plugins result
+              endPassHscEnvIO hsc_env_with_plugins name_ppr_ctx CoreDesugarOpt (mg_binds gentle) rules
+              if hasActiveCorePlugins hsc_env_with_plugins
                 then do
-                  optimized <- runRetainedCorePluginPassesWithPluginMutations mb_mut_ref lint_env gentle
-                  endPassHscEnvIO lint_env name_ppr_ctx CoreDesugarOpt (mg_binds optimized) (mg_rules optimized)
+                  optimized <- runRetainedCorePluginPassesWithPluginMutations mb_mut_ref hsc_env_with_plugins gentle
+                  endPassHscEnvIO hsc_env_with_plugins name_ppr_ctx CoreDesugarOpt (mg_binds optimized) (mg_rules optimized)
                   check_binds_supported supportsNativeGentle 0 (mg_binds optimized)
                   return optimized
                 else return gentle
             Nothing
-              | hasActiveCorePlugins lint_env -> do
-                  optimized <- runRetainedCorePluginPassesWithPluginMutations mb_mut_ref lint_env result
-                  endPassHscEnvIO lint_env name_ppr_ctx CoreDesugarOpt (mg_binds optimized) (mg_rules optimized)
+              | hasActiveCorePlugins hsc_env_with_plugins -> do
+                  optimized <- runRetainedCorePluginPassesWithPluginMutations mb_mut_ref hsc_env_with_plugins result
+                  endPassHscEnvIO hsc_env_with_plugins name_ppr_ctx CoreDesugarOpt (mg_binds optimized) (mg_rules optimized)
                   return optimized
               | otherwise -> return result
         else {-# SCC "Core2Core" #-} core2coreWithPluginMutations mb_mut_ref hsc_env_with_plugins ds_result
@@ -2143,9 +2139,10 @@ An unsupported binding or rule
 gets a source diagnostic. See Note [Native dependent unfolding templates]
 in GHC.Core.Unfold.Make for the handling of exported unfoldings.
 
-Force Core Lint around simplification and tidying. CorePrep disables
-speculation on the native path. Force STG Lint after erasure. Repeat the
-option check at the object and bytecode entries for direct API callers.
+CorePrep disables speculation on the native path. Core and STG Lint run
+only under -dcore-lint and -dstg-lint; see Note [Native Core Lint is opt-in].
+Repeat the option check at the object and bytecode entries for direct API
+callers.
 Reject module plugins, profiling, JavaScript code generation, and
 -fwrite-if-simplified-core before those paths can consume dependent Core.
 Report such an option as a user error (DriverUnsupportedRetainedOption),
@@ -2162,6 +2159,36 @@ CorePrep path for its generated worker. Keep the late-plugin output guard.
 This adds no singleton or index evaluation. It carries the existing dependent
 application and constructor rules through the module driver; see Weirich et al.
 (ICFP 2017) and docs/dependent-haskell/CORE.md.
+-}
+
+{- Note [Native Core Lint is opt-in]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Core Lint and STG Lint check the output of the compiler itself. A Lint error
+shows a bug in GHC, not in the user's program. Thus, as for ordinary
+modules, whole-program Lint of a native dependent module runs only under
+-dcore-lint and -dstg-lint. This includes Lint after desugaring, after each
+retained simplifier iteration and Core-to-Core pass, before tidying, before
+and after CorePrep, of each closed compile-time expression, and STG Lint
+after erasure. The testsuite and the promotion gate pass both flags.
+
+These checks always run, because their input does not come from the type
+checker or from a pass of GHC that the type checker relies on:
+
+* Lint of a native unfolding read from an interface file
+  ('tcUnfoldingRhs' in GHC.IfaceToCore). The type checker does not
+  check interface bytes. An invalid unfolding is a user-visible error.
+* Lint of the output of each Core plugin pass on retained Core ('runCorePasses'
+  in GHC.Core.Opt.Pipeline). A plugin is user code.
+* The structural checks that reject unsupported native forms:
+  'rejectNativeDependentProgram', the 'supportsNative*' predicates,
+  'rejectScopedDictionaryProgram', and the option checks in
+  'checkNativeDependentModule'. They are single scans, and they report user
+  errors.
+* The final-Core check of certified source equations
+  (Note [Certifying source equations from Core] in GHC.Tc.Gen.SourceTable).
+
+Forced whole-program Lint took 15-30% of compile time on dependent library
+modules (Core Lint frames in stack samples of an optimised compiler).
 -}
 
 --------------------------------------------------------------
@@ -2201,12 +2228,10 @@ hscTidy hsc_env guts = do
   let scoped = native && hasScopedDictionaryProgram (mg_binds guts)
       logger   = hsc_logger hsc_env
   let this_mod = mg_module guts
-  let lint_env | native = hscUpdateFlags (`gopt_set` Opt_DoCoreLinting) hsc_env
-               | otherwise = hsc_env
       end_pass ppr_ctx pass
         | scoped = endScopedDictionaryPassIO logger $
-            initEndPassConfig (hsc_dflags lint_env) (interactiveInScope (hsc_IC lint_env)) ppr_ctx pass
-        | otherwise = endPassHscEnvIO lint_env ppr_ctx pass
+            initEndPassConfig (hsc_dflags hsc_env) (interactiveInScope (hsc_IC hsc_env)) ppr_ctx pass
+        | otherwise = endPassHscEnvIO hsc_env ppr_ctx pass
 
   when native $
     end_pass alwaysQualify CoreDesugarOpt (mg_binds guts) (mg_rules guts)
@@ -2284,8 +2309,7 @@ hscCompileCoreExpr' hsc_env srcspan ds_expr = do
   {- Simplify it -}
   -- See Note [Compiling native dependent Core].
   let native = hasNativeDependentExpr ds_expr
-      dflags = nativeCodeGenFlags native (hsc_dflags hsc_env)
-      lint_env = hsc_env { hsc_dflags = dflags }
+      dflags = hsc_dflags hsc_env
   let logger = hsc_logger hsc_env
   let ic = hsc_IC hsc_env
   let unit_env = hsc_unit_env hsc_env
@@ -2297,12 +2321,12 @@ hscCompileCoreExpr' hsc_env srcspan ds_expr = do
         Interp { interpInstance = ExternalInterp (ExtJS _) } ->
           rejectNativeDependentExpr "JavaScript code generation" ds_expr
         _ -> return ()
-      lintInteractiveExpr (text "native Core before simplification") lint_env ds_expr
+      lintInteractiveExpr (text "native Core before simplification") hsc_env ds_expr
       -- The lexical existential path enters through the Core API. Keep its
       -- binders intact until CorePrep and do not run an unchecked optimizer.
       let simplified | hasExistentialExpr ds_expr = ds_expr
                      | otherwise = simpleOptNativeExpr ds_expr
-      lintInteractiveExpr (text "native Core after simplification") lint_env simplified
+      lintInteractiveExpr (text "native Core after simplification") hsc_env simplified
       return simplified
     else simplifyExpr logger (ue_eps unit_env) simplify_expr_opts ds_expr
 
@@ -2326,7 +2350,7 @@ hscCompileCoreExpr' hsc_env srcspan ds_expr = do
    tidy_expr
 
   {- Lint if necessary -}
-  lintInteractiveExprAfterPrep (text "hscCompileCoreExpr") lint_env prepd_expr
+  lintInteractiveExprAfterPrep (text "hscCompileCoreExpr") hsc_env prepd_expr
   let this_loc = OsPathModLocation
           { ml_hs_file_ospath   = Nothing,
             ml_hi_file_ospath   = panic "hscCompileCoreExpr':ml_hi_file_ospath",
@@ -2446,7 +2470,7 @@ hscLoadSameModuleClosedBcos hsc_env srcspan tycons binds = do
             , let rhs' = localise_expr rhs
                   !is_native = hasNativeDependentExpr rhs' ]
           native = any (\(_, _, is_nat) -> is_nat) localised_binds
-          dflags = nativeCodeGenFlags native (hsc_dflags hsc_env)
+          dflags = hsc_dflags hsc_env
           logger = hsc_logger hsc_env
           ic = hsc_IC hsc_env
           unit_env = hsc_unit_env hsc_env

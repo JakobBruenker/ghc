@@ -25,7 +25,7 @@ import GHC.Driver.DynFlags
 import GHC.Driver.Plugins ( withPlugins, installCoreToDos )
 import GHC.Driver.Env
 import GHC.Driver.Config (initSimpleOpts)
-import GHC.Driver.Config.Core.Lint ( endPass, initEndPassConfig )
+import GHC.Driver.Config.Core.Lint ( endPassHscEnvIO, initEndPassConfig )
 import GHC.Driver.Config.Core.Opt.LiberateCase ( initLiberateCaseOpts )
 import GHC.Driver.Config.Core.Opt.Simplify ( initSimplifyOpts, initSimplMode, initGentleSimplMode )
 import GHC.Driver.Config.Core.Opt.WorkWrap ( initWorkWrapOpts )
@@ -625,14 +625,20 @@ runCorePasses mb_mut_ref mode passes guts
                   Just mut_ref -> modifyIORef' mut_ref (`unionNameSet` pluginMutatedBinders guts guts')
                   Nothing      -> pure ()
               _ -> pure ()
+            -- Always lint the output of a Core plugin on retained Core.
+            -- See Note [Native Core Lint is opt-in] in GHC.Driver.Main.Passes.
+            hsc_env <- getHscEnv
+            let lint_env
+                  | mode == RetainedCore, CoreDoPluginPass{} <- pass
+                  = hscUpdateFlags (`gopt_set` Opt_DoCoreLinting) hsc_env
+                  | otherwise = hsc_env
             if mode == RetainedCore && hasScopedDictionaryProgram (mg_binds guts')
-              then do
-                hsc_env <- getHscEnv
-                dflags  <- getDynFlags
-                liftIO $ endScopedDictionaryPassIO logger
-                  (initEndPassConfig dflags (interactiveInScope (hsc_IC hsc_env)) alwaysQualify pass)
+              then liftIO $ endScopedDictionaryPassIO logger
+                  (initEndPassConfig (hsc_dflags lint_env) (interactiveInScope (hsc_IC hsc_env)) alwaysQualify pass)
                   (mg_binds guts') (mg_rules guts')
-              else endPass pass (mg_binds guts') (mg_rules guts')
+              else do
+                name_ppr_ctx <- getNamePprCtx
+                liftIO $ endPassHscEnvIO lint_env name_ppr_ctx pass (mg_binds guts') (mg_rules guts')
             return guts'
 
     mod = mg_module guts

@@ -40,7 +40,6 @@ module GHC.Driver.Main.Hsc
     , nativeOptLevel
     , checkNativeDependentModule
     , hasNativeDependentModuleBody
-    , nativeCodeGenFlags
 
     ) where
 
@@ -250,11 +249,6 @@ combination here and pass the original DynFlags to the simplifier.
 usesOptimizedFlags :: DynFlags -> Bool
 usesOptimizedFlags dflags =
     any (\(levels, flag) -> 0 `notElem` levels && gopt flag dflags) optLevelFlags
-
--- | Enable the mandatory Core and STG checks for native code generation.
-nativeCodeGenFlags :: Bool -> DynFlags -> DynFlags
-nativeCodeGenFlags True dflags = gopt_set (gopt_set dflags Opt_DoCoreLinting) Opt_DoStgLinting
-nativeCodeGenFlags False dflags = dflags
 
 getDiagnostics :: Hsc (Messages GhcMessage)
 getDiagnostics = Hsc $ \_ w -> return (w, w)

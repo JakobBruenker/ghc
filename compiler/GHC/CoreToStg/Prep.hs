@@ -271,8 +271,7 @@ corePrepPgmWith scoped logger cp_cfg pgm_cfg this_mod binds =
           throwGhcExceptionIO (Sorry
             "Native dependent Core requires CorePrep speculation and optional arity analysis to be disabled.")
         case ep_lintPassResult end_pass_cfg of
-          Nothing -> throwGhcExceptionIO (Sorry
-            "Native dependent Core requires CorePrep program Lint before and after preparation.")
+          Nothing -> return end_pass_cfg
           Just lint_cfg -> do
             let checked_lint_cfg = lint_cfg { lpr_preSubst = False }
                 before_lint_flags = (lpr_makeLintFlags checked_lint_cfg) { lf_check_rubbish_lits = False }
@@ -304,10 +303,10 @@ The native program path preserves retained algebraic types until CoreToStg.
 A scoped selector requires a variable receiver until CoreToStg erases
 the index. Preserve a local binding for a constructor such as True
 when inlining its RHS would change a variable index to a constructor.
-The caller must disable speculation and optional arity analysis. It must
-also supply the CorePrep Lint configuration, including its weak-join rules.
-CorePrep checks the input and output even without -dcore-lint. These checks
-inspect the actual program. They do not substitute type lets first.
+The caller must disable speculation and optional arity analysis. Under
+-dcore-lint, CorePrep lints the native input and output, with its weak-join
+rules. These checks inspect the actual program. They do not substitute type
+lets first. See Note [Native Core Lint is opt-in] in GHC.Driver.Main.Passes.
 
 deFloatTop must also preserve bindings that occur only in native type
 indices. Ordinary occurrence analysis does not count these runtime Ids.

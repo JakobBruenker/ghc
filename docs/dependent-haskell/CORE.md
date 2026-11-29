@@ -111,9 +111,10 @@ ForAllTy ma bndr body     -- Quantifier carrying Matchability (M or U)
 
 ## 8. CorePrep, Erasure, and STG/Bytecode Lowering
 
-- `CoreToStg.Prep` preserves Dependent Core typing through ANF conversion (`cpCloneBndr` updates `TermVarTy` references whenever a runtime `Id` is cloned, `mkEtaWW` substitutes fresh eta binders into dependent codomains, and computed retained arguments bind lazy ANF names paired with scoped nominal transport equalities). Core Lint runs both before and after `CorePrep`.
+- `CoreToStg.Prep` preserves Dependent Core typing through ANF conversion (`cpCloneBndr` updates `TermVarTy` references whenever a runtime `Id` is cloned, `mkEtaWW` substitutes fresh eta binders into dependent codomains, and computed retained arguments bind lazy ANF names paired with scoped nominal transport equalities). Under `-dcore-lint`, Core Lint runs both before and after `CorePrep`.
 - `CoreToStg` erases types, casts, `ExistsTy` witnesses, and trailing virtual alternative coercion binders while preserving real constructor fields, ordinary zero-width coercion-token arguments (`Note [Coercion tokens]` in `GHC.CoreToStg`), strict case discrimination, and lazy runtime thunks.
-- STG Lint (`lintStgAppReps`) checks runtime representation compatibility across erased `DepFunTy` spines before native code generation (Cmm/NCG/LLVM) or GHCi bytecode compilation.
+- Under `-dstg-lint`, STG Lint (`lintStgAppReps`) checks runtime representation compatibility across erased `DepFunTy` spines before native code generation (Cmm/NCG/LLVM) or GHCi bytecode compilation.
+- As for ordinary modules, whole-program Core and STG Lint of a native dependent module run only under `-dcore-lint` and `-dstg-lint`. Lint of imported native unfoldings and of Core plugin output on retained Core always runs (Note [Native Core Lint is opt-in] in `GHC.Driver.Main.Passes`).
 
 ## 9. Historical Provenance and References
 
