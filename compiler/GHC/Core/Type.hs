@@ -2540,7 +2540,8 @@ isLiftedDataOrNewTyCon = go []
       | otherwise                = False
 
 -- | Check a structural schema or a closed function-free endpoint.
--- See Note [Function fields in native index domains].
+-- See Note [Function fields in native index domains] and
+-- Note [Parameter fields in closed index domains].
 nativeIndexType :: Bool -> Type -> Bool
 nativeIndexType structural_fields = go []
   where
@@ -2560,16 +2561,20 @@ nativeIndexType structural_fields = go []
          || (package_root && any dataConHasPromotedRetained cons
              && and (zipWith (package_argument (tyConTyVars tc) args) (tyConTyVars tc) args))
       , Just fields <- concat <$> traverse (con_fields package_root ty args) cons
-      = all (field ((tc, args) : path)) fields
+      = all (field path ((tc, args) : path)) fields
       | otherwise = False
 
-    field path (parameter, ty)
+    -- A closed walk leaves the datatype at a parameter field.
+    -- See Note [Parameter fields in closed index domains].
+    field outer path (parameter, ty)
       | structural_fields
       , parameter
       = isNativeOpaqueValueType ty
       | structural_fields
       , isNativeStructuralFunctionType ty
       = True
+      | parameter
+      = go outer ty
       | otherwise
       = go path ty
 
@@ -2632,6 +2637,42 @@ nativeIndexType structural_fields = go []
       OneTy -> True
       ManyTy -> True
       _ -> False
+
+{- Note [Parameter fields in closed index domains]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'nativeIndexType' keeps the path of the instantiations that it walks. When a
+type constructor occurs again on the path, the walk stops. With the same
+arguments, the field is a regular recursive field and the walk accepts it.
+With other arguments, the field is a nonuniform recursive field, as in
+
+  data Swap a b = Stop | Next (Swap b a)
+
+and the walk refuses it. See Note [Native indexed branch evidence] in
+GHC.Core.
+
+A closed walk (nativeIndexType False) also walks the parameter fields of an
+instantiation. A parameter field has a type parameter as its declared type,
+such as the first field of (:) :: a -> List a -> List a. Its type is an
+argument of the instantiation, so it is not a recursive field of the
+datatype. Thus the walk does not keep the instantiation on the path for a
+parameter field. For example, given
+
+  data T = Leaf | Node (List T)
+  data E = E T
+
+the walk enters E from List E through the first field of (:). The path then
+holds E and T, but not List E. So List T in T is not an occurrence of List E
+with other arguments, and List E is a closed index domain. List (List T) is
+valid for the same reason.
+
+The walk still ends. The path holds only the instantiations that the walk
+left through other fields, and it holds each type constructor at most once.
+A parameter field has a smaller type than its instantiation. So each path
+of the walk is finite.
+
+A structural walk (nativeIndexType True) does not walk parameter fields, so
+its path never gets shorter, and 'null path' identifies its root.
+-}
 
 -- | Recover the ordinary universal arguments of a supported index constructor.
 -- See Note [Algebraic runtime index domains].

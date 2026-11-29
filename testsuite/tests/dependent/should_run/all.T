@@ -398,3 +398,5 @@ test('NativeIntLiteralDisplay', normal, ghci_script, ['NativeIntLiteralDisplay.s
 test('NativeInterleavedForEachForall', normal, compile_and_run, [''])
 test('NativeExistsExplicitList', normal, compile_and_run, [''])
 test('NativeUserGuideSnippets', normal, compile_and_run, [''])
+test('NativeRetainedNestedList', normal, compile_and_run, ['-dcore-lint'])
+test('NativeRetainedNestedListO2', [omit_ways(ghci_ways), extra_files(['NativeRetainedNestedList.hs'])], multimod_compile_and_run, ['NativeRetainedNestedList', '-O2 -dcore-lint'])

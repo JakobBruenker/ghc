@@ -332,3 +332,4 @@ test('NativeBodyExportH2010Fail',
      multimod_compile_fail, ['NativeBodyExportH2010Fail', '-v0'])
 test('NativeBodyExportSyntax', normal, compile_fail, [''])
 test('NativeUnsaturatedFamilyNoExt', normal, compile_fail, [''])
+test('NativeRetainedNestedListFail', normal, compile_fail, [''])
