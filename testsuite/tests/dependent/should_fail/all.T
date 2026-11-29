@@ -270,6 +270,9 @@ test('NativeEarlyHoleLaterSignedFit', normal, compile_fail, ['-fno-show-provenan
 test('NativeSourceTypeAppFail', normal, compile_fail, [''])
 test('NativeClosedFunDepTermVarFixpoint', normal, compile_fail, [''])
 test('NativeNonPositiveFail', normal, compile_fail, ['-Werror=non-positive-datatypes'])
+test('NativeNonPositiveHiddenFail',
+     extra_files(['NativeNonPositiveHiddenProvider.hs']),
+     multimod_compile_fail, ['NativeNonPositiveHiddenFail', '-v0 -Werror=non-positive-datatypes'])
 test('NativeTotalityFail', normal, compile_fail, ['-Werror=totality'])
 test('NativeLargeElimCatchAllStuck', normal, compile_fail, [''])
 test('NativeClosedFusedRule', [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['NativeClosedFusedRuleLib.hs'])], multi_compile_fail, [None, [('NativeClosedFusedRuleLib.hs', '')], '-O1 -fenable-rewrite-rules -fno-omit-interface-pragmas -fno-ignore-interface-pragmas -fno-worker-wrapper -fno-write-if-simplified-core ' + config.ghc_th_way_flags])

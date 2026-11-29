@@ -926,8 +926,16 @@ the warning group :ghc-flag:`-Wtotality`, or the dump flag
     :since: 10.2
 
     Warn when a local ``data`` or ``newtype`` declaration contains a
-    non-strictly-positive recursive occurrence (including mutual recursion
-    and occurrences hidden behind type synonyms or container types). Use
+    non-strictly-positive recursive occurrence. The check follows mutual
+    recursion, type synonyms, container types (also from other modules),
+    and the equations of closed type families, including the equations of
+    a large elimination in a retained field. Two kinds of type can stand
+    for the datatype itself, so the check treats them as recursive
+    occurrences: an application of an open family, or of a closed type
+    family without equations; and an existential type variable of a
+    constructor, because a GADT index, a constraint or another field can
+    make it equal to the datatype. These rules also reject some harmless
+    types, such as ``forall b. Show b => MkObj (b -> String) b``. Use
     ``-Werror=non-positive-datatypes`` to reject non-positive datatypes as
     compile errors.
 

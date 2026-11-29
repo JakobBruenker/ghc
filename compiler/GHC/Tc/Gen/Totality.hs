@@ -8,15 +8,20 @@ module GHC.Tc.Gen.Totality
 
 import GHC.Prelude
 
+import GHC.Builtin.KnownKeys (cONSTRAINTTyConKey, tYPETyConKey)
 import GHC.Core.ConLike (ConLike (..))
-import GHC.Core.DataCon (DataCon, dataConFullSig, dataConOrigArgTys, dataConTyCon, eqSpecPreds)
+import GHC.Core.Coercion.Axiom (CoAxBranch, coAxBranchRHS, coAxiomBranches, fromBranches)
+import GHC.Core.DataCon (DataCon, dataConFullSig, dataConOrigArgTys, dataConUnivTyVars, dataConTyCon, eqSpecPreds)
+import GHC.Core.FamInstEnv (FamInstEnvs, emptyFamInstEnvs, normaliseTypeWithFuel)
+import GHC.Core.Reduction (reductionReducedType)
 import GHC.Core.Multiplicity (scaledThing)
 import GHC.Core.Predicate (isPredTy)
 import GHC.Core.TyCo.Compare (eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType, tyConsOfType)
-import GHC.Core.TyCo.Rep (FunTyFlag (..), Type (..))
+import GHC.Core.TyCo.Rep (FunTyFlag (..), Kind, Type (..))
 import GHC.Core.TyCon
   ( TyCon
+  , closedFamilyTyConCoAxiom_maybe
   , isAbstractTyCon
   , isAlgTyCon
   , isClassTyCon
@@ -24,9 +29,10 @@ import GHC.Core.TyCon
   , isNewTyCon
   , tyConDataCons
   , tyConName
+  , tyConResKind
   , tyConTyVars
   )
-import GHC.Core.Type (coreFullView, expandTypeSynonyms, isUnliftedType, mkTyVarTys)
+import GHC.Core.Type (coreFullView, expandTypeSynonyms, getTyVar_maybe, isUnliftedType, mkTyVarTys, splitAppTys, substTyWithUnchecked)
 import GHC.Data.Bag (bagToList)
 import GHC.Data.Graph.Directed
   ( Node (..)
@@ -44,7 +50,7 @@ import GHC.Driver.DynFlags
   , wopt
   , wopt_set
   )
-import GHC.Driver.Env (HscEnv (..), hscUpdateFlags, hsc_unit_env)
+import GHC.Driver.Env (HscEnv (..), hscEPS, hscUpdateFlags, hsc_unit_env)
 import GHC.Hs
 import GHC.HsToCore.Binds (dsTopLHsBinds)
 import GHC.HsToCore.Errors.Types (DsMessage (..))
@@ -71,7 +77,8 @@ import GHC.Types.Name
   )
 import GHC.Types.Name.Env (NameEnv, extendNameEnv, extendNameEnvList, lookupNameEnv, mkNameEnv)
 import GHC.Types.Name.Ppr (mkNamePprCtx)
-import GHC.Types.Name.Set (NameSet, elemNameSet, emptyNameSet, extendNameSet, mkNameSet, unitNameSet)
+import GHC.Types.Name.Set (NameSet, elemNameSet, emptyNameSet, extendNameSet, extendNameSetList, mkNameSet, unitNameSet)
+import GHC.Types.Unique (hasKey)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
 import GHC.Types.SrcLoc
   ( GenLocated (..)
@@ -79,7 +86,7 @@ import GHC.Types.SrcLoc
   , isGeneratedSrcSpan
   , unLoc
   )
-import GHC.Types.Var (binderType, binderVar, varType)
+import GHC.Types.Var (binderType, binderVar, tyVarKind, varType)
 import GHC.Types.Var.Set
   ( VarSet
   , delVarSet
@@ -92,6 +99,7 @@ import GHC.Types.Var.Set
   , unionVarSet
   , unionVarSets
   )
+import GHC.Unit.External (ExternalPackageState (..))
 import GHC.Unit.Module (Module)
 import GHC.Utils.Logger (DumpFormat (FormatText), logHasDumpFlag, putDumpFileMaybe')
 import GHC.Utils.Misc (equalLength)
@@ -216,8 +224,10 @@ checkModuleTotality hsc_env tcg_env = do
       want_non_pos   = wopt Opt_WarnNonPositiveDatatypes dflags
       want_non_total = wopt Opt_WarnNonTotalBindings dflags
 
+  eps <- hscEPS hsc_env
+  let fam_envs = (eps_fam_inst_env eps, tcg_fam_inst_env tcg_env)
       non_pos_tcs
-        | want_non_pos || want_dump = findNonPositiveDatatypes this_mod (tcg_tcs tcg_env)
+        | want_non_pos || want_dump = findNonPositiveDatatypes fam_envs this_mod (tcg_tcs tcg_env)
         | otherwise                 = []
 
   binding_results <-
@@ -312,32 +322,39 @@ compareSpanAndName sp1 nm1 sp2 nm2 =
 
 -- | Find user-written data and newtype declarations in the module that contain
 -- a non-strictly-positive recursive occurrence.
-findNonPositiveDatatypes :: Module -> [TyCon] -> [TyCon]
-findNonPositiveDatatypes this_mod tcs =
+-- See Note [Positivity through type families and indices].
+findNonPositiveDatatypes :: FamInstEnvs -> Module -> [TyCon] -> [TyCon]
+findNonPositiveDatatypes fam_envs this_mod tcs =
   [ tc
   | tc <- user_tcs
   , let scc_names = fromMaybe (unitNameSet (tyConName tc))
                               (lookupNameEnv scc_env (tyConName tc))
-  , not (isStrictlyPositiveDatatype scc_names tc)
+  , not (isStrictlyPositiveDatatype fam_envs scc_names tc)
   ]
   where
-    user_tcs = sortBy (\a b -> compareSpanAndName (nameSrcSpan (tyConName a)) (tyConName a)
-                                                  (nameSrcSpan (tyConName b)) (tyConName b))
+    -- The recursion analysis includes generated TyCons, such as the
+    -- representation TyCons of data family instances; the report does not.
+    local_tcs =
       [ tc
       | tc <- tcs
       , isAlgTyCon tc
       , not (isClassTyCon tc)
       , not (isFamilyTyCon tc)
       , not (isAbstractTyCon tc)
+      , nameModule_maybe (tyConName tc) == Just this_mod
+      ]
+    user_tcs = sortBy (\a b -> compareSpanAndName (nameSrcSpan (tyConName a)) (tyConName a)
+                                                  (nameSrcSpan (tyConName b)) (tyConName b))
+      [ tc
+      | tc <- local_tcs
       , let nm = tyConName tc
-      , nameModule_maybe nm == Just this_mod
       , not (isDerivedOccName (getOccName nm))
       , not (isGeneratedSrcSpan (nameSrcSpan nm))
       ]
-    user_set = mkNameSet (map tyConName user_tcs)
+    local_set = mkNameSet (map tyConName local_tcs)
     nodes =
       [ DigraphNode tc (tyConName tc) (datatypeDeps tc)
-      | tc <- user_tcs
+      | tc <- local_tcs
       ]
     sccs = stronglyConnCompFromEdgedVerticesUniq nodes
     scc_env = mkNameEnv
@@ -357,29 +374,146 @@ findNonPositiveDatatypes this_mod tcs =
       , let (_, _, eq_spec, theta, orig_args, _) = dataConFullSig dc
             tys = eqSpecPreds eq_spec ++ theta ++ map scaledThing orig_args
       , ty <- tys
-      , dep_tc <- nonDetEltsUniqSet (tyConsOfType (expandTypeSynonyms ty))
+      , dep_tc <- reachableTyCons fam_envs ty
       , let nm = tyConName dep_tc
-      , nm `elemNameSet` user_set
+      , nm `elemNameSet` local_set
       ]
+
+{- Note [Positivity through type families and indices]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The positivity check looks for the recursive TyCons in the field types of a
+constructor. A syntactic search is not enough:
+
+  * A type family can hide the occurrence. In
+      type family Self where Self = T
+      data T = MkT (Self -> Void)
+    the field never names T, but it is `T -> Void`. So the check first
+    normalises a field type with the visible family instances
+    ('normaliseField'). Then it follows every closed type family
+    application that is left: it takes the TyCons on the right-hand sides of
+    all equations of the family ('reachableTyCons'). A source table of a
+    large elimination, such as `dP u` on a retained field, is such a family.
+
+  * The check cannot see the types that an application of an open family,
+    or of a closed type family without equations, stands for. Another module
+    can add an instance that makes the application equal to the datatype.
+    So such an application counts as an occurrence of every TyCon
+    ('isOpaqueFamily'). An application whose kind cannot hold the type of a
+    value, such as `n + 1 :: Natural`, does not count.
+
+  * A GADT index can relate an existential type variable to the datatype
+    itself. In
+      data R a where
+        MkR :: (c (c Unit) -> Void) -> R (c Unit)
+    no field names R, but a match on `x :: R (R Unit)` gives `c ~ R` by the
+    injectivity of type application, so the field is `R (R Unit) -> Void`
+    and `w x = case x of MkR f -> f x` applies its own argument. Agda rejects
+    such a constructor with a universe check, because it quantifies over
+    `Set -> Set`; Haskell has `Type :: Type`, so this check rejects it
+    instead. Other evidence can determine an existential variable too: a
+    constraint (an equality, a superclass equality, or `Typeable` with
+    `eqT`), and also a field, such as `b :~: S` or `TypeRep b` in
+      data S = forall b. MkS (b :~: S) (b -> N)
+    where `w s@(MkS Refl f) = f s` applies its own argument. So a test of
+    the constraints is not enough. Every existential variable whose kind
+    can hold the type of a value ('kindHoldsTypes') counts as a variable
+    that carries the recursive TyCons in a position that is not strictly
+    positive: to the left of an
+    arrow, also inside another TyCon such as `Ap c` for
+    `newtype Ap c = Ap (c (c Unit))`, whose field uses its parameter. In a
+    strictly positive position, such as the field `p x` of
+    `AllCons :: p x -> All p xs -> All p (x : xs)`, the variable is
+    harmless. A universally quantified parameter is not affected: the type
+    of the scrutinee fixes it, so it cannot make the type of a field equal
+    to the type of the scrutinee. The containers check its uses. A
+    variable of a data kind can hold a type too: with
+    `data Box = B (Type -> Type)`, an existential `b :: Box` can be `B R`.
+
+  * The universal variables of each constructor of a container TyCon are
+    replaced by the TyCon's own type variables in its fields, so that the
+    check sees the parameters that the container's arguments carry, also for
+    an imported container. The constructor's existential variables stay.
+
+The normalisation uses a fuel bound, so that a looping family cannot make
+the check loop.
+-}
+
+-- | Normalise the type families of a constructor field.
+-- See Note [Positivity through type families and indices].
+normaliseField :: FamInstEnvs -> Type -> Type
+normaliseField fam_envs ty =
+  reductionReducedType (normaliseTypeWithFuel 64 fam_envs Nominal (expandTypeSynonyms ty))
+
+-- | The TyCons that a type mentions after normalisation, including the TyCons
+-- on the right-hand sides of the closed family equations that it reaches.
+-- See Note [Positivity through type families and indices].
+reachableTyCons :: FamInstEnvs -> Type -> [TyCon]
+reachableTyCons fam_envs ty0 = go emptyNameSet [normaliseField fam_envs ty0] []
+  where
+    go _ [] acc = acc
+    go seen (ty : tys) acc =
+      let tcs   = nonDetEltsUniqSet (tyConsOfType ty)
+          fams  = [ tc | tc <- tcs, isFamilyTyCon tc, not (tyConName tc `elemNameSet` seen) ]
+          seen' = extendNameSetList seen (map tyConName fams)
+      in go seen' (concatMap familyRhss fams ++ tys) (tcs ++ acc)
+
+    familyRhss fam = map (expandTypeSynonyms . coAxBranchRHS) (closedFamilyBranches fam)
+
+-- | The equations of a closed type family.
+closedFamilyBranches :: TyCon -> [CoAxBranch]
+closedFamilyBranches fam =
+  maybe [] (fromBranches . coAxiomBranches) (closedFamilyTyConCoAxiom_maybe fam)
+
+-- | An open family, or a closed type family without equations, whose
+-- applications can be types of values.
+-- See Note [Positivity through type families and indices].
+isOpaqueFamily :: TyCon -> Bool
+isOpaqueFamily tc =
+  isFamilyTyCon tc && null (closedFamilyBranches tc) && kindHoldsTypes (tyConResKind tc)
+
+-- | Can a type of this kind be, or contain, the type of a value? A kind can
+-- when it mentions @TYPE@, @CONSTRAINT@, a type family, a variable of such
+-- a kind, or a data type with a field of such a kind, as @data Box = B
+-- (Type -> Type)@ has. So @Natural@, @Bool -> Bool@ and @UTerm n@ with
+-- @n :: Nat@ cannot.
+-- See Note [Positivity through type families and indices].
+kindHoldsTypes :: Kind -> Bool
+kindHoldsTypes = go emptyNameSet
+  where
+    go seen k =
+      any (\tc -> isTypeTc tc || isFamilyTyCon tc || holdsByField seen tc) tcs
+        || any (go seen . varType) (nonDetEltsUniqSet (tyCoVarsOfType k))
+      where
+        tcs = nonDetEltsUniqSet (tyConsOfType (expandTypeSynonyms k))
+
+    isTypeTc tc = tc `hasKey` tYPETyConKey || tc `hasKey` cONSTRAINTTyConKey
+
+    -- The set stops the recursion through recursive data types.
+    holdsByField seen tc
+      | tyConName tc `elemNameSet` seen || not (isAlgTyCon tc) = False
+      | otherwise =
+          let seen' = extendNameSet seen (tyConName tc)
+          in any (go seen' . scaledThing) (concatMap dataConOrigArgTys (tyConDataCons tc))
+
+-- | Does a type reach one of the given TyCons, or an opaque family?
+mentionsTyCons :: FamInstEnvs -> NameSet -> Type -> Bool
+mentionsTyCons fam_envs rec_tcs ty =
+  any (\tc -> tyConName tc `elemNameSet` rec_tcs || isOpaqueFamily tc)
+      (reachableTyCons fam_envs ty)
 
 -- | Check that every constructor of a data or newtype declaration is strictly
 -- positive with respect to its mutually recursive SCC.
-isStrictlyPositiveDatatype :: NameSet -> TyCon -> Bool
-isStrictlyPositiveDatatype scc_names tc =
+isStrictlyPositiveDatatype :: FamInstEnvs -> NameSet -> TyCon -> Bool
+isStrictlyPositiveDatatype fam_envs scc_names tc =
   all strictlyPositiveCon (tyConDataCons tc)
   where
     strictlyPositiveCon :: DataCon -> Bool
     strictlyPositiveCon dc =
-      let (_, _, eq_spec, theta, orig_args, _) = dataConFullSig dc
-      in all (noTyConOcc scc_names) (eqSpecPreds eq_spec ++ theta)
-           && all (strictlyPositiveInSet True scc_names . scaledThing) orig_args
-
--- | Check that none of the target 'TyCon' names appear in a type (after
--- expanding type synonyms).
-noTyConOcc :: NameSet -> Type -> Bool
-noTyConOcc rec_tcs ty =
-  not (any ((`elemNameSet` rec_tcs) . tyConName)
-           (nonDetEltsUniqSet (tyConsOfType (expandTypeSynonyms ty))))
+      let (_, ex_tvs, eq_spec, theta, orig_args, _) = dataConFullSig dc
+          constraints = eqSpecPreds eq_spec ++ theta
+          risky = mkVarSet [ tv | tv <- ex_tvs, kindHoldsTypes (tyVarKind tv) ]
+      in not (any (mentionsTyCons fam_envs scc_names) constraints)
+           && all (strictlyPositiveInSet fam_envs True scc_names risky . scaledThing) orig_args
 
 -- | Extract user-written top-level bindings and map mono/poly names to canonical names.
 collectTopBindings :: Module -> LHsBinds GhcTc -> ([TopBinding], [(Name, Name)])
@@ -1153,38 +1287,55 @@ isClosedPositiveAlgTyCon tc =
     strictlyPositiveCon :: DataCon -> Bool
     strictlyPositiveCon dc =
       let (_, _, eq_spec, _, _, _) = dataConFullSig dc
-      in all (noTyConOcc rec_set) (eqSpecPreds eq_spec)
-           && all (strictlyPositiveInSet False rec_set . scaledThing) (dataConOrigArgTys dc)
+      in not (any (mentionsTyCons emptyFamInstEnvs rec_set) (eqSpecPreds eq_spec))
+           && all (strictlyPositiveInSet emptyFamInstEnvs False rec_set emptyVarSet . scaledThing)
+                  (dataConOrigArgTys dc)
 
 -- | Check that no 'TyCon' in 'initial_rec_tcs' occurs to the left of an arrow,
 -- inside a binder kind, under a type family, or in a non-strictly-positive
--- container argument.
-strictlyPositiveInSet :: Bool -> NameSet -> Type -> Bool
-strictlyPositiveInSet allow_newtypes initial_rec_tcs ty_in =
-  go initial_rec_tcs emptyVarSet (expandTypeSynonyms ty_in)
+-- container argument; and that no variable in @risky_tvs@ occurs there
+-- either. A risky variable in a strictly positive position is harmless.
+-- See Note [Positivity through type families and indices].
+strictlyPositiveInSet :: FamInstEnvs -> Bool -> NameSet -> VarSet -> Type -> Bool
+strictlyPositiveInSet fam_envs allow_newtypes initial_rec_tcs risky_tvs ty_in =
+  go initial_rec_tcs emptyVarSet (normaliseField fam_envs ty_in)
   where
+    -- No occurrence: no variable that carries a recursive TyCon, and no
+    -- recursive TyCon (also behind a family).
     no_occ rec_tcs pos_tvs ty =
       isEmptyVarSet (tyCoVarsOfType ty `intersectVarSet` pos_tvs)
-        && not (any ((`elemNameSet` rec_tcs) . tyConName) (nonDetEltsUniqSet (tyConsOfType ty)))
+        && not (mentionsTyCons fam_envs rec_tcs ty)
+
+    -- Nothing that can become an occurrence: also no risky variable. A
+    -- position that is not strictly positive needs this.
+    no_risk rec_tcs pos_tvs ty =
+      no_occ rec_tcs pos_tvs ty
+        && isEmptyVarSet (tyCoVarsOfType ty `intersectVarSet` risky_tvs)
 
     go rec_tcs pos_tvs ty0
-      | no_occ rec_tcs pos_tvs ty0 = True
+      | no_risk rec_tcs pos_tvs ty0 = True
       | otherwise = case coreFullView ty0 of
           TyVarTy _ -> True
-          FunTy _ _ _ a b -> no_occ rec_tcs pos_tvs a && go rec_tcs pos_tvs b
+          FunTy _ _ _ a b -> no_risk rec_tcs pos_tvs a && go rec_tcs pos_tvs b
           DepFunTy _ bndr b ->
-            no_occ rec_tcs pos_tvs (varType bndr)
-              && no_occ rec_tcs pos_tvs (idMult bndr)
+            no_risk rec_tcs pos_tvs (varType bndr)
+              && no_risk rec_tcs pos_tvs (idMult bndr)
               && go rec_tcs pos_tvs b
           ForAllTy _ bndr b ->
-            no_occ rec_tcs pos_tvs (binderType bndr)
+            no_risk rec_tcs pos_tvs (binderType bndr)
               && go rec_tcs (delVarSet pos_tvs (binderVar bndr)) b
           ExistsTy _ tv b ->
-            no_occ rec_tcs pos_tvs (varType tv)
+            no_risk rec_tcs pos_tvs (varType tv)
               && go rec_tcs (delVarSet pos_tvs tv) b
           DepDictTy d b ->
-            no_occ rec_tcs pos_tvs (varType d) && go rec_tcs pos_tvs b
+            no_risk rec_tcs pos_tvs (varType d) && go rec_tcs pos_tvs b
           CastTy t _ -> go rec_tcs pos_tvs t
+          app@(AppTy {})
+            -- An application of a variable in a strictly positive position
+            -- is fine when its arguments have no occurrence.
+            | (fun, args) <- splitAppTys app
+            , Just _ <- getTyVar_maybe fun
+            -> all (no_occ rec_tcs pos_tvs) args
           TyConApp tc args
             | isAlgTyCon tc
             , allow_newtypes || not (isNewTyCon tc)
@@ -1200,9 +1351,11 @@ strictlyPositiveInSet allow_newtypes initial_rec_tcs ty_in =
                  then all (no_occ rec_tcs pos_tvs) args || eqTypes args (mkTyVarTys tc_tvs)
                  else all (go rec_tcs pos_tvs) args &&
                       let active_tvs = mkVarSet [ tv | (tv, arg) <- zip tc_tvs args
-                                                     , not (no_occ rec_tcs pos_tvs arg) ]
+                                                     , not (no_risk rec_tcs pos_tvs arg) ]
                           rec_tcs'   = extendNameSet rec_tcs (tyConName tc)
+                          inst_fields dc = map (substTyWithUnchecked (dataConUnivTyVars dc) (mkTyVarTys tc_tvs)
+                                                . scaledThing) (dataConOrigArgTys dc)
                       in isEmptyVarSet active_tvs ||
-                         all (\dc -> all (go rec_tcs' active_tvs . expandTypeSynonyms . scaledThing) (dataConOrigArgTys dc))
+                         all (\dc -> all (go rec_tcs' active_tvs . normaliseField fam_envs) (inst_fields dc))
                              (tyConDataCons tc)
           _ -> False
