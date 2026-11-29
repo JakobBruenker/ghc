@@ -17,6 +17,7 @@ module GHC.Parser.PostProcess (
         mkClassDecl,
         mkTyData, mkDataFamInst,
         mkTySynonym, mkLocalTySynonym, mkTyFamInstEqn,
+        whereTypeLet, whereSigType, whereConDecl, gadtTypeDecls,
         mkStandaloneKindSig,
         mkTyFamInst,
         mkFamDecl,
@@ -135,6 +136,7 @@ module GHC.Parser.PostProcess (
 
 import GHC.Prelude
 import GHC.Hs           -- Lots of it
+import GHC.Hs.Type ( HsTypeGhcPsExt(HsTypeLet), HsTypeLetBind )
 import GHC.Core.TyCon          ( TyCon, isTupleTyCon, tyConSingleDataCon_maybe )
 import GHC.Core.DataCon        ( DataCon, dataConTyCon, dataConName )
 import GHC.Core.ConLike        ( ConLike(..) )
@@ -301,6 +303,79 @@ mkLocalTySynonym loc (L _ (HsTyVar _ NotPromoted tv)) rhs antype aneq
                        , tcdFixity = Prefix
                        , tcdRhs = rhs }))
 mkLocalTySynonym loc lhs rhs antype aneq = mkTySynonym loc lhs rhs antype aneq
+
+-- | Scope a @where@ block of type declarations over a type.
+-- See Note [Type declarations in where clauses].
+whereTypeLet :: NonEmpty (LocatedA HsTypeLetBind) -> LHsType GhcPs -> LHsType GhcPs
+whereTypeLet binds body@(L l _) = L l (XHsType (HsTypeLet noAnn Nothing Nothing binds body))
+
+-- | Scope a @where@ block of type declarations over the body of a signature.
+-- See Note [Type declarations in where clauses].
+whereSigType :: NonEmpty (LocatedA HsTypeLetBind) -> LHsSigType GhcPs -> LHsSigType GhcPs
+whereSigType binds (L l (HsSig x outer body)) = L l (HsSig x outer (whereTypeLet binds body))
+
+-- | Scope a @where@ block of type declarations over the field types of a
+-- constructor. See Note [Type declarations in where clauses].
+whereConDecl :: NonEmpty (LocatedA HsTypeLetBind) -> LConDecl GhcPs -> LConDecl GhcPs
+whereConDecl binds (L l con) = L l $ case con of
+    ConDeclH98 { con_args = args } -> con { con_args = wrap_args args }
+    ConDeclGADT { con_g_args = args } -> con { con_g_args = wrap_gadt_args args }
+  where
+    wrap_field fld = fld { cdf_type = whereTypeLet binds (cdf_type fld) }
+    wrap_args (PrefixCon x flds)     = PrefixCon x (map wrap_field flds)
+    wrap_args (InfixCon x a b)       = InfixCon x (wrap_field a) (wrap_field b)
+    wrap_args (RecCon x (L rl flds)) = RecCon x (L rl (map wrap_rec flds))
+    wrap_gadt_args (PrefixConGADT x flds)     = PrefixConGADT x (map wrap_field flds)
+    wrap_gadt_args (RecConGADT x (L rl flds)) = RecConGADT x (L rl (map wrap_rec flds))
+    wrap_rec (L fl rf@HsConDeclRecField { cdrf_spec = spec }) = L fl rf { cdrf_spec = wrap_field spec }
+
+-- | Scope the type declarations among GADT constructors over the argument
+-- types of every constructor in the block.
+-- See Note [Type declarations in where clauses].
+gadtTypeDecls :: [Either (LocatedA HsTypeLetBind) (LConDecl GhcPs)] -> [LConDecl GhcPs]
+gadtTypeDecls items = case [ b | Left b <- items ] of
+  []         -> cons
+  b : binds  -> map (whereConDecl (b :| binds)) cons
+  where
+    cons = [ c | Right c <- items ]
+
+{- Note [Type declarations in where clauses]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Draft proposal #523 (PR 523, head f7861dfa72, section "let in types",
+item 4) adds an optional where block of type declarations (tdecls) to
+
+  topdecl -> 'type' simpletype = type ['where' tdecls]
+           | 'data' [context '=>'] simpletype ['=' constrs] [deriving] ['where' tdecls]
+           | 'newtype' [context '=>'] simpletype '=' newconstr [deriving] ['where' tdecls]
+  gendecl -> vars '::' [context '=>'] type ['where' tdecls]
+
+The proposal is not accepted and can change. The parser lowers the block to
+a type-level let (HsTypeLet). The bindings thus have the scope, order and
+checks of a written `let tdecls in ...`:
+
+  * a type synonym gets `let tdecls in rhs` as its right-hand side;
+  * a signature gets `let tdecls in body` below its outermost binders;
+  * a data or newtype declaration gets `let tdecls in t` for each field type
+    t of each constructor.
+
+The draft does not say whether the declarations see the type variables of
+the declaration. Here they do: the parameters of a data type, the outermost
+binders of a signature and the existential variables of a constructor are in
+scope in each binding. A constructor context is outside the scope. Implicit
+quantification of a signature sees the let, so a name that the block binds
+is not quantified.
+
+A where block directly after the head of a data declaration is a GADT body,
+so a data declaration needs the '=' form for a block of type declarations.
+Only a signature for one name takes a block.
+
+The draft also allows a tdecl among GADT constructors: "it scopes over the
+entire where block, but not beyond it". The parser accepts the form
+`tyvar '=' type` in the block and lowers it to a let in each argument type
+of each constructor of the block. The result type and the context of a
+constructor are outside the scope. An upper-case tdecl in the block is not
+supported.
+-}
 
 mkStandaloneKindSig
   :: SrcSpan

@@ -1357,6 +1357,10 @@ ty_decl :: { LTyClDecl GhcPs }
                 -- infix type constructors to be declared
                 {% mkTySynonym (comb2 $1 $4) $2 $4 (epTok $1) (epTok $3) }
 
+           -- See Note [Type declarations in where clauses] in GHC.Parser.PostProcess.
+        | 'type' type '=' ktype tdecl_block
+                {% mkTySynonym (comb2 $1 $4) $2 (whereTypeLet (unLoc $5) $4) (epTok $1) (epTok $3) }
+
            -- type family declarations
         | 'type' 'family' type opt_tyfam_kind_sig opt_injective_info
                           where_type_family
@@ -1380,6 +1384,16 @@ ty_decl :: { LTyClDecl GhcPs }
                              }}
                                    -- We need the location on tycl_hdr in case
                                    -- constrs and deriving are both empty
+
+          -- See Note [Type declarations in where clauses] in GHC.Parser.PostProcess.
+        | type_data_or_newtype capi_ctype tycl_hdr constrs maybe_derivings tdecl_block
+            {% do { let { (tdata, tnewtype, ttype) = fstOf3 $ unLoc $1}
+                  ; let { tequal = fst $ unLoc $4 }
+                  ; mkTyData (comb4 $1 $3 $4 $5) (sndOf3 $ unLoc $1) (thdOf3 $ unLoc $1) $2 $3
+                           Nothing (map (whereConDecl (unLoc $6)) (reverse (snd $ unLoc $4)))
+                                   (fmap reverse $5)
+                           (AnnDataDefn [] [] ttype tnewtype tdata noEpTok noEpUniTok noEpTok noAnn tequal)
+                             }}
 
           -- ordinary GADT declaration
         | type_data_or_newtype capi_ctype tycl_hdr opt_kind_sig
@@ -2396,6 +2410,12 @@ type :: { LHsType GhcPs }
                                                                      (HsLinearArr $ epTok $3)
                                           in amsA' (sLL $1 $> $ HsFunTy noExtField arr $1 $4) }
 
+-- A where block of type declarations, in source order.
+-- See Note [Type declarations in where clauses] in GHC.Parser.PostProcess.
+tdecl_block :: { Located (NonEmpty (LocatedA HsTypeLetBind)) }
+        : 'where' '{' typelet_binds '}'      { sLL $1 $> (NE.reverse (unLoc $3)) }
+        | 'where' vocurly typelet_binds close { sLL $1 $3 (NE.reverse (unLoc $3)) }
+
 -- In reverse source order. Literal separators belong to the preceding binding.
 typelet_binds :: { Located (NonEmpty (LocatedA HsTypeLetBind)) }
         : typelet_bind                   { sL1 $1 (NE.singleton $1) }
@@ -2782,19 +2802,25 @@ gadt_constrlist :: { Located ((EpToken "where", AnnList)
         : 'where' '{'        gadt_constrs '}'    {% checkEmptyGADTs $
                                                       L (comb2 $1 $4)
                                                         ((epTok $1, AnnList (EpExplicitBraces (epTok $2) (epTok $4)) [])
-                                                        , unLoc $3) }
+                                                        , gadtTypeDecls (unLoc $3)) }
         | 'where' vocurly    gadt_constrs close  {% checkEmptyGADTs $
                                                       L (comb2 $1 $3)
                                                         ((epTok $1,  AnnList (EpVirtualBraces $ glR $2) [])
-                                                        , unLoc $3) }
+                                                        , gadtTypeDecls (unLoc $3)) }
         | {- empty -}                            { noLoc (noAnn,[]) }
 
-gadt_constrs :: { Located [LConDecl GhcPs] }
-        : gadt_constr ';' gadt_constrs
-                  {% do { h <- addTrailingSemiA $1 (epTok $2)
-                        ; return (L (comb2 $1 $3) (h : unLoc $3)) }}
-        | gadt_constr                   { L (glA $1) [$1] }
+gadt_constrs :: { Located [Either (LocatedA HsTypeLetBind) (LConDecl GhcPs)] }
+        : gadt_item ';' gadt_constrs
+                  {% do { h <- either (fmap Left . flip addTrailingSemiA (epTok $2))
+                                      (fmap Right . flip addTrailingSemiA (epTok $2)) $1
+                        ; return (L (either (`comb2` $3) (`comb2` $3) $1) (h : unLoc $3)) }}
+        | gadt_item                     { L (either glA glA $1) [$1] }
         | {- empty -}                   { noLoc [] }
+
+-- See Note [Type declarations in where clauses] in GHC.Parser.PostProcess.
+gadt_item :: { Either (LocatedA HsTypeLetBind) (LConDecl GhcPs) }
+        : gadt_constr                   { Right $1 }
+        | tyvar '=' ctype               {% fmap Left (amsA' (sLL $1 $> (HsTypeLetBind Nothing $1 (epTok $2) $3))) }
 
 -- We allow the following forms in 'gadt_constr'.
 --
@@ -3031,6 +3057,14 @@ sigdecl :: { LHsDecl GhcPs }
                               ; v <- checkValSigLhs $1
                               ; amsA' (sLL $1 $> $ SigD noExtField $
                                   TypeSig (AnnSig (epUniTok $2) Nothing Nothing) [] [v] (mkHsWildCardBndrs $3))} }
+
+        -- See Note [Type declarations in where clauses] in GHC.Parser.PostProcess.
+        | infixexp     '::' sigtype tdecl_block
+                        {% do { $1 <- runPV (unECP $1)
+                              ; v <- checkValSigLhs $1
+                              ; amsA' (sLL $1 $4 $ SigD noExtField $
+                                  TypeSig (AnnSig (epUniTok $2) Nothing Nothing) [] [v]
+                                    (mkHsWildCardBndrs (whereSigType (unLoc $4) $3)))} }
 
         | var ',' sig_vars '::' sigtype
            {% do { v <- addTrailingCommaN $1 (gl $2)

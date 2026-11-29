@@ -717,6 +717,30 @@ A type-level ``let`` can bind an upper-case name without parameters, as in
 This is a difference from the draft proposal, which reads such a binding as a
 parameterised synonym.
 
+A ``where`` block of type declarations can follow a signature, a type
+synonym, a ``data`` or ``newtype`` declaration with ``=``, and a type
+declaration can be among the constructors of a GADT. GHC changes the block
+into a type-level ``let`` around the signature body, the synonym right-hand
+side, or each constructor field type::
+
+    {-# LANGUAGE DependentTypes #-}
+    module WhereDecls where
+
+    f :: Int -> c where
+      c = Bool
+    f n = n > 0
+
+    data D = MkD b | MkE { field :: b } where
+      b = Int
+
+    data G where
+      b = Int
+      MkG :: b -> G
+
+The declarations can mention the type variables of the declaration. A
+declaration in a GADT block must have a lower-case name, and it does not
+scope over the result type or the context of a constructor.
+
 Type families under :extension:`DependentTypes` also support promoted primitive
 ``Char#`` literals (``'C# 'a'#`` under :extension:`MagicHash`), promoted unboxed
 tuples ``(# a, b #)`` (under :extension:`UnboxedTuples`), and standalone open
