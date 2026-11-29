@@ -582,6 +582,10 @@ data SourceCheckState = SourceCheckState
   , scs_closed_reach   :: ![(SrcSpan, NameSet)]
     -- ^ Each closed call in a type and the functions that its code reaches.
     -- See Note [Rewrite rules and closed calls] in GHC.Tc.Gen.ClosedEval.
+  , scs_unloaded_heads :: !(Maybe (Int, NameSet))
+    -- ^ The last result of 'unloadedSourceRuleHeads', with the number of
+    -- loaded external interfaces that it read.
+    -- See Note [Caching unloaded rule heads] in GHC.Tc.Gen.SourceTable.
   }
 
 -- | Initial empty 'SourceCheckState'.
@@ -593,6 +597,7 @@ emptySourceCheckState = SourceCheckState
   , scs_home_rule_deps = M.empty
   , scs_optional_uses  = []
   , scs_closed_reach   = []
+  , scs_unloaded_heads = Nothing
   }
 
 -- | 'TcGblEnv' describes the top-level of the module at the

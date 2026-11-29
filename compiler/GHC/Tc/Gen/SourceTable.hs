@@ -145,13 +145,13 @@ import GHC.Types.Unique.Supply (UniqSupply)
 import GHC.Types.Var (CoVar, Id, VarBndr(..), idDetails, isCoVar, isId, mkTyVar, setIdDetails, varName)
 import GHC.Types.Var.Env (InScopeSet, extendInScopeSet, mkInScopeSet, uniqAway)
 import GHC.Types.Var.Set (TyCoVarSet, delVarSet, elemVarSet, emptyVarSet, intersectVarSet, isEmptyVarSet, mkVarSet)
-import GHC.Unit.External (eps_rule_base)
+import GHC.Unit.External (eps_PIT, eps_rule_base)
 import GHC.Unit.Home (homeUnitId)
 import GHC.Unit.Home.Graph (lookupHugByModule)
 import GHC.Unit.Home.ModInfo (hm_details)
 import GHC.Unit.Module (Module, getModuleInstantiation, isHoleModule)
 import GHC.Unit.Module.Deps (imp_boot_mods)
-import GHC.Unit.Module.Env (lookupInstalledModuleEnv, moduleSetElts)
+import GHC.Unit.Module.Env (lookupInstalledModuleEnv, moduleSetElts, sizeModuleEnv)
 import GHC.Unit.Module.ModDetails (md_rules)
 import GHC.Unit.Module.ModIface (mi_boot, mi_hash_fn)
 import GHC.Unit.Types (GenWithIsBoot(..), ghcInternalUnitId, isInteractiveModule, moduleName, moduleUnitId)
@@ -559,10 +559,36 @@ visibleSourceMethodRules env = do
       else hugRulesBelow hsc (homeUnitId (hsc_home_unit hsc)) (GWIB (moduleName mod) (hscSourceToIsBoot (tcg_src env)))
     pure emptyRuleEnv { re_home_rules = home_rules, re_eps_rules = eps_rule_base eps, re_visible_orphs = visible }
 
+-- | See Note [Caching unloaded rule heads].
 unloadedSourceRuleHeads :: TcGblEnv -> TcM NameSet
 unloadedSourceRuleHeads env = do
     hsc <- getTopEnv
-    liftIO $ visibleUnloadedSourceRuleHeads hsc False (tcg_mod env) (tcg_src env) (tcVisibleOrphanMods env)
+    loaded <- sizeModuleEnv . eps_PIT <$> getEps
+    cached <- scs_unloaded_heads <$> readTcRef (tcg_source_check env)
+    case cached of
+      Just (n, heads) | n == loaded, not (isInteractiveModule (tcg_mod env)) -> pure heads
+      _ -> do
+        heads <- liftIO $ visibleUnloadedSourceRuleHeads hsc False (tcg_mod env) (tcg_src env)
+                                                         (tcVisibleOrphanMods env)
+        updTcRef (tcg_source_check env) (\s -> s { scs_unloaded_heads = Just (loaded, heads) })
+        pure heads
+
+{- Note [Caching unloaded rule heads]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'unloadedSourceRuleHeads' decodes the rule-head field of every loaded
+external interface and of every home interface below the module. The
+recording of each source table use calls it, and the solver records uses
+again each time it rewrites a source family application, also in the
+speculative solver calls of the pattern-match checker. On a test module with
+many proof matches, the repeated decoding took 22% of the compile time.
+
+The result depends only on the set of interfaces. During the type checking
+of one module, the home interfaces below it do not change, and the external
+package table only grows. Thus the number of loaded external interfaces
+identifies the set, and the cache in 'scs_unloaded_heads' is valid while
+that number is the same. An interactive module can see different home
+modules for each input, so it does not use the cache.
+-}
 
 hasSourceMethodRule :: RuleEnv -> Id -> Bool
 hasSourceMethodRule rules = hasSourceMethodRuleAt rules Nothing
