@@ -90,7 +90,7 @@ module GHC.Tc.Utils.Monad(
   attemptM, tryTc,
   askErrsFound, discardErrs,
   tryTcDiscardingErrs,
-  tryTcDiscardingErrs',
+  tryTcDiscardingErrs', tryTcDiscardingErrsUnless,
   checkNoErrs, whenNoErrs,
   ifErrsM, failIfErrsM,
 
@@ -2018,6 +2018,32 @@ tryTcDiscardingErrs' validate recover_invalid recover_error thing_inside
                 do { restore
                    ; recover_error }
        }
+
+-- | (tryTcDiscardingErrsUnless hard recover thing_inside) is
+-- 'tryTcDiscardingErrs', except when 'thing_inside' reports an error that
+-- satisfies 'hard'. Then it keeps all the messages of 'thing_inside' and
+-- fails instead of running 'recover'.
+tryTcDiscardingErrsUnless :: (TcRnMessage -> Bool) -> TcM r -> TcM r -> TcM r
+tryTcDiscardingErrsUnless hard recover thing_inside
+  = do { gbl <- getGblEnv
+       ; th_st <- readTcRef (tcg_th_state gbl)
+       ; sc_st <- readTcRef (tcg_source_check gbl)
+       ; ((mb_res, lie), msgs) <- captureMessagesTcM    $
+                                  captureConstraintsTcM $
+                                  tcTryM thing_inside
+       ; case mb_res of
+           Just res | not (errorsFound msgs)
+                    , not (insolubleWC lie)
+             -> do { addMessages msgs
+                   ; emitConstraints lie
+                   ; return res }
+           _ | any (hard . errMsgDiagnostic) (getErrorMessages msgs)
+             -> do { addMessages msgs
+                   ; failM }
+             | otherwise
+             -> do { writeTcRef (tcg_th_state gbl) th_st
+                   ; writeTcRef (tcg_source_check gbl) sc_st
+                   ; recover } }
 
 {- Note [Constraints and errors]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

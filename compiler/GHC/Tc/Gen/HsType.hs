@@ -3869,7 +3869,7 @@ tcTermAppInType mode rn_ty exp_kind
                         -- A failed evaluation keeps the family application.
                         -- See Note [Uninterpreted term applications for TcPlugins].
                         let run_or_generic act
-                              | ordinary_call = tryTcDiscardingErrs family_call act
+                              | ordinary_call = tryClosedEvaluation family_call act
                               | otherwise = act
                         case executable of
                           Just owner -> run_or_generic $ setSrcSpanA loc $
@@ -4107,7 +4107,7 @@ tcTermAppInType mode rn_ty exp_kind
     -- A closed call whose evaluation fails becomes an opaque head.
     -- See Note [Uninterpreted term applications for TcPlugins].
     run_closed_or_opaque fun args
-      | ordinary_call = tryTcDiscardingErrs (stage4_uninterp fun run) run
+      | ordinary_call = tryClosedEvaluation (stage4_uninterp fun run) run
       | otherwise     = run
       where run = run_closed_tree (RunClosedFunction fun) args
 
@@ -9035,7 +9035,22 @@ imported function, 'synthImportedUninterpretedTyCon' in "GHC.Iface.Load"
 builds the canonical @M.U:<occ>@ on demand, so all importers share one
 'TyCon'. 'canUseUninterpretedTerm' accepts every function under
 DependentTypes or with an active 'tcPlugin'.
+
+One failure stays an error: GHC refuses a closed call when an active rewrite
+rule can change its result (RetainedSourceRule). An opaque head would be
+sound, but the refusal tells the user why the call is unsafe.
+'tryClosedEvaluation' lets that error escape the fallback.
 -}
+
+-- | Run a closed evaluation, and run the fallback if it fails. A refusal
+-- because of a rewrite rule stays an error.
+-- See Note [Uninterpreted term applications for TcPlugins].
+tryClosedEvaluation :: TcM a -> TcM a -> TcM a
+tryClosedEvaluation = tryTcDiscardingErrsUnless rule_refusal
+  where
+    rule_refusal (TcRnMessageWithInfo _ (TcRnMessageDetailed _ msg)) = rule_refusal msg
+    rule_refusal (TcRnRetainedQuantificationError RetainedSourceRule{}) = True
+    rule_refusal _ = False
 
 hasActiveTcPlugins :: TcM Bool
 hasActiveTcPlugins = do
