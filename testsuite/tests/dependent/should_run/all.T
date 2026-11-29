@@ -282,11 +282,30 @@ test('DepRecompImplicitExistential',
 
 test('DepRecompClosedEval',
      [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
-      extra_files(['recomp_closed_eval', 'NativeClosedReturnedPair.hs', 'NativeClosedReturnedPairLib.hs',
-                   'NativeClosedFamilyProjection.hs', 'NativeClosedListsLib.hs', 'NativeOpenRetryLib.hs',
-                   'NativeClosedNestedDependencies.hs', 'NativeClosedSumDependencies.hs',
-                   'NativeClosedSumDependenciesHelper.hs', 'NativeClosedSumDependenciesInstance.hs'])],
+      extra_files(['NativeClosedReturnedPair.hs', 'NativeClosedReturnedPairLib.hs'])],
      makefile_test, ['DepRecompClosedEval'])
+
+test('DepRecompClosedProjection',
+     [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['recomp_closed_eval', 'NativeClosedFamilyProjection.hs'])],
+     makefile_test, ['DepRecompClosedProjection'])
+
+test('DepRecompClosedNested',
+     [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['NativeClosedListsLib.hs', 'NativeOpenRetryLib.hs',
+                   'NativeClosedNestedDependencies.hs'])],
+     makefile_test, ['DepRecompClosedNested'])
+
+test('DepRecompClosedSum',
+     [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['NativeClosedSumDependencies.hs', 'NativeClosedSumDependenciesHelper.hs',
+                   'NativeClosedSumDependenciesInstance.hs'])],
+     makefile_test, ['DepRecompClosedSum'])
+
+test('DepRecompClosedOptimised',
+     [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['recomp_closed_eval', 'NativeClosedFamilyProjection.hs'])],
+     makefile_test, ['DepRecompClosedOptimised'])
 
 test('DepIfaceBinaryMutate',
      [req_process, req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),

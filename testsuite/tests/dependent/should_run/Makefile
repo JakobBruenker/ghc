@@ -10,6 +10,8 @@ DEPENDENT_OBS_EQ_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-
 .PHONY: DepRecompHomeRules DepRecompScopedDictionary DepRecompTypeLambda \
         DepRecompSourceUpgrade DepRecompMapRules DepRecompLocalOpen \
         DepRecompImplicitExistential DepRecompClosedEval \
+        DepRecompClosedProjection DepRecompClosedNested DepRecompClosedSum \
+        DepRecompClosedOptimised \
         DepIfaceBinaryMutate DepIfaceGadtFieldsMutate \
         DepInstalledBootIfaceDb DepPackageFacadeDb \
         DepPluginsPackageDb DepObsEqPackageDb
@@ -209,7 +211,7 @@ DepRecompImplicitExistential:
 	  $(HC_BASE) -v0 -O2 LexicalLinearRuleMain.o ../ie_prov/LexicalLinearRule.o ../ie_prov/LexicalLetProvider.o -o run && \
 	  test "$$(./run)" = '(5,9)' )
 
-# 3. Closed-eval object/BCO dependency tracking and stale linkable invalidation.
+# 3a. Closed-eval object dependency tracking for a returned pair.
 DepRecompClosedEval:
 	@set -euo pipefail; \
 	mkdir -p rp_orig rp_chg rp_lib rp_cli; \
@@ -227,6 +229,9 @@ DepRecompClosedEval:
 	  grep -Fxq 'compilation IS NOT required' reuse.log ); \
 	cp rp_chg/NativeClosedReturnedPairLib.o rp_lib/NativeClosedReturnedPairLib.o; \
 	( cd rp_cli && ! $(HC_BASE) $(ghcThWayFlags) -v0 -O0 -i -i../rp_lib -c NativeClosedReturnedPair.hs > changed.log 2>&1 && grep -Fq "Couldn't match type" changed.log )
+
+# 3b. Closed family projection through an alias module and a stale object.
+DepRecompClosedProjection:
 	@set -euo pipefail; \
 	mkdir -p pp_prod pp_if; \
 	cp recomp_closed_eval/Builder.hs NativeClosedFamilyProjection.hs pp_prod/; \
@@ -241,6 +246,9 @@ DepRecompClosedEval:
 	  grep -Fq 'compilation IS NOT required' reuse.log && \
 	  ! $(HC_BASE) $(ghcThWayFlags) -v0 -O0 -i -i. -c Executable.hs > err.log 2>&1 && \
 	  grep -Eq 'GHC-(83865|25897)' err.log )
+
+# 3c. Nested closed and open library dependencies with stale objects.
+DepRecompClosedNested:
 	@set -euo pipefail; \
 	mkdir -p nd_orig nd_chg nd_inner nd_outer; \
 	cp NativeClosedListsLib.hs NativeOpenRetryLib.hs nd_orig/; \
@@ -265,6 +273,9 @@ DepRecompClosedEval:
 	  cp ../nd_chg/NativeOpenRetryLib.o lib/NativeOpenRetryLib.o && \
 	  ! $(HC_BASE) $(ghcThWayFlags) -v0 -O0 -i -ilib -c NativeClosedNestedDependencies.hs > err.log 2>&1 && \
 	  grep -Eq 'GHC-(83865|18872)' err.log )
+
+# 3d. Closed sum dependencies and class-op rules under --make.
+DepRecompClosedSum:
 	@set -euo pipefail; \
 	mkdir -p sd_sum; \
 	cp NativeClosedSumDependencies.hs NativeClosedSumDependenciesHelper.hs NativeClosedSumDependenciesInstance.hs sd_sum/; \
@@ -276,6 +287,9 @@ DepRecompClosedEval:
 	  sed 's/first/second/g' ../NativeClosedSumDependenciesInstance.hs > NativeClosedSumDependenciesInstance.hs && \
 	  ! $(HC_BASE) $(ghcThWayFlags) -v0 -O1 -fno-ignore-interface-pragmas -fenable-rewrite-rules -fno-write-if-simplified-core --make -no-link NativeClosedSumDependencies.hs > changed.log 2>&1 && \
 	  grep -Fq 'Expected: NatTag 11' changed.log )
+
+# 3e. Optimised rebuild with a rule firing, and a stale same-module object.
+DepRecompClosedOptimised:
 	@set -euo pipefail; \
 	mkdir -p opt_rb opt_rb_cli sm_stale; \
 	cp recomp_closed_eval/Value.hs recomp_closed_eval/Rule.hs recomp_closed_eval/Producer.hs opt_rb/; \
