@@ -321,6 +321,8 @@ test('NativeIntLiteralsApartFail', normal, compile_fail, [''])
 test('NativeIndexedScrutinisedArgFail', normal, compile_fail, [''])
 test('NativeRetainedGivenCongruenceFail', normal, compile_fail, [''])
 test('NativeForeachThenForallConFail', normal, compile_fail, [''])
+test('NativeRetainedReflGivenFail', normal, compile_fail, [''])
+test('NativeRetainedReflGivenCycleFail', normal, compile_fail, [''])
 test('NativeUnsupportedOptionFail', normal, compile_fail, ['-fwrite-if-simplified-core'])
 
 # See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.

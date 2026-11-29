@@ -8,9 +8,7 @@ module GHC.Tc.Solver.Irred(
 
 import GHC.Prelude
 
-import qualified GHC.Core as Core
 import GHC.Core.Coercion
-import GHC.Core.Dependent ( hasNativeDependentExpr )
 import GHC.Core.Map.Type ( emptyTypeMap, extendTypeMap, lookupTypeMap )
 import GHC.Core.Predicate
 import GHC.Core.TyCon ( TyCon, isGenerativeTyCon, isPromotedDataCon, tyConArity )
@@ -123,7 +121,8 @@ try_inert_irreds inerts irred_w@(IrredCt { ir_ev = ev_w, ir_reason = reason })
               else Nothing of
            Just (known, known_co)
              | not (known `tcEqType` expected) ->
-             do { (child, hole) <- newWantedEq (ctEvLoc ev_w) (ctEvRewriters ev_w)
+             do { loc <- bumpReductionDepth (ctEvLoc ev_w) (ctEvPred ev_w)
+                ; (child, hole) <- newWantedEq loc (ctEvRewriters ev_w)
                                               Nominal known expected
                 ; emitChildEqs ev_w (unitBag (mkNonCanonical (CtWanted child)))
                 ; let co = maybeSymCo swap (known_co `mkTransCo` mkHoleCo hole)
@@ -197,7 +196,6 @@ findPromotedIndexGiven irreds index head_tc =
     orient (TermVarTy witness) ty@(TyConApp tc args) co
       | witness == index, tc == head_tc
       , length args == tyConArity tc
-      , all (not . hasNativeDependentExpr . Core.Type) args
       = Just (ty, co)
     orient _ _ _ = Nothing
 
@@ -209,12 +207,28 @@ Exact irred matching works if the call supplies @layers. For a fresh
 erased alpha, compose the nominal Given with a Wanted S layers ~# S
 alpha. Ordinary decomposition and unification check the predecessor.
 
-Look for the same retained Id and a saturated unary promoted head.
-The argument from the Given must contain no retained syntax. Keep the
-metavariable level checks in the ordinary solver. The child has promoted
-heads at both endpoints and cannot repeat this rule. The proof uses the
-in-scope Given and the child hole. A private runtime-binder comparison
-keeps its existing read-only scope.
+Look for the same retained Id and a saturated promoted head. The
+arguments from the Given can contain retained syntax. For example, a
+match on the view
+
+  ViewKB :: foreach (b :: B) -> k :~: KB b -> ViewKB k
+
+puts KB b ~# k in scope, where b is a retained field. A Wanted
+k ~# KB alpha then gets the child KB b ~# KB alpha. The ordinary solver
+decomposes the child to b ~# alpha. The unifier assigns alpha := b only
+when b is in scope where alpha was born. See Note [Level-checked
+unification of runtime indices] in GHC.Tc.Utils.Unify. Thus b cannot
+escape its case alternative.
+
+After decomposition, a child can again have a retained Id opposite a
+promoted head, and this rule can apply to it again. Cyclic Givens, such
+as c ~# S (S e), d ~# S (S c) and e ~# S (S d), can repeat the rule
+without end. Thus each use of the rule increases the depth of its child
+with bumpReductionDepth. The usual reduction-depth limit then stops a
+cycle with a reduction stack overflow. Such Givens are contradictory.
+
+The proof uses the in-scope Given and the child hole. A private
+runtime-binder comparison keeps its existing read-only scope.
 -}
 
 -- | Is this the type of an occurrence of a rigid runtime index?

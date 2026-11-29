@@ -1,0 +1,13 @@
+NativeRetainedReflGivenCycleFail.hs:17:43: error: [GHC-40404]
+    • Reduction stack overflow; size = 201
+      When simplifying the following constraint: S d ~ c
+    • In the second argument of ‘same’, namely ‘bd’
+      In the expression: same bc bd
+      In an equation for ‘loop’:
+          loop _ _ _ Refl Refl Refl bc bd = same bc bd
+    Suggested fix:
+      Use -freduction-depth=0 to disable this check
+      (any upper bound you could choose might fail unpredictably with
+       minor updates to GHC, so disabling the check is recommended if
+       you're sure that type checking should terminate)
+
