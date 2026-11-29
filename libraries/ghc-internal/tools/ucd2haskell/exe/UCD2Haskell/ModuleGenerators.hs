@@ -227,12 +227,12 @@ genSimpleCaseMappingModule moduleName funcName field =
     where
 
     genHeader =
-        [ "{-# LANGUAGE NoImplicitPrelude, LambdaCase #-}"
+        [ "{-# LANGUAGE NoImplicitPrelude, LambdaCase, DependentTypes, ListTuplePuns #-}"
         , "{-# OPTIONS_HADDOCK hide #-}"
         , ""
         , mkModuleHeader moduleName
         , "module " <> moduleName
-        , "(" <> funcName <> ")"
+        , "(" <> funcName <> " (..))"
         , "where"
         , ""
         , "import GHC.Internal.Types (Char)"

@@ -1369,7 +1369,24 @@ filterImports hsc_env iface decl_spec (Just (want_hiding, import_items))
                      , let name = greName gre ]
                    , export_depr_warns )
 
-        IEThingAll x ns_spec (L l tc) _ -> do
+        IEThingAll x ns_spec (L l tc) _
+          -- A function imported with its body. The item imports the name.
+          -- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable
+          | isVarNameSpace (rdrNameSpace (ieWrappedName tc)) -> do
+            xs <- lookup_names ie (ieWrappedName tc)
+            let gres = map imp_item $ NE.toList xs
+                export_depr_warns
+                  | want_hiding == Exactly
+                      = mapMaybe mk_depr_export_warning gres
+                  | otherwise = []
+            return ( [ (IEThingAll (x { ieta_warning = Nothing })
+                                   (rnNamespaceSpecifier ns_spec)
+                                   (L l (replaceWrappedName tc (greName gre)))
+                                   noDocstring, [gre])
+                     | gre <- gres ]
+                   , export_depr_warns )
+
+          | otherwise -> do
             ImpOccItem { imp_item      = gre
                        , imp_bundled   = bundled_gres
                        , imp_is_parent = is_par

@@ -70,3 +70,17 @@ DepIfaceSerialization:
 	grep -Fq 'CheckedClosureSourceTable T:renameExpr [extendName]' nocode_eqns.iface
 	grep -Fq 'CheckedClosureSourceTable T:replace' nocode_eqns.iface
 	$(dep_iface_hc) -i -inocode_eqns -outputdir nocode_eqns -fno-code -c DepIfaceSerializationClient.hs
+
+body_recomp_hc = '$(TEST_HC)' $(TEST_HC_OPTS) -v0 -fno-force-recomp --make -i -irecomp -outputdir recomp
+
+# See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
+NativeBodyExportRecomp:
+	mkdir -p recomp
+	cp NativeBodyExportReexport.hs NativeBodyExportRecompClient.hs recomp/
+	sed 's/pr (..), half, notB/pr (..), half (..), notB/' NativeBodyExportProv.hs > recomp/NativeBodyExportProv.hs
+	$(body_recomp_hc) recomp/NativeBodyExportRecompClient.hs
+	cp NativeBodyExportProv.hs recomp/NativeBodyExportProv.hs
+	! $(body_recomp_hc) recomp/NativeBodyExportRecompClient.hs 2>recomp.stderr
+	grep -q 'GHC-83865' recomp.stderr
+	sed 's/pr (..), half, notB/pr (..), half (..), notB/' NativeBodyExportProv.hs > recomp/NativeBodyExportProv.hs
+	$(body_recomp_hc) recomp/NativeBodyExportRecompClient.hs

@@ -246,10 +246,15 @@ rnExports explicit_mod exports
 
         -- Final processing
         ; let final_ns = availsToNameSet final_avails
+        ; dependent <- xoptM LangExt.DependentTypes
+        ; let withheld = case rn_exports of
+                Just items | dependent -> withheldBodies this_mod items
+                _                      -> emptyNameSet
 
         ; traceRn "rnExports: Exports:" (ppr final_avails)
 
         ; return (tcg_env { tcg_exports    = final_avails
+                          , tcg_withheld_bodies = withheld
                           , tcg_rn_exports = case tcg_rn_exports tcg_env of
                                                 Nothing -> Nothing
                                                 Just _  -> rn_exports
@@ -260,6 +265,22 @@ rnExports explicit_mod exports
                                       usesOnly final_ns
                           , tcg_warns = insertWarnExports
                                         warns new_export_warns}) }
+
+-- | The local functions that the export list exports by name only.
+-- An item @f (..)@, or @module M@ for this module, exports the body.
+-- See Note [Exporting function bodies] in "GHC.Tc.Gen.SourceTable".
+withheldBodies :: Module -> [(LIE GhcRn, Avails)] -> NameSet
+withheldBodies this_mod items =
+    filterNameSet (nameIsLocalOrFrom this_mod) (plain `minusNameSet` bodies)
+  where
+    plain = mkNameSet [lieWrappedName n | (L _ (IEVar _ n _), _) <- items]
+    bodies = mkNameSet [ lieWrappedName n | (L _ (IEThingAll _ _ n _), _) <- items
+                                          , let v = lieWrappedName n
+                                          , isVarName v || isFieldName v ]
+             `unionNameSet`
+             unionNameSets [ availsToNameSet avails
+                           | (L _ (IEModuleContents _ (L _ m)), avails) <- items
+                           , hsModuleName m == moduleName this_mod ]
 
 -- | List of names and the information about their warnings
 --   (warning, export list item span)
@@ -617,7 +638,11 @@ exports_from_avail (Just rdr_items) rdr_env imports this_mod
           } (L loc ie@(IEThingAll x ns_spec l doc))
         = do mb_gre <- lookupGreAvailRn (ieLWrappedNameWhatLooking l) $ lieWrappedName l
              for mb_gre $ \ par -> do
-               all_kids <- lookup_ie_kids_all ie ns_spec l par
+               -- A function exported with its body has no children.
+               -- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable
+               let is_body = isVarName (greName par) || isFieldName (greName par)
+               all_kids <- if is_body then return []
+                           else lookup_ie_kids_all ie ns_spec l par
                let name = greName par
                    all_gres = par : all_kids
                    all_names = map greName all_gres
@@ -638,7 +663,7 @@ exports_from_avail (Just rdr_items) rdr_env imports this_mod
                               , expacc_warn_spans = export_warn_spans'
                               , expacc_dont_warn  = dont_warn_export' }
                       , L loc (IEThingAll x' (rnNamespaceSpecifier ns_spec) (replaceLWrappedName l name) doc')
-                      , Just $ AvailTC name all_names )
+                      , Just $ if is_body then Avail name else AvailTC name all_names )
 
     lookup_ie expacc@ExportAccum{
             expacc_exp_occs   = occs,

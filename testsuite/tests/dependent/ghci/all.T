@@ -9,3 +9,6 @@ test('NativeGhciModuleScopeCallee', extra_files(['GhciScopeDefs.hs']),
      ghci_script, ['NativeGhciModuleScopeCallee.script'])
 test('GhciPromptMainStock', extra_files(['GhciStockMain.hs']),
      ghci_script, ['GhciPromptMainStock.script'])
+test('NativeBodyExportGhci',
+     [extra_files(['../should_compile/NativeBodyExportProv.hs'])],
+     ghci_script, ['NativeBodyExportGhci.script'])

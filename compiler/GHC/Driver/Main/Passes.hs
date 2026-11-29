@@ -953,7 +953,8 @@ hscDesugarAndSimplify summary (FrontendTypecheck tc_result) tc_warnings mb_old_h
                 -- See Note [Avoiding space leaks in toIface*] for details.
                 fmap force (mkPartialIfaceWithRuleHeads hsc_env (cg_binds cg_guts) details summary
                               (tcg_import_decls tc_result) simplified_guts
-                              (sourceRuleOwners (tcg_rules tc_result)))
+                              (sourceRuleOwners (tcg_rules tc_result))
+                              (tcg_withheld_bodies tc_result))
 
           return HscRecomp { hscs_guts = cg_guts,
                              hscs_mod_location = ms_location summary,

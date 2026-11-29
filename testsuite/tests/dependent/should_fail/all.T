@@ -322,3 +322,12 @@ test('NativeIndexedScrutinisedArgFail', normal, compile_fail, [''])
 test('NativeRetainedGivenCongruenceFail', normal, compile_fail, [''])
 test('NativeForeachThenForallConFail', normal, compile_fail, [''])
 test('NativeUnsupportedOptionFail', normal, compile_fail, ['-fwrite-if-simplified-core'])
+
+# See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
+test('NativeBodyExportTypeOnly',
+     [extra_files(['../should_compile/NativeBodyExportProv.hs'])],
+     multimod_compile_fail, ['NativeBodyExportTypeOnly', '-v0'])
+test('NativeBodyExportH2010Fail',
+     [extra_files(['../should_compile/NativeBodyExportProv.hs'])],
+     multimod_compile_fail, ['NativeBodyExportH2010Fail', '-v0'])
+test('NativeBodyExportSyntax', normal, compile_fail, [''])

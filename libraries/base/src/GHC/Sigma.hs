@@ -7,7 +7,7 @@
 {-# OPTIONS_GHC -fomit-interface-pragmas -fno-write-if-simplified-core #-}
 
 -- | Retained dependent pairs used by the experimental sum syntax.
-module GHC.Sigma (Sigma(..), first, second, withSigma) where
+module GHC.Sigma (Sigma(..), first (..), second, withSigma) where
 
 import GHC.Internal.Types (Type, U)
 #if __GLASGOW_HASKELL__ >= 1001

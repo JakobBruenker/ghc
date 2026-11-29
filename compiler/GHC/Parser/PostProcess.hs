@@ -3343,7 +3343,11 @@ mkModuleImpExp ctx warning (top, tcp) (L l specname) subs = do
                            (L l (ieNameFromSpec specname)) Nothing
       | otherwise      -> IEThingAbs warning . L l <$> nameT <*> pure noExportDoc
     ImpExpAll m_kw tok -> do
-      newName <- nameT
+      -- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable
+      dependent <- getBit DependentTypesBit
+      newName <- if dependent && isNothing m_kw && isVarNameSpace (rdrNameSpace name)
+                   then return (ieNameFromSpec specname)
+                   else nameT
       let ns_spec = namespaceSpecifierFromKw m_kw
           x = IEThingAllExt warning top tok tcp
       return $ IEThingAll x ns_spec (L l newName) noExportDoc

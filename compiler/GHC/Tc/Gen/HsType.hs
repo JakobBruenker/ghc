@@ -116,7 +116,7 @@ import GHC.Tc.Gen.OpenTypeEval (OpenTypeFailure(CannotReduce, InvalidInput, Unav
                                DefinitionFailure(MissingTemplate), instantiateOpenDictMethod, instantiateOpenMethod,
                                openTypeFunctionSignature, observeOpenType,
                                openTypeFailureReason, readOpenMethodWorker)
-import GHC.Tc.Gen.SourceTable (recordUnfoldedSourceUses, sourceTableFamilyUse, sourceTableTypeUses,
+import GHC.Tc.Gen.SourceTable (recordUnfoldedSourceUses, sourceTableFamilyUse, sourceTableTypeUses, isImportedTableWithoutEquations,
                               sourceCaseKindUse, sourceTableOccurrence, sourceTableReferenceUse, indexedProjectionSource, isSourceConstructorCase, monomorphicEnumCaseArity, sourceCaseVisibleArity, sourceTableOwner, sourcePairBuilderField,
                               isFinalCoreIdentity, isFinalCoreReverseWrapper, isFinalStructuralSource,
                               isLargeElimResultKind, toKindMatchableArrows,
@@ -3968,6 +3968,13 @@ tcTermAppInType mode rn_ty exp_kind
           mb_fun <- resolve_term_head env is_local name
           case (mb_fun, leading_args) of
             (Nothing, _) -> unsupported name
+            -- An imported function whose body is withheld: keep the stuck call.
+            -- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable
+            (Just fun, _)
+              | not is_local
+              , Just table <- sourceTableId_maybe fun
+              , isImportedTableWithoutEquations (tcg_semantic_mod env) table
+              -> if ordinary_call then use_source_table table else unsupported name
             (Just fun, Nothing)
               | Just table <- partial_source_callback fun val_args_only
               -> checked_callback table
@@ -5501,7 +5508,9 @@ tcClosedCaseExecutableOwner nested rdr name args staging
           type_result = tcIsLiftedTypeKind final_kind
           -- See Note [Closed calls of partial source tables].
           uncovered = all closedConstructorLiteral args && uncoveredRootConstructor table args
-      owner <- if (expect_eager || staged || nested_case || uncovered) && not type_result
+          -- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable
+          withheld = isImportedTableWithoutEquations (tcg_semantic_mod env) table
+      owner <- if not withheld && (expect_eager || staged || nested_case || uncovered) && not type_result
                  then sourceTableOwner table else pure Nothing
       case owner of
         Just fun

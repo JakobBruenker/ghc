@@ -28,7 +28,7 @@ import GHC.StgToCmm.Types (CmmCgInfos (..))
 
 import GHC.Tc.Utils.TcType
 import GHC.Tc.Utils.Monad
-import GHC.Tc.Gen.SourceTable (sourceRuleOwners)
+import GHC.Tc.Gen.SourceTable (sourceRuleOwners, withholdSourceBodies)
 
 import GHC.Iface.Warnings
 import GHC.Iface.Decl
@@ -121,10 +121,12 @@ mkPartialIface :: HscEnv
                -> ModGuts
                -> IO PartialModIface
 mkPartialIface hsc_env core_prog mod_details mod_summary import_decls guts =
-  mkPartialIfaceWithRuleHeads hsc_env core_prog mod_details mod_summary import_decls guts emptyNameSet
+  mkPartialIfaceWithRuleHeads hsc_env core_prog mod_details mod_summary import_decls guts emptyNameSet emptyNameSet
 
 -- | Variant of 'mkPartialIface' preserving typechecked source-rule heads even
--- when interface pragmas are omitted.
+-- when interface pragmas are omitted. The last set contains the functions
+-- whose bodies the export list withholds.
+-- See Note [Exporting function bodies] in "GHC.Tc.Gen.SourceTable".
 mkPartialIfaceWithRuleHeads
   :: HscEnv
   -> CoreProgram
@@ -132,6 +134,7 @@ mkPartialIfaceWithRuleHeads
   -> ModSummary
   -> [ImportUserSpec]
   -> ModGuts
+  -> NameSet
   -> NameSet
   -> IO PartialModIface
 mkPartialIfaceWithRuleHeads hsc_env core_prog mod_details mod_summary import_decls
@@ -147,11 +150,11 @@ mkPartialIfaceWithRuleHeads hsc_env core_prog mod_details mod_summary import_dec
          , mg_docs         = docs
          , mg_modBreaks    = modBreaks
          }
-  source_rule_owners
+  source_rule_owners withheld_bodies
   = do
       self_recomp <- traverse (mkSelfRecomp hsc_env this_mod (ms_hs_hash mod_summary)) usages
       mkIface_ hsc_env this_mod core_prog hsc_src deps rdr_env import_decls fix_env warns self_trust
-                safe_mode self_recomp docs mod_details modBreaks source_rule_owners
+                safe_mode self_recomp docs mod_details modBreaks source_rule_owners withheld_bodies
 
 -- | Fully instantiate an interface. Adds fingerprints and potentially code
 -- generator produced information.
@@ -286,6 +289,7 @@ mkIfaceTc hsc_env safe_mode mod_details mod_summary mb_program mb_modBreaks
                    mod_details
                    mb_modBreaks
                    (sourceRuleOwners (tcg_rules tc_result))
+                   (tcg_withheld_bodies tc_result)
 
           mkFullIface hsc_env partial_iface Nothing Nothing NoStubs []
 
@@ -338,6 +342,7 @@ mkIface_ :: HscEnv -> Module -> CoreProgram -> HscSource
          -> ModDetails
          -> Maybe ModBreaks
          -> NameSet
+         -> NameSet
          -> IO PartialModIface
 mkIface_ hsc_env
          this_mod core_prog hsc_src deps rdr_env import_decls fix_env src_warns
@@ -357,11 +362,12 @@ mkIface_ hsc_env
 --      to expose in the interface
         modBreaks
         source_rule_owners
+        withheld_bodies
   = do
     iface_rules <- traverse (coreRuleToIfaceRule hsc_env type_env) rules
     let home_unit    = hsc_home_unit hsc_env
         semantic_mod = homeModuleNameInstantiation home_unit (moduleName this_mod)
-        entities = typeEnvElts type_env
+        entities = typeEnvElts (withholdSourceBodies withheld_bodies type_env)
 
         simplified_core =
           if gopt Opt_WriteIfSimplifiedCore dflags

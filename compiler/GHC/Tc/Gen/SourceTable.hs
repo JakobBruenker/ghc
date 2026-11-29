@@ -11,6 +11,7 @@ module GHC.Tc.Gen.SourceTable
   , finalCoreMappers, verifyFinalCoreMapper, failedFinalListTables, finalCoreSourceFamilies
   , isFinalCoreIdentity, indexedProjectionSource, isFinalCoreReverseWrapper
   , sourcePairBuilderField, sourceRuleOwners, sourceTableOccurrence, tcLookupSourceTableId
+  , withholdSourceBodies, isImportedTableWithoutEquations
   , sourceTableCallees, sourceTableDependencies, sourceTableTypeUses, sourceTableFamilyUse
   , sourceTableFamilyAppUse, sourceTableReferenceUse, sourceCaseKindUse, sourceCaseVisibleArity
   , isSourceConstructorCase, sourceTableOwner, monomorphicEnumCaseArity, groundFirstHead
@@ -124,7 +125,7 @@ import GHC.Types.Id.Info (IdDetails(CheckedClosureSourceTableId, DFunId, SourceT
 import GHC.Types.InlinePragma (ActivationX(ActiveAfter, ActiveBefore), PhaseNum, isDefaultInlinePragma, isNeverActive, isOpaquePragma)
 import GHC.Types.Name
   ( Name, OccName, SourceProofArg(..), SourceProofArgs, SourceProofRule, isExternalName, isFieldOcc, isVarOcc
-  , mkInstTyCoOcc, mkSourceFstOcc, mkSourceSndOcc, mkSourceTableOcc, mkTyVarOcc, mkVarOcc, nameModule_maybe
+  , mkInstTyCoOcc, nameIsLocalOrFrom, mkSourceFstOcc, mkSourceSndOcc, mkSourceTableOcc, mkTyVarOcc, mkVarOcc, nameModule_maybe
   , nameOccName, nameSrcSpan, nameStableString, occNameString, setOccNameSpace, sourceTableTermOcc, stableNameCmp, tidyNameOcc, tvName )
 import GHC.Types.Name.Env (NameEnv, delFromNameEnv, elemNameEnv, extendNameEnv, extendNameEnv_C, isEmptyNameEnv, lookupNameEnv, mkNameEnv, nonDetNameEnvElts, plusNameEnv_C)
 import GHC.Types.Name.Reader (GlobalRdrElt, GlobalRdrEnv, gre_imp, isLocalGRE, is_decl, is_isboot, lookupGRE_Name)
@@ -136,7 +137,7 @@ import GHC.Types.SourceFile (hscSourceToIsBoot, isHsBootOrSig)
 import GHC.Types.SrcLoc
 import GHC.Types.Tickish (CoreTickish, GenTickish(Breakpoint))
 import GHC.Types.TyThing (TyThing(..))
-import GHC.Types.TypeEnv (TypeEnv, extendTypeEnvWithIds, lookupTypeEnv, typeEnvElts, typeEnvIds)
+import GHC.Types.TypeEnv (TypeEnv, extendTypeEnvList, extendTypeEnvWithIds, lookupTypeEnv, typeEnvElts, typeEnvIds)
 import GHC.Types.Unique (hasKey, minLocalUnique)
 import GHC.Types.Unique.FM (plusUFM_C)
 import GHC.Types.Unique.Set (addOneToUniqSet, elementOfUniqSet, emptyUniqSet, mkUniqSet, nonDetEltsUniqSet, sizeUniqSet)
@@ -325,6 +326,104 @@ sourceTableCallees table = case famTyConFlav_maybe table of
       Just [tc | tc <- sourceFamilyTyCons (map coAxBranchRHS (fromBranches (coAxiomBranches axiom)))
                , tyConName tc /= tyConName table]
     _ -> Nothing
+
+{- Note [Exporting function bodies]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Eisenberg's thesis (Dependent Types in Haskell, 2016), section 4.4.6
+"Import and export lists", gives this rule:
+
+  "If a user includes pred in an import/export list, only the name pred and
+  its type are involved. On the other hand, writing pred(..) (with a literal
+  (..) in the source code) in the import/export list also includes pred's
+  implementation. This echoes the current syntax of using, say, Bool to
+  export only the Bool symbol while Bool(..) exports Bool with all of its
+  constructors."
+
+The thesis motivates the rule as follows: "it is conceivable that the author
+of pred wishes to keep the precise implementation of pred private—after all,
+it might change in future versions of the module." Proposals #378 and #281
+do not mention this syntax.
+
+GHC implements the rule as follows.
+
+* Syntax. The parser accepts `f (..)` for a variable `f` in an import or
+  export list only under -XDependentTypes. Other modules get the usual
+  error (GHC-18208).
+
+* The body of a function is its source table `T:f`.
+  See Note [Certifying source equations from Core].
+
+* The defining module decides. In a module with -XDependentTypes and an
+  explicit export list, `withheldBodies` in GHC.Tc.Gen.Export finds the
+  local functions that the list exports only as a plain `f`. An item
+  `f (..)`, or `module M` for the current module M, exports the body. A
+  module without an export list exports all bodies.
+  `withholdSourceBodies` then gives the table of each such function an empty
+  equation list in the interface. It runs in `mkIface_`, after all
+  certification, so the defining module itself still reduces `f`.
+
+* The table keeps its name, kind and owner. So `f n` in a type of the
+  defining module and `f n` in a type of an importer are the same type
+  `T:f n`. In the importer, this type does not reduce: it is equal only to
+  itself, as #378 requires for a call that is not certified. An importer
+  never runs the owner of an imported table without equations; see
+  `tcClosedCaseExecutableOwner` in GHC.Tc.Gen.HsType.
+
+* The axiom `D:T:f` stays in the interface. An exposed unfolding can cast by
+  it. The typechecker reduces a closed family only through the equations of
+  its TyCon, so the axiom does not give the body back to an importer.
+
+* Import lists and re-exports accept `f (..)`, but they cannot remove a body
+  that the defining module publishes. All importers share one interface for
+  the defining module, and the solver reduces `T:f` wherever it occurs, also
+  in the types of other imported functions. This differs from the import
+  side of the thesis rule. For constructors the same holds: an import list
+  controls names, not reduction.
+
+* A function that the module does not export keeps its table. A table that
+  the module publishes can call it. Agda's `private` also only controls
+  names. Record selectors, class methods and instance methods have no item
+  that can carry `(..)`, so this rule does not apply to them.
+
+* A module without -XDependentTypes cannot write `f (..)`. It publishes the
+  tables of its exported functions, as before. This follows the Opt-In
+  Principle of #378: a module that does not opt in is not affected. So the
+  tables of ghc-internal stay available.
+
+* A function without a source table has no body to withhold. A closed call
+  of such a function still runs its compiled code. This is a known gap: a
+  plain export should also stop reduction by execution.
+-}
+
+-- | Give an empty equation list to the source table of each function in
+-- the set. The table keeps its name, binders, kind and owner.
+-- See Note [Exporting function bodies].
+withholdSourceBodies :: NameSet -> TypeEnv -> TypeEnv
+withholdSourceBodies withheld type_env
+  | isEmptyNameSet withheld = type_env
+  | otherwise = extendTypeEnvList type_env [ATyCon (without_equations t) | t <- tables]
+  where
+    tables = [ t | AnId v <- typeEnvElts type_env
+                 , idName v `elemNameSet` withheld
+                 , function_table v
+                 , Just t <- [sourceTableId_maybe v] ]
+    function_table v = case idDetails v of
+      SourceTableId {}               -> True
+      CheckedClosureSourceTableId {} -> True
+      _                              -> False
+    without_equations t =
+      mkFamilyTyCon (tyConName t) (tyConKind t) (tyConBinders t) 0 (tyConResKind t)
+        (tyConFamilyResVar_maybe t) (ClosedTypeFamilyTyCon (CTF Nothing)) Nothing
+        (tyConInjectivityInfo t)
+
+-- | True for an imported source table without equations. An importer never
+-- runs the owner of such a table. See Note [Exporting function bodies].
+isImportedTableWithoutEquations :: Module -> TyCon -> Bool
+isImportedTableWithoutEquations this_mod table
+  | Just (ClosedTypeFamilyTyCon (CTF Nothing)) <- famTyConFlav_maybe table
+  = isJust (sourceTableTermOcc (nameOccName (tyConName table)))
+    && not (nameIsLocalOrFrom this_mod (tyConName table))
+  | otherwise = False
 
 sourceTableDependencies :: TyCon -> TcM (Maybe [Id])
 sourceTableDependencies root = do
