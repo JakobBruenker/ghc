@@ -396,3 +396,4 @@ test('NativeClosedCallNoCodeObjects',
      makefile_test, ['NativeClosedCallNoCodeObjects'])
 test('NativeIntLiteralDisplay', normal, ghci_script, ['NativeIntLiteralDisplay.script'])
 test('NativeInterleavedForEachForall', normal, compile_and_run, [''])
+test('NativeExistsExplicitList', normal, compile_and_run, [''])

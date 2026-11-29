@@ -731,10 +731,14 @@ tcExpr expr@(ExplicitList _ exprs) res_ty
                        (ExplicitList elt_ty (before' ++ (element' : after')))
                        (mkListTy elt_ty) res_ty }
            Nothing
-             -> do { res_ty <- expTypeToType res_ty
+             -- An explicit list introduces an implicit existential package,
+             -- as (:) does. See Note [Introducing an implicit existential]
+             -- in GHC.Tc.Utils.Unify.
+             -> do { (res_ty', pack_wrap) <- peelCheckImplicitExists res_ty
+                   ; res_ty <- expTypeToType res_ty'
                    ; (coi, elt_ty) <- matchExpectedListTy res_ty
                    ; exprs' <- mapM (`tcCheckPolyExpr` elt_ty) exprs
-                   ; return $ mkHsWrapCo coi $ ExplicitList elt_ty exprs' } }
+                   ; return $ mkHsWrap pack_wrap $ mkHsWrapCo coi $ ExplicitList elt_ty exprs' } }
   where
     -- Select a declared type without checking an occurrence or collecting usage.
     find_native :: [LHsExpr GhcRn] -> [LHsExpr GhcRn]
