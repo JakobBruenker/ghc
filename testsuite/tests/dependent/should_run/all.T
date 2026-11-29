@@ -295,3 +295,4 @@ test('DepPluginsPackageDb',
      makefile_test, ['DepPluginsPackageDb'])
 test('PromotedConCallbackTypeApp', normal, compile_and_run, [''])
 test('NativeSynonymRetainedArg', normal, compile_and_run, [''])
+test('NativeOptInRuntimeRepDisplay', normal, ghci_script, ['NativeOptInRuntimeRepDisplay.script'])

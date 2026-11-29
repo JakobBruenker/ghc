@@ -1678,10 +1678,11 @@ defaultIfaceTyVarsOfKind def_rep def_mult ty = go emptyFsEnv True ty
        -> Bool -- Are we in a toplevel forall, where defaulting is allowed?
        -> IfaceType
        -> IfaceType
-    go subs True (IfaceForAllTy ma (Bndr (IfaceTvBndr (var, var_kind)) argf) ty)
+    -- Default a forall of any matchability. The defaulted forall disappears,
+    -- so its matchability is not shown. A term type has Unmatchable foralls.
+    go subs True (IfaceForAllTy _ (Bndr (IfaceTvBndr (var, var_kind)) argf) ty)
      | isInvisibleForAllTyFlag (ifaceForAllTyFlag argf)  -- Don't default *visible* quantification
                                      -- or we get the mess in #13963
-     , ma == ifaceMatchable
      , Just substituted_ty <- check_substitution var_kind
       = let subs' = extendFsEnv subs (ifLclNameFS var) substituted_ty
             -- Record that we should replace it with LiftedRep/Lifted/Many,
