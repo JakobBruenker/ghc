@@ -51,7 +51,7 @@ module GHC.Core (
         containsRetainedNaturalLiteral, isBoxedBigNaturalLiteral,
         isNativeIndexAlt, isNativeIndexDataAlt, isNativeIndexAliasAlt, isNativeIndexAliasBinder,
         isNativeIndexedDataAlt, splitNativeIndexedDataAlt, isNativeIndexedGadtCon,
-        isNativeIndexedGadtFieldDomain, isNativeRetainedGadtFieldType,
+        isNativeIndexedGadtFieldDomain, isNativeRetainedGadtFieldType, isNewtypeRetainedDomain,
         isNativeIndexedOrdinaryCon, isNativeOpaqueOrdinaryCon, isNativeIndexedDiagonalCon,
         splitNativeIndexedPatternEvidence, nativeIndexedCon_maybe,
 
@@ -3882,12 +3882,40 @@ isNativeIndexedGadtFieldDomain ty
 
 -- | Check the domain of a retained constructor field, enforcing
 -- 'isNativeIndexedGadtCon' for indexed GADT domains.
+-- See Note [No newtype domains for retained binders].
 isNativeRetainedGadtFieldType :: Type -> Bool
 isNativeRetainedGadtFieldType ty
   = isNativeRetainedFieldType ty
+    && not (isNewtypeRetainedDomain ty)
     && (not (isNativeIndexedFieldDomain ty)
         || isNativeIndexType ty
         || isNativeIndexedGadtFieldDomain ty)
+
+-- | Test whether a retained domain is a newtype.
+-- See Note [No newtype domains for retained binders].
+isNewtypeRetainedDomain :: Type -> Bool
+isNewtypeRetainedDomain ty = maybe False isNewTyCon (tyConAppTyCon_maybe ty)
+
+{- Note [No newtype domains for retained binders]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A retained constructor field cannot have a newtype domain:
+
+  newtype Wrap = MkWrap Nat
+  data Box where
+    MkBox :: foreach (w :: Wrap) -> Proxy w -> Box
+
+The implementation cannot transport such an index:
+
+* The interface reader rejects the retained field of MkBox, so a client of
+  the defining module cannot load its interface.
+* A match such as MkBox (MkWrap n) p fails in CorePrep at -O0, and the
+  simplifier makes the field evidence fail Core Lint.
+
+So reject the domain where the constructor is written. The interface reader
+uses the same field predicate. The User's Guide lists newtype foreach domains
+as unsupported. GHC Proposal #378 does not require newtype indices, so this is
+a restriction of the implementation.
+-}
 
 -- | Identify the ordinary siblings that need the indexed proof representation.
 isNativeIndexedOrdinaryCon :: DataCon -> Bool

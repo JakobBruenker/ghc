@@ -3789,6 +3789,11 @@ pprRetainedQuantificationError reason = case reason of
                <+> quotes (text "Type") <> dot
            , quotes (ppr endpoint) <+> text "has kind"
                <+> quotes (pprWithTYPE (typeKind endpoint)) <> dot ]
+    | Just tc <- tyConAppTyCon_maybe ty, isNewTyCon tc ->
+      -- See Note [No newtype domains for retained binders] in GHC.Core.
+      vcat [ text "The newtype" <+> quotes (ppr ty)
+               <+> text "is not a supported domain for this retained binder."
+           , text "Retain the field of the newtype instead." ]
     | otherwise ->
       vcat [ if isPiTy ty
              then text "This retained argument has an unsupported function domain."

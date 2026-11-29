@@ -1,0 +1,6 @@
+NativeNewtypeRetainedFieldMatch.hs:14:20: error: [GHC-83605]
+    • The newtype ‘Wrap’ is not a supported domain for this retained binder.
+      Retain the field of the newtype instead.
+    • In the definition of data constructor ‘MkBox’
+      In the data type declaration for ‘Box’
+

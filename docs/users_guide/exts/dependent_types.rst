@@ -238,7 +238,8 @@ Dependent definitions require an explicit value signature. Signatures allow
 outer and inner erased ``forall`` binders, visible and invisible ``foreach``
 binders, unannotated and wildcard ``foreach`` binders, ``Type`` domains,
 function domains, and lifted algebraic or indexed GADT domains. GHC rejects
-newtype and unboxed ``foreach`` domains. Retained GADT constructors support
+unboxed ``foreach`` domains, and a retained constructor field with a newtype
+domain (``GHC-83605``). Retained GADT constructors support
 existential ``forall`` binders, class and equality constraints, and visible or
 invisible ``foreach`` fields (such as
 ``MkT :: forall a -> foreach (n :: Nat) -> Vec a n -> T``). Unsigned aliases of
