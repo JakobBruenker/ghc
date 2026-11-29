@@ -424,3 +424,5 @@ test('NativeTypeLetParamSynonym', normal, compile_and_run, [''])
 test('NativeBodyExportClosed',
      [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['NativeBodyExportClosedProv.hs'])],
      multimod_compile_and_run, ['NativeBodyExportClosed', config.ghc_th_way_flags])
+# A port of the Hasochism programs by Jakob Bruenker. See the test header.
+test('HasochismDependent', normal, compile_and_run, ['-dcore-lint'])
