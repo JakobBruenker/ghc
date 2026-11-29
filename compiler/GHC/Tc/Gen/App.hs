@@ -1982,7 +1982,7 @@ tcRetainedKnownValuePlan declared sigma values
   , not (null values)
   = case coreFullView tau of
       DepFunTy DepFunInvisible binder body ->
-        fmap (fmap snd) (tcInferInvisibleRetained tvs binder body values)
+        fmap (fmap snd) (tcInferInvisibleRetained tvs Nothing binder body values)
       _ -> choose_erased scoped_preds tvs theta tau (retainedDeclaredDomains (length values) tau)
   where
     choose_erased scoped_preds tvs theta tau (domains, _, masked)
@@ -2529,25 +2529,42 @@ for field usage. See Note [Declared retained-domain choices].
 
 -- | Select one invisible value operand and any outer erased parameters.
 -- See Note [Inferring an invisible retained argument].
-tcInferInvisibleRetained :: [TyVar] -> Id -> Type -> [LHsExpr GhcRn]
+tcInferInvisibleRetained :: [TyVar] -> Maybe TcRhoType -> Id -> Type -> [LHsExpr GhcRn]
                          -> TcM (Maybe (InvisibleOperand, [Type]))
-tcInferInvisibleRetained tvs binder body args
+tcInferInvisibleRetained tvs mb_expected binder body args
   = do { name <- newSysName (mkTyVarOcc "retained_argument")
        ; let template = mkTyVar name (varType binder)
        ; (indices, suffix) <- collect [(TermVarTy binder, template)] body
-       ; let (domains, _, _) = retainedDeclaredDomains (length args) suffix
+       ; let (domains, result, _) = retainedDeclaredDomains (length args) suffix
+       ; expected <- expected_pair indices domains result
+       ; let determines (formal, _) = template `elemVarSet` injectiveVarsOfType True formal
+             variables = map snd indices ++ tvs
              choose view = do
                { pairs <- catMaybes <$> mapM (declared_pair view indices) (zip domains args)
-               ; let determines (formal, _) = template `elemVarSet` injectiveVarsOfType True formal
-                     anchors | null tvs  = filter determines pairs
+               ; let anchors | null tvs  = filter determines pairs
                              | otherwise = pairs  -- Erased argument prepass
-               ; select template (map snd indices ++ tvs) anchors }
+               ; selected <- select template variables anchors
+               ; case selected of
+                   Nothing | null tvs, not (null expected) ->
+                     do { viewed <- mapM (\(formal, actual) -> (formal,) <$> view actual) expected
+                        ; select template variables (anchors ++ filter determines viewed) }
+                   _ -> return selected }
        ; givens <- getNativeGivens
        ; selected <- choose return
        ; case selected of
            Nothing | not (null givens) -> choose tcRetainedDeclaredTypeView
            _ -> return selected }
   where
+    -- The checked result type of a call that takes all its written arguments.
+    expected_pair indices domains (Just (crossed, result))
+      | Just expected <- mb_expected
+      , length domains == length args
+      , not (anyFreeVarsOfType (`elemVarSet` crossed) result)
+      , Just abstract <- abstractNativeIndices indices result
+      = do { exp_ty <- liftZonkM (zonkTcType expected)
+           ; return [(abstract, exp_ty)] }
+    expected_pair _ _ _ = return []
+
     collect indices ty
       | DepFunTy DepFunInvisible next rest <- coreFullView ty
       , Just kind <- abstractNativeIndices indices (varType next)
@@ -2644,6 +2661,17 @@ insert the same runtime operand. Keep the written argument and its position
 for the usual cache and diagnostics. Emit usage once at Many and let the
 remaining application instantiate constraints with the chosen local Id.
 See Note [Retained application evidence].
+
+In checking mode, the expected result type is a further anchor. For
+tag :: foreach (n :: Nat). Bool -> Proxy n, the argument True does not
+mention n. In (tag True :: Proxy (Succ Zero)), match the result Proxy n
+with Proxy (Succ Zero). Use the result only when the call takes all its
+written arguments and the result does not mention a crossed binder. Try
+it only when the argument anchors select no operand, so that an argument
+mismatch is still reported at that argument. Rule IRESULT uses the
+expected type in the same way when no value argument remains. Inference
+mode has no expected type. GHC Proposal #378 (§4.4) says that at call
+sites the compiler works out a suitable Nat for foreach (n :: Nat).
 
 For quickLength :: foreach (n :: Nat). forall a. Vec a n -> Nat, an
 erased binder follows the invisible retained binder. Abstract it with a
@@ -2796,6 +2824,7 @@ scopedDictionaryContext ty = case coreFullView ty of
 
 -- | Collect declared domains for the written value-argument prefix.
 -- Mark visible retained domains with True. Skip dependent argument domains.
+-- A required type argument has no domain.
 -- Keep the set of crossed retained binders with the result.
 -- See Note [Declared retained-domain choices].
 retainedDeclaredDomains :: Int -> Type -> ([Maybe (Bool, Type)], Maybe (IdSet, Type), Type)
@@ -2812,6 +2841,9 @@ retainedDeclaredDomains supplied = go supplied emptyVarSet
       = let domain = independent bound True (varType binder)
             (rest, result, masked) = go (remaining - 1) (extendVarSet bound binder) body
         in (domain : rest, result, DepFunTy DepFunVisible binder masked)
+    go remaining bound (ForAllTy ma (Bndr tv Required) body)
+      = let (rest, result, masked) = go (remaining - 1) (extendVarSet bound tv) body
+        in (Nothing : rest, result, ForAllTy ma (Bndr tv Required) masked)
     go remaining bound ty@(FunTy af _ mult arg res)
       | isVisibleFunArg af
       = let (rest, result, masked) = go (remaining - 1) bound res
@@ -4308,7 +4340,9 @@ tcInstFunWithPrefix look_arg prefix_only prefix retained_holes_ref expected_rho 
                             []    -> L fallback_loc (fst rn_head)
                     ; InvisibleOperand operand record_usage <-
                         addArgCtxt (pos + count written_prefix_arg acc) rn_head err_arg $
-                          do { selected <- tcInferInvisibleRetained [] binder body val_args
+                          do { let expected | inst_final, not prefix_only = expected_rho
+                                            | otherwise = Nothing
+                             ; selected <- tcInferInvisibleRetained [] expected binder body val_args
                              ; case selected of
                                  Just (actual, _) -> return actual
                                  Nothing -> failWithTc (TcRnRetainedQuantificationError
