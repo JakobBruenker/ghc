@@ -439,6 +439,8 @@ test('NativeAbsurdForEachZipBad', normal, compile_fail, ['-Werror=incomplete-pat
 test('NativeAbsurdForEachTriBad', normal, compile_fail, ['-Werror=incomplete-patterns'])
 test('NativeAbsurdForEachLazyWitness', normal, compile_fail, ['-Werror=incomplete-patterns'])
 test('NativePartialRetainedOpaque', normal, compile_fail, [''])
+test('NativePartialRetainedOpaqueO2', [extra_files(['NativePartialRetainedOpaque.hs'])], multimod_compile_fail, ['NativePartialRetainedOpaque', '-v0 -O2'])
+test('NativePartialRetainedOpaqueNoCode', [extra_files(['NativePartialRetainedOpaque.hs'])], multimod_compile_fail, ['NativePartialRetainedOpaque', '-v0 -fno-code'])
 test('NativeNestedRetainedMissing', normal, compile_fail, ['-Werror=incomplete-patterns'])
 test('NativeNestedRetainedLinearFail', normal, compile_fail, [''])
 test('NativeLinearForEachDiscard', extra_files(['../should_run/NativeLinearForEachAndExtendedLetProvider.hs']), multimod_compile_fail, ['NativeLinearForEachDiscard', '-v0'])
