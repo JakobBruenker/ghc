@@ -134,3 +134,6 @@ test('NativeSourceTypeApp',
 test('NativeTotalityWarnings', normal, compile, ['-Wtotality'])
 test('NativeTypeRhsLocalBinds', normal, compile, [''])
 test('NativeSourceFamilyConParam', normal, compile, ['-dcore-lint'])
+test('NativeRuleFreeIdentity',
+     [extra_files(['NativeRuleFreeIdentityProv.hs'])],
+     multimod_compile, ['NativeRuleFreeIdentity', '-v0 -O1'])

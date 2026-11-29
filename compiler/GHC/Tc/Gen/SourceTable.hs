@@ -543,6 +543,23 @@ fusion rules (Gill, Launchbury, and Peyton Jones, FPCA 1993) preserve lazy list
 equations under `seq` when the fold, step, and left-producer adapter satisfy the
 head-normal-form hypotheses of Johann and Voigtländer (Fundam. Inform. 2006,
 Theorem 8.2) and carry no extra call-by-value marks or user rules on helpers.
+
+Note [Rule-free final-Core identities]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An owner with type forall a. a -> a, such as Prelude id, keeps a
+FinalCoreSourceTable only when its final Core is \x -> x
+(verifyFinalCoreMapper). This Core calls no other function. So only a
+rule for the owner itself can change a call of the owner. Accept the
+owner when it has no active rule, as for a composition table.
+finalCoreRuleConflict already rejects a rule in the current module and a
+rule head that a loaded interface records without its rule
+(unloadedSourceRuleHeads). GHC loads the orphan modules of the import
+closure before type checking, so their rules are in the visible RuleEnv.
+
+Without this case, a rule-free identity failed at -O1 and passed at -O0.
+Do not accept other rule-free final-Core owners in this way. Their final
+Core can call helpers such as build, and a rule for a helper can change
+their calls.
 -}
 
 exactRuleVars :: [Var] -> [Var] -> Bool
@@ -550,11 +567,15 @@ exactRuleVars binders vars =
     lengthIs binders (length vars) && sizeUniqSet (mkUniqSet vars) == length vars &&
     mkUniqSet binders == mkUniqSet vars
 
+-- | Check that no visible rule can change a call of a final-Core owner.
+-- See Note [Rule-free final-Core identities].
 checkedMapperRules :: RuleEnv -> Id -> Bool
 checkedMapperRules env owner = case activeMapperRules env owner of
     [rule] | Just table <- sourceTableId_maybe owner, isTwoListCaseTable table ->
       isJust (checkedImportedSpecConstr env owner table rule)
-    rules | Just table <- sourceTableId_maybe owner, isFinalCoreCaseTable table || isCompositionSourceTable table ->
+    rules | Just table <- sourceTableId_maybe owner
+          , isFinalCoreCaseTable table || isCompositionSourceTable table
+            || isIdentitySourceType (varType owner) ->
       null rules
     [] -> False
     rules -> all (\r -> identityTraversal r || consTraversal r || composeTraversals r) rules

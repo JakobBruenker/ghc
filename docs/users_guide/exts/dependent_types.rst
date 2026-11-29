@@ -446,6 +446,13 @@ exported constraint such as ``(Data.Char.toUpper c ~ uc, KnownChar uc)`` also
 reduces on concrete character arguments in downstream ``Haskell2010`` modules.
 Safe Haskell rejects closed bytecode execution during type checking.
 
+When rewrite rules are enabled (:ghc-flag:`-fenable-rewrite-rules`, implied by
+``-O``), a rule can change the result of a call. GHC then uses the checked
+equation of an imported function only when it can check the active rules for
+that function. Otherwise it reports ``GHC-83605``. A function of type
+``forall a. a -> a`` with no rules, such as ``Prelude.id``, gives the same
+result at every optimisation level.
+
 Type-level ``let``, ``case``, lambdas, and the ``data`` herald
 --------------------------------------------------------------
 
