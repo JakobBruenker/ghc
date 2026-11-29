@@ -382,3 +382,4 @@ test('NativeLargeElimPartialExport', extra_files(['NativeLargeElimPartialExportP
 test('NativeRetainedFieldPatternWrappers', normal, compile_and_run, [''])
 test('NativeLargeElimOwnTypeField', normal, compile_and_run, [''])
 test('NativeTypeRepFamilyArgument', normal, compile_and_run, [''])
+test('NativeUnannotatedForeachUnderForall', normal, compile_and_run, [''])

@@ -1180,7 +1180,11 @@ tcCheckRetainedType allow_function witness_skol = go
                    ; domain_meta <- newFlexiTyVarTy liftedTypeKind
                    ; let temp_index = mark_id (mkLocalId name bndr_mult domain_meta)
                          mode' = mode { mode_indices = extendNameEnv (mode_indices mode) name temp_index }
-                   ; raw_body_ty <- tcExtendTermScopeBinders [temp_index] (check_bndrs mode' rest)
+                     -- Solve the body's kind equalities first. A use of the binder under
+                     -- a nested forall gives an equality that cannot unify on the fly.
+                     -- See Note [Unannotated foreach binders under a forall].
+                   ; raw_body_ty <- solveEqualities "unannotated foreach binder" $
+                                    tcExtendTermScopeBinders [temp_index] (check_bndrs mode' rest)
                    ; domain_ty0 <- liftZonkM (zonkTcType domain_meta)
                    ; domain_ty1 <- default_unannotated_domain domain_ty0
                    ; domain_ty <- if valid_domain domain_ty1
@@ -1233,6 +1237,23 @@ tcCheckRetainedType allow_function witness_skol = go
       | isNativeClassDictionaryId dict, dict `elemVarSet` tyCoVarsOfType body
       = DepDictTy dict body
       | otherwise = tcMkPhiTy [varType dict] body
+
+{- Note [Unannotated foreach binders under a forall]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An unannotated binder takes its domain from its uses in the body, as in
+Eisenberg's thesis (§3.1.1.5):
+
+  lengthRel :: foreach n. forall a. Vec a n -> Nat
+
+GHC gives n a fresh domain metavariable and checks the body. The use of n
+in Vec a n is under forall a, at a deeper level. There the metavariable is
+not touchable, so the kind equality is deferred. If GHC read the domain
+right after the body, it would default it to Type and report a kind error.
+So solve the body's kind equalities first. The deferred equality has no
+Given in its way, so the solver floats it out and fills the domain with Nat.
+The order forall a. foreach n. needs no such step, because there the use is
+at the level of the metavariable.
+-}
 
 {- Note [Local runtime indices in signatures]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
