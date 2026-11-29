@@ -378,9 +378,11 @@ Each equation right-hand side writes its result type with the ``type`` herald.
 GHC synthesizes a promoted closed type family for type-level calls such as
 ``valPred v``. Multi-argument functions (``Val -> Val -> Type``), polymorphic
 list eliminations (``forall a. [a] -> Type``), and functions mutually recursive
-with datatypes follow the same rule. A definition without patterns whose
-right-hand side is a function or a type constructor applied to zero or more
-arguments is eta-expanded. For example, ``g :: Val -> Type`` with
+with datatypes follow the same rule. The equations can end with a catch-all
+row, such as ``g _ = Bool``. The first matching equation applies, so a call on
+a rigid argument stays unreduced until an earlier equation cannot match. A
+definition without patterns whose right-hand side is a function or a type
+constructor applied to zero or more arguments is eta-expanded. For example, ``g :: Val -> Type`` with
 ``g = valPred`` behaves like ``g v = valPred v``, and ``f :: Nat -> Type``
 with ``f = Fin`` behaves like ``f n = Fin n``.
 

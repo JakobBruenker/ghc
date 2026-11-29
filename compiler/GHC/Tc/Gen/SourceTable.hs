@@ -4034,6 +4034,29 @@ data EmbRhs
 data EmbClause = EmbClause SrcSpan EmbPat [Maybe Id] EmbRhs
 data EmbSpec = EmbSpec Id Int Int [TyVar] [TcEvBinds] [EmbClause] [Type] [Id]
 
+{- Note [Catch-all rows of large eliminations]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A large elimination can end with a catch-all row:
+
+  g :: T -> Type
+  g MkT = Int
+  g _   = Bool
+
+'readEmbSpec' accepts a variable or a wildcard in the matched column of any
+row. 'checkExhaustiveEmbMatrix' requires that the rows cover every
+constructor, and it lets rows overlap. The closed family keeps the rows in
+source order. A branch of a closed family fires only when the target is
+apart from each earlier branch that is incompatible with it (see
+Note [Branched axioms] in "GHC.Core.Coercion.Axiom"). This is the first-match
+rule of the source equations. So T:g Hidden reduces to Bool, and T:g x stays
+stuck for a rigid x, as the call g x does.
+
+A large elimination has no runtime value, so no runtime code must agree with
+its family. A recursive call in a catch-all row is not structural, and
+'rewriteEmb' refuses it. Under -XStrict the rows must still match
+constructors.
+-}
+
 readEmbSpec :: HsBind GhcTc -> Maybe EmbSpec
 readEmbSpec binding = do
     (fun, mono, body_tvs, evidence, raw_matches) <- sourceMatches binding
@@ -4140,15 +4163,11 @@ readEmbSpec binding = do
     patBinders (EmbPatVar mb_v)     = [mb_v]
     patBinders (EmbPatCon _ _ subs) = concatMap patBinders subs
 
-    isConEmbPat EmbPatCon{} = True
-    isConEmbPat _           = False
-
     readClause mono fun body_tvs arity col_idx
                (L loc (Match { m_pats = L _ pats, m_grhss = GRHSs _ (L _ (GRHS _ [] (L _ rhs)) :| []) (L _ (EmptyLocalBinds _)) }))
       | length pats == arity
       , Just (before, scrut_pat, after) <- splitCaseOperand col_idx pats = do
           (evs, c_pat) <- readEmbPat scrut_pat
-          guard (isConEmbPat c_pat)
           carried_l <- traverse plainBinder before
           carried_r <- traverse plainBinder after
           let carried = carried_l ++ carried_r
@@ -4271,14 +4290,15 @@ certifyEmbSpec strict final_exports env lookup_callee emb_callees (EmbSpec fun a
           pure (arg : args, res)
     peelNArrows _ _ = Nothing
 
-    -- Verify that a constructor/variable pattern matrix is both exhaustive and
-    -- pairwise disjoint so that closed CoAxiom branches are order-independent.
-    checkExhaustiveDisjointEmbMatrix :: [Type] -> [[EmbPat]] -> Bool
-    checkExhaustiveDisjointEmbMatrix [] rows = lengthIs rows 1
-    checkExhaustiveDisjointEmbMatrix (ft : fts) rows
+    -- Verify that a constructor/variable pattern matrix is exhaustive. Rows
+    -- can overlap, and the first matching row wins.
+    -- See Note [Catch-all rows of large eliminations].
+    checkExhaustiveEmbMatrix :: [Type] -> [[EmbPat]] -> Bool
+    checkExhaustiveEmbMatrix [] rows = not (null rows)
+    checkExhaustiveEmbMatrix (ft : fts) rows
       | null rows = isJust (emptyCaseDatatype ft)
       | all is_var_pat (map head rows) =
-          checkExhaustiveDisjointEmbMatrix fts (map tail rows)
+          checkExhaustiveEmbMatrix fts (map tail rows)
       | otherwise = isJust $ do
           guard (not strict || all is_con_pat (map head rows))
           (tc, tc_args) <- caseDatatype ft
@@ -4293,7 +4313,7 @@ certifyEmbSpec strict final_exports env lookup_callee emb_callees (EmbSpec fun a
                   [replicate (length d_fts) (EmbPatVar Nothing) ++ rest_ps]
                 spec_row [] = []
                 sub_rows = concatMap spec_row rows
-            guard (checkExhaustiveDisjointEmbMatrix (d_fts ++ fts) sub_rows)
+            guard (checkExhaustiveEmbMatrix (d_fts ++ fts) sub_rows)
       where
         is_var_pat EmbPatVar{} = True; is_var_pat _ = False
         is_con_pat EmbPatCon{} = True; is_con_pat _ = False
@@ -4335,7 +4355,7 @@ certifyEmbSpec strict final_exports env lookup_callee emb_callees (EmbSpec fun a
             pure (mkTyConApp tc iargs, iargs)
       let has_nested = any (\(EmbClause _ p _ _) -> case p of { EmbPatCon _ _ subs -> any (\case EmbPatCon{} -> True; _ -> False) subs; _ -> False }) clauses
       guard (not strict || not has_nested)
-      guard (checkExhaustiveDisjointEmbMatrix [inst_dom] [[p] | EmbClause _ p _ _ <- clauses])
+      guard (checkExhaustiveEmbMatrix [inst_dom] [[p] | EmbClause _ p _ _ <- clauses])
       pure (tv_flags, inst_args, inst_dom, map inst_body carried, res_kind, resolved)
 
     buildEmbClause placeholder_fam res_kind body_tvs _ _ dom carried_tys owner_name resolved_callees
