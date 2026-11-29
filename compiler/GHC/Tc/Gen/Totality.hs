@@ -26,6 +26,7 @@ import GHC.Core.FVs (exprSomeFreeVarsList)
 import GHC.Core.Multiplicity (scaledThing)
 import GHC.Core.Predicate (Pred (..), classifyPredType, isEqualityClass)
 import GHC.Core.Reduction (reductionReducedType)
+import GHC.Core.Rules.Trust (bootRuleUnit)
 import GHC.Core.SimpleOpt (simpleOptExpr)
 import GHC.Core.Dependent (hasExistentialExpr, hasNativeDependentExpr)
 import GHC.Core.TyCo.Compare (eqTypes)
@@ -64,7 +65,7 @@ import GHC.Driver.DynFlags
   , wopt
   , wopt_set
   )
-import GHC.Driver.Env (HscEnv (..), hscEPS, hscUpdateFlags, hsc_unit_env)
+import GHC.Driver.Env (HscEnv (..), hscEPS, hscUpdateFlags, hsc_unit_env, hsc_units)
 import GHC.Hs
 import GHC.HsToCore.Binds (dsTopLHsBinds)
 import GHC.HsToCore.Errors.Types (DsMessage (..))
@@ -72,6 +73,7 @@ import GHC.HsToCore.Monad (initDs)
 import GHC.HsToCore.Pmc.Ppr (pprUncovered)
 import GHC.HsToCore.Pmc.Utils (isMatchContextPmChecked)
 import GHC.HsToCore.Types (DsGblEnv (..))
+import GHC.Tc.Gen.SourceTable (sourceRuleOwners)
 import GHC.Tc.Gen.SizeChange
   ( SctVerdict (..), SizeArg (..), SizePat (..), callGraph, extendedSct, sizeChange )
 import GHC.Tc.Types (TcGblEnv (..))
@@ -124,7 +126,7 @@ import GHC.Types.Var.Set
   , mkVarSet
   )
 import GHC.Unit.External (ExternalPackageState (..))
-import GHC.Unit.Module (Module)
+import GHC.Unit.Module (Module, moduleUnitId)
 import GHC.Utils.Error (mkMsgEnvelope)
 import GHC.Utils.Logger (DumpFormat (FormatText), logHasDumpFlag, putDumpFileMaybe')
 import GHC.Utils.Misc (equalLength)
@@ -321,6 +323,8 @@ data TotalityReason
   | ForeignCall !Name
   | UnsafePrimOp !Name
   | UnsafeId !Name
+  | RuleHead
+    -- ^ A rewrite rule of the module can replace the calls of the binding
   | UncheckedLargeElim
   | UnsupportedBinding
 
@@ -345,6 +349,7 @@ reasonRank r = case r of
   ForeignCall {}         -> 9
   UnsafePrimOp {}        -> 9
   UnsafeId {}            -> 9
+  RuleHead               -> 6
   UncheckedLargeElim     -> 10
   UnsupportedBinding     -> 10
 
@@ -377,6 +382,7 @@ instance Outputable TotalityReason where
     UnsafePrimOp n        -> text "uses the primitive operation" <+> quotes (ppr n)
                                <+> text "which can fail"
     UnsafeId n            -> text "uses" <+> quotes (ppr n)
+    RuleHead              -> text "a rewrite rule can replace its calls"
     UncheckedLargeElim    -> text "type-valued functions are not checked yet"
     UnsupportedBinding    -> text "the binding could not be desugared"
     where
@@ -458,6 +464,7 @@ checkModuleTotality hsc_env tcg_env = do
               , cc_fam_envs  = fam_envs
               , cc_non_pos   = nonPositiveTyCon fam_envs this_mod
                                  (mkNameSet (map tyConName local_non_pos)) universe
+              , cc_rule_heads = untrustedRuleHeads hsc_env tcg_env
               }
             nodes    = [ DigraphNode e (tbName tb) (bindingCallees top_set bc)
                        | e@(tb, bc) <- entries ]
@@ -688,7 +695,34 @@ data ClassifyCtx = ClassifyCtx
   { cc_this_mod :: !Module
   , cc_fam_envs :: !FamInstEnvs
   , cc_non_pos  :: !(TyCon -> Bool)
+  , cc_rule_heads :: !NameSet
+    -- ^ The heads of the rewrite rules of the module that GHC does not trust
   }
+
+-- | The functions of the module that a rewrite rule can replace, unless GHC
+-- trusts the rules of this unit. See Note [Totality and rewrite rules].
+untrustedRuleHeads :: HscEnv -> TcGblEnv -> NameSet
+-- TODO: See Note [Totality and rewrite rules]. The rules of other modules on
+-- imported functions are not checked yet.
+untrustedRuleHeads hsc_env tcg_env
+  | bootRuleUnit (hsc_units hsc_env) (moduleUnitId (tcg_mod tcg_env)) = emptyNameSet
+  | otherwise = sourceRuleOwners (tcg_rules tcg_env)
+
+{- Note [Totality and rewrite rules]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A rewrite rule replaces a call of its head by its right-hand side when GHC
+optimises. Nothing checks that the two sides are equal, so a rule can make
+a total binding loop or fail:
+    {-# RULES "loop" forall n. g n = f (Succ n) #-}
+makes `f (Succ n) = g n` loop. So the head of a rule of the module is not
+total, and neither are its callers. The verdict does not depend on
+-fenable-rewrite-rules, because an importing module can optimise the calls.
+
+The check trusts the rules that GHC trusts for closed calls: rules that
+are never active, and the rules of the GHC boot libraries (see
+Note [Rewrite rules and closed calls] in GHC.Tc.Gen.ClosedEval). The rules
+of other modules on imported functions are not checked yet.
+-}
 
 -- | Classify one SCC of top-level bindings (a unit), after the units it
 -- depends on. See Note [Totality of desugared Core].
@@ -812,6 +846,7 @@ analyseUnit ctx status_env members =
               }
           , nd_extra = [ r | (tb, bc') <- members, tbName tb == idName b, Just r <- [bc_coverage bc'] ]
                        ++ [ UncheckedLargeElim | isLargeElim (idType b) ]
+                       ++ [ RuleHead | idName b `elemNameSet` cc_rule_heads ctx ]
                        ++ mapMaybe (castReason ctx) rhs_cos
           }
       | (b, rhs, bc) <- top_pairs

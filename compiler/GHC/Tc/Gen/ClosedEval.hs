@@ -63,6 +63,7 @@ import GHC.Core.Make
   , mkListExpr, mkNaturalExpr )
 import GHC.Core.Predicate (getClassPredTys_maybe)
 import GHC.Core.Rules (getRules)
+import GHC.Core.Rules.Trust (bootRuleUnit, trustedClosedRule)
 import GHC.Core.TyCo.Rep as TyCoRep
 import GHC.Core.TyCon
 import GHC.Core.Type as Type
@@ -86,12 +87,10 @@ import GHC.Unit.Module (Module, isInteractiveModule, moduleUnit)
 import GHC.Unit.Module.Deps (dep_trusted_pkgs, imp_mods)
 import GHC.Unit.Module.Imported (imv_is_safe, importedByUser)
 import GHC.Unit.Module.ModIface (ModIface, mi_deps, mi_hsc_src, mi_trust, mi_trust_pkg)
-import GHC.Unit.Info (unitPackageNameString)
-import GHC.Unit.State (UnitState, isUnitIdTrusted, isUnitTrusted, lookupUnitId)
-import GHC.Unit.Types (UnitId, ghcInternalUnitId, moduleUnitId)
+import GHC.Unit.State (isUnitIdTrusted, isUnitTrusted)
+import GHC.Unit.Types (moduleUnitId)
 
 import GHC.Types.Error (errorsOrFatalWarningsFound, emptyMessages)
-import GHC.Types.InlinePragma (isNeverActive)
 import GHC.Types.Id
 import GHC.Types.Name
 import GHC.Types.Name.Env
@@ -961,8 +960,8 @@ GHC trusts these rules:
   * rules that are never active;
   * rules from the GHC boot libraries, that is the libraries that Hadrian
     builds in Stage 1 (stagedPackages in hadrian/src/Settings/Default.hs),
-    for example base, containers and text. Keep bootRulePackages in step
-    with that list.
+    for example base, containers and text. Keep bootRulePackages in
+    GHC.Core.Rules.Trust in step with that list.
 A rule head from an interface without its rules is not trusted.
 
 The rules of the current module are not known when GHC checks a type
@@ -1058,33 +1057,6 @@ closedCallReach local_defs call = go emptyVarSet (free call)
       | Just (_, rhs) <- lookupNameEnv local_defs (idName v) = free rhs
       | Just template <- Core.maybeUnfoldingTemplate (realIdUnfolding v) = free template
       | otherwise = []
-
--- | A rule that cannot make a closed call disagree with its run-time value.
--- See Note [Rewrite rules and closed calls].
-trustedClosedRule :: UnitState -> Core.CoreRule -> Bool
-trustedClosedRule _ Core.BuiltinRule{} = True
-trustedClosedRule units rule =
-  Core.isAutoRule rule || isNeverActive (Core.ruleActivation rule) ||
-  bootRuleUnit units (moduleUnitId (Core.ru_origin rule))
-
--- | Whether a unit is one of the GHC boot libraries.
--- See Note [Rewrite rules and closed calls].
-bootRuleUnit :: UnitState -> UnitId -> Bool
-bootRuleUnit units uid = uid == ghcInternalUnitId ||
-  maybe False ((`elem` bootRulePackages) . unitPackageNameString) (lookupUnitId units uid)
-
--- | The GHC boot libraries, whose rewrite rules a closed call trusts.
--- See Note [Rewrite rules and closed calls].
-bootRulePackages :: [String]
-bootRulePackages =
-  [ "array", "base", "binary", "bytestring", "Cabal", "Cabal-syntax", "containers"
-  , "deepseq", "directory", "exceptions", "file-io", "filepath", "ghc", "ghc-bignum"
-  , "ghc-boot", "ghc-boot-th", "ghc-compact", "ghc-experimental", "ghc-heap"
-  , "ghc-internal", "ghc-platform", "ghc-prim", "ghc-toolchain", "ghci"
-  , "haddock-api", "haddock-library", "haskeline", "hpc", "integer-gmp", "mtl"
-  , "os-string", "parsec", "pretty", "process", "semaphore-compat", "stm"
-  , "template-haskell", "template-haskell-lift", "template-haskell-quasiquoter"
-  , "terminfo", "text", "time", "transformers", "unix", "Win32", "xhtml" ]
 
 -- | Build the renderer before any nested operand executes.
 closedCallRenderer :: Name -> ClosedCodec -> TcM (Core.CoreExpr -> Core.CoreExpr)

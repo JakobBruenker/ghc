@@ -418,6 +418,7 @@ Library
         GHC.Core.Reduction
         GHC.Core.Rules
         GHC.Core.Rules.Config
+        GHC.Core.Rules.Trust
         GHC.Core.Seq
         GHC.Core.SimpleOpt
         GHC.Core.Stats

@@ -1004,8 +1004,12 @@ the warning group :ghc-flag:`-Wtotality`, or the dump flag
       ``calls ‘g’, which is not total``, and the source position of the
       call when there is one.
 
-    Instances, imported functions and type-valued functions are not checked
-    yet, so a binding that uses them is ``unknown``. The check does not
+    A function that is the head of a ``RULES`` pragma of the module is
+    ``unknown``, because GHC does not check that a rule keeps the value of
+    a call. GHC trusts the rules that are never active and the rules of its
+    boot libraries. Instances, imported functions and type-valued
+    functions are not checked yet, so a binding that uses them is
+    ``unknown``. The check does not
     check productivity: ``ones = 1 : ones`` is ``unknown``.
 
 Standard GHC plugins (:ghc-flag:`-fplugin=⟨module⟩`) work with
