@@ -715,6 +715,8 @@ tcRetainedAmbientIndices invalid_reason hs_ty
           <- (cast thing :: Maybe (LHsType GhcRn))
       , isVarName name || isTyVarName name
       , not (isExternalName name) = [(locA loc, name)]
+      | Just (L _ (HsForAllTy _ tele _)) <- (cast thing :: Maybe (LHsType GhcRn))
+      = drop_bound (mkNameSet (hsForAllTelescopeNames tele)) thing
       | Just (L _ (HsForEachTy _ bndrs _)) <- (cast thing :: Maybe (LHsType GhcRn))
       = drop_bound (mkNameSet (mapMaybe hsLTyVarName bndrs)) thing
       | Just (L _ (XHsType (HsTypeExistsRn _ bndr _))) <- (cast thing :: Maybe (LHsType GhcRn))
