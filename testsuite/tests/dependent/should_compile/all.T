@@ -213,3 +213,6 @@ test('NativeNonRecIndexed',
      [extra_files(['NativeNonRecIndexedProv.hs'])],
      multimod_compile, ['NativeNonRecIndexed', '-v0 -dcore-lint'])
 test('NativeIndexedAccumulator', normal, compile, ['-dcore-lint'])
+test('NativeIndexedCallbackAccum',
+     [extra_files(['NativeIndexedCallbackAccumProv.hs'])],
+     multimod_compile, ['NativeIndexedCallbackAccum', '-v0 -dcore-lint'])
