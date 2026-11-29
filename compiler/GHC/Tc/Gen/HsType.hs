@@ -1306,8 +1306,8 @@ tcCheckRetainedConType validate_domain allow_result tc_field_mult
            ; let independent = not (anyFreeVarsOfType isId mult_ty)
            ; (binders, body_ty) <- go (allow && independent) mode res
            ; return (Nothing : binders, tcMkVisFunTy unmatchableDataConTy mult_ty arg_ty body_ty) }
-    go _ _ (L loc HsForAllTy{}) = unsupported loc
-    go _ _ (L loc HsQualTy{})   = unsupported loc
+    go _ _ (L loc HsForAllTy{}) = quantifier_after_field loc
+    go _ _ (L loc HsQualTy{})   = quantifier_after_field loc
     go allow mode body@(L loc _)
       = setSrcSpanA loc $
         do { res_ty <- tc_check_lhs_type mode body liftedTypeKind
@@ -1388,6 +1388,8 @@ tcCheckRetainedConType validate_domain allow_result tc_field_mult
 
     unsupported loc = setSrcSpanA loc $
       failWithTc $ TcRnRetainedQuantificationError RetainedPackageDeclaration
+    quantifier_after_field loc = setSrcSpanA loc $
+      failWithTc $ TcRnRetainedQuantificationError RetainedConQuantifierAfterField
 
 -- | Check the domain of a retained binder before bringing it into scope.
 -- Constructor kind inference skips the domain predicate until the datatype

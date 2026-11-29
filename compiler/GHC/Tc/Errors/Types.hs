@@ -5412,6 +5412,7 @@ data RetainedQuantificationError
   | RetainedBinderNeedsType
   | RetainedInvisibleField
   | RetainedInvisibleArgument Id
+  | RetainedConQuantifierAfterField
   | RetainedForEachImplicitVariable RdrName
     -- ^ See Note [Implicit quantification under an outermost foreach]
     -- in GHC.Hs.Utils.

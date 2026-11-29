@@ -3776,6 +3776,10 @@ pprRetainedQuantificationError reason = case reason of
          , text "Supply an argument with" <+> quotes (text "@...")
            <+> text "or use a later value argument whose type determines a runtime value of type"
            <+> ppr (varType binder) <> dot ]
+  RetainedConQuantifierAfterField ->
+    vcat [ text "In a constructor with a" <+> quotes (text "foreach") <+> text "field,"
+           <+> text "a" <+> quotes (text "forall") <+> text "or a context after a field is not supported yet."
+         , text "Put the" <+> quotes (text "forall") <+> text "binders and the context before the first field." ]
   RetainedForEachImplicitVariable tv ->
     vcat [ text "Not in scope: type variable" <+> quotes (ppr tv) <> dot
          , text "A signature that starts with an invisible" <+> quotes (text "foreach")
