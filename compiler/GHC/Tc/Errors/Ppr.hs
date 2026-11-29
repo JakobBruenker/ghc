@@ -965,7 +965,7 @@ instance Diagnostic TcRnMessage where
            , text "Match a constructor-valued argument with one clause per constructor, using variables or wildcards for its fields."
            , text "Build the result from constructors, bound variables, or fully applied functions with checked equations."
            , text "In a recursive call, pass a field of the matched argument directly."
-           , text "Bind any other arguments with variables and pass them unchanged in recursive calls." ]
+           , text "Bind any other arguments with variables. A recursive call can pass new values for them." ]
     TcRnNoSourceCallback callback
       -> mkSimpleDecorated $ vcat
            [ text "The imported interface supplies no checked equations for the callback" <+>
