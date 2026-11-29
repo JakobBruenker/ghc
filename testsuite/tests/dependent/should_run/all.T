@@ -380,3 +380,4 @@ test('NativeClosedCallPartialTable',
 test('NativeLargeElimPartialExport', extra_files(['NativeLargeElimPartialExportProv.hs']),
      multimod_compile_and_run, ['NativeLargeElimPartialExport', ''])
 test('NativeRetainedFieldPatternWrappers', normal, compile_and_run, [''])
+test('NativeLargeElimOwnTypeField', normal, compile_and_run, [''])

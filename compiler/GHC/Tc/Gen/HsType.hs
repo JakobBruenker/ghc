@@ -5676,7 +5676,10 @@ closedConstructorAliasRhs arg
   | L _ (HsTyVar _ NotPromoted (L _ (WithUserRdr _ name))) <- ignoreParens arg
   , isExternalName name, isTyConName name = do
       env <- getGblEnv
-      if nameIsLocalOrFrom (tcg_semantic_mod env) name
+      -- See Note [Type constructors of the declaration group in progress].
+      in_group <- isJust <$> tcLookupLcl_maybe name
+      if in_group then return Nothing
+      else if nameIsLocalOrFrom (tcg_semantic_mod env) name
         then return $ case lookupTypeEnv (tcg_type_env env) name of
           Just (ATyCon tc) | tyConArity tc == 0 -> synTyConRhs_maybe tc
           _ -> Nothing
@@ -5686,6 +5689,26 @@ closedConstructorAliasRhs arg
             ATyCon tc | tyConArity tc == 0 -> synTyConRhs_maybe tc
             _ -> Nothing
   | otherwise = return Nothing
+
+{- Note [Type constructors of the declaration group in progress]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In
+
+  fT :: Type -> Type
+  fT a = type a
+  data D = Nop (fT D) | Done
+
+GHC checks the field type fT D while it builds D. tcTyClDecls ties a knot:
+the global type environment maps D to the final TyCon, which exists only
+after all the declarations of the group are checked. The local environment
+maps D to its TcTyCon. Forcing the global TyCon in the knot blocks forever.
+
+A closed call operand D is a candidate alias only if it is a type synonym
+with a closed value. A TyCon of the group in progress has no checked
+right-hand side yet, so it is not such an alias. Look in the local
+environment first, and do not read the global TyCon of such a name. The
+call stays an ordinary family application, and fT D reduces to D as usual.
+-}
 
 closedCallLiteralKind :: LHsType GhcRn -> Maybe Kind
 closedCallLiteralKind arg
