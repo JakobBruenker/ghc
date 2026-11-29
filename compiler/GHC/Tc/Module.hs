@@ -3208,6 +3208,25 @@ the early worker without this instance environment. It accepts only
 checked matches and constructor equations without dictionary evidence.
 -}
 
+{- Note [Source tables under GHCi module scope]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHCi can put the full top-level scope of a loaded module M in scope with
+`*M`. The GREs of M's own top-level names then have no import spec. Their
+TyCons are not in the type environment of the prompt command. They are in
+the home package table.
+
+An empty import spec on a name of a different module therefore marks a
+checked top-level name of M. M is a loaded source module, not a boot file.
+So an early source-table candidate can use the name, as it can use an
+import. A name of the current module without an import spec stays
+rejected, because its TyCon is not checked yet.
+
+A name of an earlier prompt command also has no import spec. It stays
+rejected too, because nameIsLocalOrFrom treats every interactive module as
+local. runTcInteractive puts the TyCons of earlier commands in the type
+environment, so the ATyCon case above handles them.
+-}
+
 -- | Check that an external 'TyCon' referenced by an early source-table
 -- candidate is family-free and non-boot, or an already-installed source table.
 -- See Note [Ordering local source tables] in GHC.Rename.Module.
@@ -3223,7 +3242,10 @@ sourceTableExternalTyConOk env name
     || (isTypeSynonymTyCon tc && isFamFreeTyCon tc)
     || isJust (sourceTableTermOcc (nameOccName name))
   | Just gre <- lookupGRE_Name (tcg_rdr_env env) name
-  = any ((== NotBoot) . is_isboot . is_decl) (gre_imp gre)
+  = if isEmptyBag (gre_imp gre)
+      -- See Note [Source tables under GHCi module scope].
+      then not (nameIsLocalOrFrom (tcg_semantic_mod env) name)
+      else any ((== NotBoot) . is_isboot . is_decl) (gre_imp gre)
   | otherwise = True
 
 {- Note [Scheduling local open definitions]
