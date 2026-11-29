@@ -37,6 +37,7 @@ import GHC.HsToCore.Pmc.Utils (tracePm, traceWhenFailPm, mkPmId)
 import GHC.HsToCore.Types (DsGblEnv(..))
 
 import GHC.Driver.DynFlags
+import qualified GHC.LanguageExtensions as LangExt
 import GHC.Driver.Config
 import GHC.Utils.Outputable
 import GHC.Utils.Misc
@@ -83,8 +84,8 @@ import GHC.Core.TyCo.Rep
 import GHC.Core.TyCo.Subst (elemSubst)
 import GHC.Core.Type
 import GHC.Tc.Solver   (tcNormalise, tcCheckGivens, tcCheckWanteds)
-import GHC.Tc.Solver.InertSet (InertSet(inert_cans), InertCans(inert_irreds))
-import GHC.Tc.Types.Constraint (irredCtPred)
+import GHC.Tc.Solver.InertSet (InertSet(inert_cans), InertCans(..), foldIrreds, foldTyEqs, foldFunEqs)
+import GHC.Tc.Types.Constraint (irredCtPred, eqCtEvidence, ctEvPred)
 import GHC.Core.Unify    (tcMatchTy)
 import GHC.Core.Coercion
 import GHC.Core.Reduction
@@ -97,6 +98,7 @@ import Control.Monad (foldM, forM, guard, mzero, when, filterM)
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Trans.State.Strict
 import Data.Coerce
+import Data.Functor.Const (Const(..))
 import Data.Foldable (foldlM, toList)
 import Data.Monoid   (Any(..))
 import Data.List     (sortBy, find)
@@ -660,7 +662,8 @@ partitionPhiCts = partitionWith to_either . toList
 -- | Adds new type-level constraints by calling out to the type-checker via
 -- 'tyOracle'.
 addTyCts :: Nabla -> Bag PredType -> MaybeT DsM Nabla
-addTyCts nabla@MkNabla{ nabla_ty_st = ty_st } new_ty_cs = do
+addTyCts nabla0 new_ty_cs0 = do
+  (nabla@MkNabla{ nabla_ty_st = ty_st }, new_ty_cs) <- lift (prepareRetainedTyCts nabla0 new_ty_cs0)
   ty_st' <- MaybeT (tyOracle ty_st new_ty_cs)
   pure nabla{ nabla_ty_st = ty_st' }
 
@@ -859,7 +862,7 @@ addConCt nabla@MkNabla{ nabla_tm_st = ts@TmSt{ ts_facts=env } } x alt tvs args =
             IsBot    -> addBotCt (nabla_with MaybeBot) y
             IsNotBot -> addNotBotCt (nabla_with MaybeBot) y
         _ -> assert (isPmAltConMatchStrict alt )
-             pure (nabla_with IsNotBot) -- strict match ==> not ⊥
+             addRetainedConFact (nabla_with IsNotBot) x alt -- strict match ==> not ⊥
 
 -- | Test the constructor head against the nominal Givens for this witness.
 -- See Note [Coverage of retained constructor results].
@@ -995,6 +998,119 @@ retainedGivenEquiv inert = do
         | Just (_, _, args) <- split_promoted_con other ->
             concatMap (\(a, f_strict) -> term_vars_under uf (path_strict || f_strict) a) args
         | otherwise -> []
+
+-----------------------------
+-- ** Retained constructor values
+
+{- Note [Retained constructor values in the type oracle]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A retained Id n can occur in types as TermVarTy n. When the term oracle
+knows n ~ K ys, the type TermVarTy n is equal to 'K ys in that branch. The
+type checker gives the same fact to a written pattern as the proof
+TermVarTy n ~# 'K ys. The type oracle keeps such a proof as an irreducible
+Given. It does not rewrite other types with it, so a type family such as
+add (TermVarTy n) 'Zero does not reduce.
+
+Thus the oracle uses the constructor facts of retained Ids directly:
+
+  * addTyCts replaces TermVarTy n by 'K ys in each new type fact, when the
+    term oracle knows n ~ K ys. It repeats this for the fields ys.
+  * When the term oracle learns n ~ K ys, addRetainedConFact adds the Givens
+    that mention n again, with the same replacement. It also marks the
+    variables whose types mention n. The inhabitation test then tests them
+    again.
+  * addTyCts marks the retained Ids in each new type fact. A new Given can
+    remove a possible constructor of such an Id.
+
+The facts can be written patterns or constructors that the inhabitation
+test tries. An example is a speculative 'Succ for n in
+
+  f :: foreach (m n :: Nat) -> m :~: n -> Int
+  f Zero Zero Refl = 0
+  f (Succ _) (Succ _) Refl = 1
+
+Under m ~ Zero and n ~ Succ y, the type of the third argument becomes
+'Zero :~: 'Succ y, which has no constructors.
+
+The replacement is sound: the new Givens hold in the branch that has the
+constructor fact. A newtype constructor does not give a fact, because a
+newtype pattern does not evaluate its scrutinee. All of this applies only
+with DependentTypes, and only to types that mention a retained Id. Stock
+types never mention one.
+See Note [Retained equalities in uncovered patterns] and
+Note [Refuting absurd foreach branches via GADT indices] in GHC.Tc.Gen.Match.
+-}
+
+-- | Substitute the known constructor values of retained Ids into new type
+-- facts, and mark the retained Ids in them for testing.
+-- See Note [Retained constructor values in the type oracle].
+prepareRetainedTyCts :: Nabla -> Bag PredType -> DsM (Nabla, Bag PredType)
+prepareRetainedTyCts nabla cts = do
+  dependent <- xopt LangExt.DependentTypes <$> getDynFlags
+  if not dependent || not (any (anyFreeVarsOfType isRetainedId) cts)
+    then pure (nabla, cts)
+    else do
+      let cts' = filterBag (not . trivial_eq) (mapBag (substRetainedValues nabla) cts)
+          ids  = [v | ct <- bagToList cts', v <- dVarSetElems (tyCoVarsOfTypeDSet ct), isRetainedId v]
+      pure (foldr markDirty nabla ids, cts')
+  where
+    trivial_eq ct
+      | Just (_, t1, t2) <- getEqPredTys_maybe ct = t1 `eqType` t2
+      | otherwise = False
+
+-- | Record a new constructor fact on a retained Id in the type oracle.
+-- See Note [Retained constructor values in the type oracle].
+addRetainedConFact :: Nabla -> Id -> PmAltCon -> MaybeT DsM Nabla
+addRetainedConFact nabla@MkNabla{ nabla_ty_st = TySt _ inert, nabla_tm_st = ts } x
+                   (PmAltConLike (RealDataCon dc))
+  | not (isNewDataCon dc)
+  = do { dependent <- xopt LangExt.DependentTypes <$> getDynFlags
+       ; if not dependent || not (isNativeIndexId x)
+            || isNothing (nativeIndexDataConTyArgs (idType x) dc)
+           then pure nabla else do
+       { let mentions = anyFreeVarsOfType (== x)
+             givens   = filter mentions (inertGivenPreds inert)
+             users    = [ vi_id vi | vi <- getConst (traverseUSDFM (\vi -> Const [vi]) (ts_facts ts))
+                                   , mentions (idType (vi_id vi)) ]
+             nabla'   = foldr markDirty nabla users
+       ; if null givens then pure nabla' else addTyCts nabla' (listToBag givens) } }
+addRetainedConFact nabla _ _ = pure nabla
+
+-- | Replace each retained Id that has a known constructor value by that value.
+-- See Note [Retained constructor values in the type oracle].
+substRetainedValues :: Nabla -> Type -> Type
+substRetainedValues MkNabla{ nabla_tm_st = ts } = go (16 :: Int)
+  where
+    go 0    ty = ty
+    go fuel ty = case uses ty of
+      [] -> ty
+      us -> let scope = mkInScopeSet (tyCoVarsOfType ty `unionVarSet`
+                                      unionVarSets (map (exprFreeVars . snd) us))
+                subst = foldl' (\s (v, rhs) -> CoreSubst.extendIdSubst s v rhs) (mkEmptySubst scope) us
+            in go (fuel - 1) (substTy subst ty)
+    uses ty = [ (v, rhs)
+              | v <- dVarSetElems (tyCoVarsOfTypeDSet ty)
+              , isRetainedId v
+              , PACA (PmAltConLike (RealDataCon dc)) [] fields <- vi_pos (lookupVarInfo ts v)
+              , not (isNewDataCon dc)
+              , Just args <- [nativeIndexDataConTyArgs (idType v) dc]
+              , let rhs = mkCoreConApps dc (map Type args ++ map Var fields)
+              , Just index <- [exprToNativeIndex rhs]
+              , typeKind index `eqType` idType v ]
+
+-- | A runtime Id that can occur in a type as a retained index.
+isRetainedId :: Var -> Bool
+isRetainedId v = isId v && isNativeIndexId v
+
+-- | All Givens of the type oracle.
+inertGivenPreds :: InertSet -> [PredType]
+inertGivenPreds inert
+  = foldIrreds ((:) . irredCtPred) irreds $
+    foldTyEqs ((:) . eq_pred) eqs $
+    foldFunEqs ((:) . eq_pred) funeqs []
+  where
+    IC { inert_eqs = eqs, inert_funeqs = funeqs, inert_irreds = irreds } = inert_cans inert
+    eq_pred = ctEvPred . eqCtEvidence
 
 {- Note [Coverage of retained constructor results]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2236,18 +2352,8 @@ generateInhabitingPatterns mode (x:xs) n nabla
   | let pred_ty = idType x
   , isEqClassPred pred_ty
   , anyFreeVarsOfType (\v -> isId v && isNativeIndexId v) pred_ty
-  = do { let uses = [ (v, rhs)
-                    | v <- dVarSetElems (tyCoVarsOfTypeDSet pred_ty)
-                    , isId v, isNativeIndexId v
-                    , PACA (PmAltConLike (RealDataCon dc)) [] fields <- vi_pos (lookupVarInfo (nabla_tm_st nabla) v)
-                    , not (isNewDataCon dc)
-                    , Just args <- [nativeIndexDataConTyArgs (idType v) dc]
-                    , let rhs = mkCoreConApps dc (map Type args ++ map Var fields)
-                    , Just index <- [exprToNativeIndex rhs]
-                    , typeKind index `eqType` idType v ]
-             scope = mkInScopeSet (tyCoVarsOfType pred_ty `unionVarSet` unionVarSets (map (exprFreeVars . snd) uses))
-             subst = foldl' (\s (v, rhs) -> CoreSubst.extendIdSubst s v rhs) (mkEmptySubst scope) uses
-       ; result <- runMaybeT (addTyCts nabla (unitBag (substTy subst pred_ty)))
+  = do { -- addTyCts substitutes the constructor facts of the retained Ids.
+         result <- runMaybeT (addTyCts nabla (unitBag pred_ty))
        ; maybe (pure []) (generateForScrutinee mode x xs n) result }
   | otherwise = generateForScrutinee mode x xs n nabla
 
@@ -2358,13 +2464,11 @@ generateForScrutinee mode x xs n nabla = do
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A candidate for zipWithExact may assign [] to xs and (:) to ys.
 Its final argument is evidence for sourceLength xs ~ sourceLength ys.
-Specialise this predicate with the constructor facts already chosen
-for its arguments. Ask the type oracle if the candidate is inhabited
-before counting it towards the limit on reported counterexamples.
-Use only real constructor applications at the retained variable's kind.
-A newtype pattern does not establish that the scrutinee is in WHNF.
-Leave a variable with no suitable constructor fact unchanged.
-See Note [Retained constructor matrices] in GHC.Tc.Gen.Match.
+Add this predicate to the type oracle. addTyCts specialises it with the
+constructor facts already chosen for its arguments. Ask the type oracle if
+the candidate is inhabited before counting it towards the limit on reported
+counterexamples. See Note [Retained constructor values in the type oracle]
+and Note [Retained constructor matrices] in GHC.Tc.Gen.Match.
 -}
 
 -- | If multiple residual COMPLETE sets apply, pick one as follows:

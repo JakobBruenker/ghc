@@ -251,3 +251,4 @@ test('NativeBodyExportRecomp',
                    'NativeBodyExportRecompClient.hs'])],
      makefile_test, ['NativeBodyExportRecomp'])
 test('NativeMatchabilityPolyFamily', normal, compile, ['-dcore-lint'])
+test('NativePmcRetainedGivens', normal, compile, [''])
