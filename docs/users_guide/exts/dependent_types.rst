@@ -384,6 +384,12 @@ arguments is eta-expanded. For example, ``g :: Val -> Type`` with
 ``g = valPred`` behaves like ``g v = valPred v``, and ``f :: Nat -> Type``
 with ``f = Fin`` behaves like ``f n = Fin n``.
 
+A partial call at an unmatchable arrow kind is eta-expanded. For example, with
+``idAt :: forall (b :: Nat %U -> Type). b Zero -> b Zero``, the argument of
+``idAt @(const (Fin One))`` is checked as ``\x -> const (Fin One) x``. At a
+matchable arrow kind, a partial call of a function without checked equations
+is still rejected.
+
 The parameters of a promoted function have unmatchable arrow kinds. When the
 function has checked equations, GHC also accepts a type constructor or a
 promoted data constructor at such a parameter and eta-expands it. For example,

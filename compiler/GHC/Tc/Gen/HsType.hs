@@ -3871,8 +3871,10 @@ tcTermAppInType mode rn_ty exp_kind
                                     else act
                               | otherwise = act
                         case executable of
-                          Just owner -> run_or_generic $ setSrcSpanA loc $
-                            run_closed_tree_or (Just family_call) (RunClosedFunction owner) args
+                          Just owner
+                            | isJust (missing_value_args owner args) -> family_call
+                            | otherwise -> run_or_generic $ setSrcSpanA loc $
+                                run_closed_tree_or (Just family_call) (RunClosedFunction owner) args
                           Nothing
                             | ordinary_call, isNothing staging, any (isJust . bareClosedCallback) args -> do
                                 table <- tcLookupTyCon name
@@ -3961,6 +3963,15 @@ tcTermAppInType mode rn_ty exp_kind
                       Nothing
                         | not is_local -> stage3_closed_or_uninterp is_local rdr name fun args
                         | otherwise    -> stage4_uninterp fun (unsupported name)
+              -- See Note [Eta-expanding partial calls in types].
+              | ordinary_call, not (null exp_ty_args && null args)
+              , Just n_eta <- missing_value_args fun args
+              -> eta_expand_call n_eta $
+                   if null exp_ty_args && not (null args)
+                      && (not is_local || isJust (lookupNameEnv (tcg_local_open_defs env) name)
+                          || isJust (isClassOpId_maybe fun))
+                     then stage3_closed_or_uninterp is_local rdr name fun args
+                     else stage4_uninterp fun (unsupported name)
               | null exp_ty_args, not (null args)
               , ordinary_call || ((is_local || isQual rdr) && ready_partial_call && lengthIs args 1)
               , not is_local || isJust (lookupNameEnv (tcg_local_open_defs env) name) || isJust (isClassOpId_maybe fun)
@@ -4114,6 +4125,48 @@ tcTermAppInType mode rn_ty exp_kind
     family_call = do
       mapM_ checkNominalCallback val_args_only
       tc_app_ty_generic mode rn_ty exp_kind
+
+    -- The number of value arguments that a partial call lacks.
+    missing_value_args fun args
+      | (_, _, rho) <- splitInvisPiTys (varType fun)
+      , (_, arrows, _) <- splitFunTys rho
+      , let missing = length arrows - length args
+      , missing > 0
+      = Just missing
+      | otherwise = Nothing
+
+    -- Check a partial call as a type lambda with one binder for each
+    -- missing argument. See Note [Eta-expanding partial calls in types].
+    eta_expand_call n_eta on_miss = do
+      level <- getThLevel
+      (site, _) <- classifySynthSite mode
+      expected <- case exp_kind of
+        Check k -> Just <$> liftZonkM (zonkTcType k)
+        Infer _ -> pure Nothing
+      let lambda_site = case site of
+            SynthLocalSig _ -> not (mode_under_forall mode)
+            _               -> True
+      case (level, expected) of
+        (Comp, Just k) | lambda_site, unmatchable_arrows n_eta k -> do
+          names <- replicateM n_eta (newSysName (mkTyVarOcc "eta"))
+          let binders = [ noLocA (HsTvb noAnn () (HsBndrVar noExtField (noLocA nm))
+                                        (HsBndrNoKind noExtField))
+                        | nm <- names ]
+              eta_var nm = noLocA (HsTyVar noAnn NotPromoted (noLocA (noUserRdr nm)))
+              body = foldl' (\f nm -> noLocA (HsAppTy noExtField f (eta_var nm)))
+                            (noLocA rn_ty) names
+          setXOptM LangExt.UndecidableInstances $
+            tcHsTypeLambda Nothing mode (XHsType (HsTypeLambdaQuoteRn binders body))
+              binders body exp_kind
+        _ -> on_miss
+
+    unmatchable_arrows :: Int -> Kind -> Bool
+    unmatchable_arrows 0 _ = True
+    unmatchable_arrows n k
+      | Just (FTF_T_T, ma, mult, _, res) <- splitFunTy_maybe k
+      , ma `tcEqType` unmatchableDataConTy, isManyTy mult
+      = unmatchable_arrows (n - 1) res
+      | otherwise = False
 
     partial_source_callback fun args
       | isJust (mode_complete_type_arg mode)
@@ -5571,6 +5624,38 @@ decodes the result via "GHC.Tc.Gen.ClosedEval" (see Note [Closed literal type
 evaluation] in "GHC.Tc.Gen.ClosedEval"). Empty promoted lists default their
 element kind to 'Natural' only when surrounding operands and expected kinds
 leave it unconstrained.
+-}
+
+{- Note [Eta-expanding partial calls in types]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A term function without a certified table reduces in a type only through the
+open evaluator, and the open evaluator needs a saturated call. A partial call
+such as
+
+  idAt @(const (Fin One)) FZ      where idAt :: forall (b :: Nat %U -> Type). ...
+
+has fewer value arguments than the function has arrows. When the expected
+kind starts with an unmatchable arrow for each missing argument, check the
+call as the type lambda (\eta -> const (Fin One) eta), with 'tcHsTypeLambda'.
+The body is a saturated call whose new operand is a rigid variable, so the
+open evaluator can reduce it. GHC Proposal #378 does not say how a partial
+call behaves. Eisenberg's thesis (2016) and Agda treat a partial application
+as an ordinary function, so f and \eta -> f eta agree.
+
+Only an unmatchable arrow can take a lambda. At a matchable expected kind,
+GHC keeps the partial call, and the call fails as before.
+
+GHC makes this lambda, not the user. Its family only passes the binders to
+the call. So GHC checks the family with UndecidableInstances, as for a lambda
+in a type argument. Otherwise a nested family in the body, such as
+T:. T:finSucc T:succN eta, fails the Paterson conditions in a top-level
+signature.
+
+An imported source family takes a partial call directly. For example,
+(finSucc . Succ) is the unsaturated family application T:. T:finSucc Succ.
+The closed evaluator needs a saturated call, so a partial call skips it. This
+is the path of (Fin . Succ), where the operand Fin already selects the family
+application.
 -}
 
 {- Note [Type results of executable source calls]
