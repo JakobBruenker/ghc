@@ -25,7 +25,7 @@ import GHC.Driver.DynFlags
 import GHC.Driver.Plugins ( withPlugins, installCoreToDos )
 import GHC.Driver.Env
 import GHC.Driver.Config (initSimpleOpts)
-import GHC.Driver.Config.Core.Lint ( endPassHscEnvIO, initEndPassConfig )
+import GHC.Driver.Config.Core.Lint ( initEndPassConfig )
 import GHC.Driver.Config.Core.Opt.LiberateCase ( initLiberateCaseOpts )
 import GHC.Driver.Config.Core.Opt.Simplify ( initSimplifyOpts, initSimplMode, initGentleSimplMode )
 import GHC.Driver.Config.Core.Opt.WorkWrap ( initWorkWrapOpts )
@@ -43,7 +43,7 @@ import GHC.Types.Basic (LeftOrRight(..))
 import GHC.Types.Name.Occurrence (OccName, mkVarOcc, occNameString)
 import GHC.Types.Var (Var)
 import GHC.Core.Dependent
-import GHC.Core.Lint ( endScopedDictionaryPassIO )
+import GHC.Core.Lint ( EndPassConfig(..), endDetectedScopesPassIO, endPassDumpFlag )
 import GHC.Core.Map.Expr ( eqCoreExpr )
 import GHC.Core.SimpleOpt (simpleOptNativeProgram, simpleOptPgm)
 import GHC.Core.Opt.CSE  ( cseProgramWithMode )
@@ -632,13 +632,18 @@ runCorePasses mb_mut_ref mode passes guts
                   | mode == RetainedCore, CoreDoPluginPass{} <- pass
                   = hscUpdateFlags (`gopt_set` Opt_DoCoreLinting) hsc_env
                   | otherwise = hsc_env
-            if mode == RetainedCore && hasScopedDictionaryProgram (mg_binds guts')
-              then liftIO $ endScopedDictionaryPassIO logger
-                  (initEndPassConfig (hsc_dflags lint_env) (interactiveInScope (hsc_IC hsc_env)) alwaysQualify pass)
-                  (mg_binds guts') (mg_rules guts')
-              else do
-                name_ppr_ctx <- getNamePprCtx
-                liftIO $ endPassHscEnvIO lint_env name_ppr_ctx pass (mg_binds guts') (mg_rules guts')
+            -- Lint selects the scoped dictionary mode itself. Only a dump of a
+            -- private dictionary program on retained Core needs the scan here.
+            -- See Note [Deferred scoped dictionary Lint] in GHC.Core.Lint.
+            name_ppr_ctx <- getNamePprCtx
+            let cfg = initEndPassConfig (hsc_dflags lint_env) (interactiveInScope (hsc_IC hsc_env))
+                                        name_ppr_ctx pass
+                cfg' | mode == RetainedCore
+                     , Just _ <- endPassDumpFlag logger cfg
+                     , hasScopedDictionaryProgram (mg_binds guts')
+                     = cfg { ep_namePprCtx = alwaysQualify }
+                     | otherwise = cfg
+            liftIO $ endDetectedScopesPassIO logger cfg' (mg_binds guts') (mg_rules guts')
             return guts'
 
     mod = mg_module guts

@@ -19,7 +19,7 @@ module GHC.Core.Lint (
     WarnsAndErrs,
 
     lintCoreBindings, lintUnfolding,
-    lintPassResult, lintScopedDictionaryPassResult, lintExpr, lintRule, lintScopedDictionaryType, lintScopedDictionaryExpr,
+    lintPassResult, lintScopedDictionaryPassResult, lintDetectedScopesPassResult, lintExpr, lintRule, lintScopedDictionaryType, lintScopedDictionaryExpr,
     ScopedSelectorApp, checkScopedSelectorApp, eqScopedSelectorApp,
     substScopedSelectorApp, scopedSelectorResultKind,
     lintAxioms,
@@ -27,7 +27,7 @@ module GHC.Core.Lint (
 
     -- ** Debug output
     EndPassConfig (..),
-    endPassIO, endScopedDictionaryPassIO,
+    endPassIO, endScopedDictionaryPassIO, endDetectedScopesPassIO, endPassDumpFlag,
     lintMessage,
     displayLintResults, dumpPassResult
  ) where
@@ -46,7 +46,7 @@ import GHC.Platform
 import GHC.Core
 import GHC.Core.FVs
 import GHC.Core.Utils
-import GHC.Core.Dependent (hasScopedDictionaryExpr, isScopedSelectorReceiver)
+import GHC.Core.Dependent (hasScopedDictionaryExpr, hasScopedDictionaryProgram, isScopedSelectorReceiver)
 import GHC.Core.Stats ( coreBindsStats )
 import GHC.Core.Class (classMethods)
 import GHC.Core.DataCon
@@ -308,6 +308,11 @@ endPassIO = endPassIOWith lintPassResult
 endScopedDictionaryPassIO :: Logger -> EndPassConfig -> CoreProgram -> [CoreRule] -> IO ()
 endScopedDictionaryPassIO = endPassIOWith lintScopedDictionaryPassResult
 
+-- | Dump and lint a program. Allow private dictionary indices only if the
+-- program has them. See Note [Deferred scoped dictionary Lint].
+endDetectedScopesPassIO :: Logger -> EndPassConfig -> CoreProgram -> [CoreRule] -> IO ()
+endDetectedScopesPassIO = endPassIOWith lintDetectedScopesPassResult
+
 endPassIOWith :: (Logger -> LintPassResultConfig -> CoreProgram -> IO ())
               -> Logger -> EndPassConfig -> CoreProgram -> [CoreRule] -> IO ()
 endPassIOWith lint logger cfg binds rules
@@ -318,10 +323,14 @@ endPassIOWith lint logger cfg binds rules
            lint logger lp_cfg binds
        }
   where
-    mb_flag = case ep_dumpFlag cfg of
-                Just flag | logHasDumpFlag logger flag                    -> Just flag
-                          | logHasDumpFlag logger Opt_D_verbose_core2core -> Just flag
-                _ -> Nothing
+    mb_flag = endPassDumpFlag logger cfg
+
+-- | The dump flag under which 'endPassIO' dumps the program, if it dumps it.
+endPassDumpFlag :: Logger -> EndPassConfig -> Maybe DumpFlag
+endPassDumpFlag logger cfg = case ep_dumpFlag cfg of
+    Just flag | logHasDumpFlag logger flag                    -> Just flag
+              | logHasDumpFlag logger Opt_D_verbose_core2core -> Just flag
+    _ -> Nothing
 
 dumpPassResult :: Logger
                -> Bool                  -- dump core sizes?
@@ -381,14 +390,45 @@ data LintPassResultConfig = LintPassResultConfig
 
 lintPassResult :: Logger -> LintPassResultConfig
                -> CoreProgram -> IO ()
-lintPassResult = lintPassResultWith False
+lintPassResult = lintPassResultWith (Just False)
 
 -- | Validate a complete program with scoped dictionary indices enabled.
 lintScopedDictionaryPassResult :: Logger -> LintPassResultConfig -> CoreProgram -> IO ()
-lintScopedDictionaryPassResult = lintPassResultWith True
+lintScopedDictionaryPassResult = lintPassResultWith (Just True)
 
-lintPassResultWith :: Bool -> Logger -> LintPassResultConfig -> CoreProgram -> IO ()
-lintPassResultWith scoped logger cfg binds
+-- | Validate a complete program. Enable scoped dictionary indices only if the
+-- program has a private dictionary form.
+-- See Note [Deferred scoped dictionary Lint].
+lintDetectedScopesPassResult :: Logger -> LintPassResultConfig -> CoreProgram -> IO ()
+lintDetectedScopesPassResult = lintPassResultWith Nothing
+
+{- Note [Deferred scoped dictionary Lint]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Lint has two modes. The scoped dictionary mode also accepts private
+dependent dictionaries (see Note [Private dictionary programs] in
+GHC.Driver.Main.Passes). Several passes select the mode with
+'hasScopedDictionaryProgram'. That scan reads the whole program, with all
+types and unfoldings, after every pass. Most programs have no private
+dictionary, so the scan almost always reads everything and finds nothing.
+
+The scoped dictionary mode only removes errors: each mode-sensitive check
+('lintScopedDictionaryMode') reports an error when the mode is off and skips
+that error when the mode is on. The other checks are the same in both modes.
+Thus a program that passes the ordinary mode also passes the scoped mode,
+with the same warnings.
+
+'lintDetectedScopesPassResult' uses this property. It lints in the ordinary
+mode first. It scans for private dictionaries only if that Lint reports an
+error, and it then lints again in the scoped mode. The result is the same as
+that of selecting the mode with the scan first. The scan runs on the program
+before 'substTypeLets', as before.
+
+The cost moves to programs that have private dictionaries: if the ordinary
+mode reports an error, they get a second Lint. Such programs are rare.
+-}
+
+lintPassResultWith :: Maybe Bool -> Logger -> LintPassResultConfig -> CoreProgram -> IO ()
+lintPassResultWith mb_scoped logger cfg binds
   = do { let lint_config = LintConfig
                 { l_diagOpts = lpr_diagOpts cfg
                 , l_platform = lpr_platform cfg
@@ -403,7 +443,15 @@ lintPassResultWith scoped logger cfg binds
                     | otherwise        = binds
 
        -- Do the main Lint pass itself
-       ; let warns_and_errs = lintCoreBindingsWith scoped lint_config binds1
+       -- See Note [Deferred scoped dictionary Lint]
+       ; let lint scoped = lintCoreBindingsWith scoped lint_config binds1
+             warns_and_errs = case mb_scoped of
+               Just scoped -> lint scoped
+               Nothing
+                 | ordinary@(_, errs) <- lint False
+                 , isEmptyBag errs || not (hasScopedDictionaryProgram binds)
+                 -> ordinary
+                 | otherwise -> lint True
 
        -- Report the results
        ; Err.showPass logger $
