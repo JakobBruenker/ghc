@@ -209,3 +209,6 @@ test('NativeLargeElimHiddenRhsCli', extra_files(['NativeLargeElimHiddenRhsCli_Pr
 test('NativeLargeElimHiddenClosRec', normal, compile, [''])
 test('NativeMutualLargeElimUnexportedRhs', normal, compile, [''])
 test('NativeLargeElimHiddenRhsRec', req_th, compile, [''])
+test('NativeNonRecIndexed',
+     [extra_files(['NativeNonRecIndexedProv.hs'])],
+     multimod_compile, ['NativeNonRecIndexed', '-v0 -dcore-lint'])

@@ -152,6 +152,11 @@ Scope-indexed functions outside inline-closure chains share `compileIndexedCore`
      lazy promoted constructors, floated constructor helpers, certified
      `SourceTable` calls (including `-O2` inlined callback verification against
      `normaliseTcApp`), and structurally decreasing recursive calls.
+  6. The checked rows are the certificate. The number of value parameters and
+     the presence of recursion or table calls do not change it. Thus
+     `certifiedShape` accepts a non-recursive function with one parameter, as
+     it does a recursive one. Only a non-recursive function with a callback
+     parameter has an additional shape check on its result.
 -}
 
 type BindEnv = VarEnv CoreExpr
@@ -1065,7 +1070,7 @@ compileIndexedCore bindings resolveTable mb_case_names mb_expected owner rhs = d
       compiled <- traverse (compileRow case_names) raw_rows
       let (eq_pairs, self_flags, callee_lists) = unzip3 compiled
           all_callees = nubBy (\a b -> idName a == idName b) (concat callee_lists)
-      guard (certifiedShape (or self_flags) all_callees bndrs val_params inst_out_ty raw_rows eq_pairs header)
+      guard (certifiedShape (or self_flags) val_params inst_out_ty)
       pure (CompiledIndexed hdr_binders hdr_res eq_pairs case_names mb_worker all_callees)
 
     allocateCaseNames fn = do
@@ -1256,18 +1261,12 @@ compileIndexedCore bindings resolveTable mb_case_names mb_expected owner rhs = d
     cmpField (IndexedVariable old) new = False <$ guard (old == new)
     cmpField tree@IndexedConstructor{} new = True <$ guard (new `elem` indexedFields tree)
 
-    certifiedShape has_self all_callees bndrs val_params out_ty _raw_rows eq_pairs header
+    -- See item 6 of Note [Indexed GADT decision-tree and continuation compilation].
+    certifiedShape has_self val_params out_ty
       | has_self = True
       | any (isIndexedCallbackTy . varType) val_params =
           maybe False (\(_, args) -> case args of { TyVarTy _ : _ -> True; _ -> False }) (splitTyConApp_maybe out_ty)
-      | not (null all_callees) = length val_params >= 2
-      | [v] <- val_params, [(eq, Nothing)] <- eq_pairs =
-          let all_tvs = [tv | Left (_, tv) <- bndrs]
-          in not (null all_tvs) && length all_tvs <= 3 &&
-             mkVarSet all_tvs `subVarSet` tyCoVarsOfTypes [varType v, out_ty] &&
-             isScopeConAlias (varType v) out_ty eq header
-      | length val_params >= 2 = True
-      | otherwise = False
+      | otherwise = True
 
     hasSingleVarConstructorRhs cod_tc eq header = isJust $ do
       (prom_tc, rhs_args@(_ : _)) <- splitTyConApp_maybe (coAxBranchRHS (applyRow eq header))
