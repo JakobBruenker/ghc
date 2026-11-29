@@ -140,3 +140,4 @@ test('NativeRuleFreeIdentity',
 test('NativeEtaReducedLargeElim', normal, compile, ['-dcore-lint'])
 test('NativeCaseFieldLargeElim', normal, compile, ['-dcore-lint'])
 test('NativeStagedCalleeTable', normal, compile, ['-dcore-lint'])
+test('NativeIdentityOverApplied', normal, compile, ['-dcore-lint'])

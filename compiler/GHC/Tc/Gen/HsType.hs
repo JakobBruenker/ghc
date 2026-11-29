@@ -3970,7 +3970,8 @@ tcTermAppInType mode rn_ty exp_kind
       where
         use_imported_table fun args table = do
           prefer_uninterp <- hasImportedUninterpretedFamily fun
-          let use_tbl = do when (lengthIs args 1) (void (tcOpenTypeContext mode name))
+          let use_tbl = do when (lengthIs args 1 || isFinalCoreIdentity fun)
+                             (void (tcOpenTypeContext mode name))
                            use_source_table table
           if prefer_uninterp
             then stage4_uninterp fun use_tbl
@@ -4010,11 +4011,14 @@ tcTermAppInType mode rn_ty exp_kind
         ((any ((== operand) . getName) recursive || operand == getName fun) &&
          any open_indexed_operand [left, right])
       = Just table
-    imported_certified_table has_ty_args fun [arg]
+    -- The identity table also takes an over-applied call such as id Fin One.
+    -- The family application T:id Fin then takes One as an ordinary argument.
+    imported_certified_table has_ty_args fun (arg : extra)
       | Just table <- sourceTableId_maybe fun
       , (isFinalCoreIdentity fun
           && (retained_identity_operand arg || is_type_constructor_app arg || has_ty_args)) ||
-        (isFinalCoreReverseWrapper fun && open_indexed_operand arg && not (isOpenTypeOperand mode arg))
+        (null extra && isFinalCoreReverseWrapper fun && open_indexed_operand arg
+          && not (isOpenTypeOperand mode arg))
       = Just table
     imported_certified_table _ _ _ = Nothing
 
