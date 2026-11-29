@@ -250,3 +250,4 @@ test('NativeBodyExportRecomp',
      [extra_files(['NativeBodyExportProv.hs', 'NativeBodyExportReexport.hs',
                    'NativeBodyExportRecompClient.hs'])],
      makefile_test, ['NativeBodyExportRecomp'])
+test('NativeMatchabilityPolyFamily', normal, compile, ['-dcore-lint'])

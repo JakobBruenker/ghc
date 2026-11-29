@@ -6232,6 +6232,13 @@ tcInferTyApps_nosat index_level expected_kind mode orig_hs_ty fun orig_hs_args
                       ; case owner of
                           Just (defaults, _) -> bind <$> fresh_kind_arrow TypeLevel defaults
                           Nothing -> default_binder tv }
+          -- A family pattern keeps a matchability that a callback argument uses.
+          -- See Note [Matchability of a family callback argument].
+          | Specified <- flag
+          , Just (_, HM_FamPat{}) <- mode_holes mode
+          , substTy subst (tyVarKind tv) `tcEqType` matchabilityTy
+          , family_callback tv inner_ki
+          = fresh
           | Specified <- flag
           , TypeLevel <- mode_tyki mode
           , Nothing <- mode_holes mode
@@ -6242,7 +6249,9 @@ tcInferTyApps_nosat index_level expected_kind mode orig_hs_ty fun orig_hs_args
                  then default_binder tv
                  else do
                    { owner <- tcl_kind_arrow_defaults <$> getLclEnv
+                   -- See Note [Matchability of a family callback argument].
                    ; case owner of
+                       _ | family_callback tv inner_ki -> fresh
                        Just (defaults, _)
                          | Just (tc, _) <- tcSplitTyConApp_maybe fun
                          , isTypeFamilyTyCon tc || isAlgTyCon tc
@@ -6257,6 +6266,18 @@ tcInferTyApps_nosat index_level expected_kind mode orig_hs_ty fun orig_hs_args
 
         callback_arrow tv domain
           | Just (arrow, _, _) <- tcSplitFunTy_maybe domain = getTyVar_maybe arrow == Just tv
+          | otherwise = False
+
+        -- A supplied argument of a type family carries the matchability tv.
+        -- The family can still be a TcTyCon, so test its flavour.
+        -- See Note [Matchability of a family callback argument].
+        family_callback tv inner_ki
+          | Just (tc, _) <- tcSplitTyConApp_maybe fun
+          , case tyConFlavour tc of
+              ClosedTypeFamilyFlavour -> True
+              OpenFamilyFlavour IAmType _ -> True
+              _ -> False
+          = any (callback_arrow tv) (take supplied_args (visible_domains inner_ki))
           | otherwise = False
 
         curried_callback_index tv domain
@@ -6820,6 +6841,27 @@ checkExpKind _mode _rn_ty ty ki (Infer cell) = do
   -- See Note [Do not always instantiate eagerly in types]
   co <- fillInferResultNoInst ki cell
   pure (ty `mkCastTy` co)
+
+{- Note [Matchability of a family callback argument]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC Proposal #242 lets a family take a callback of either matchability:
+
+  type family Map (f :: a %(m :: Matchability) -> b) (xs :: [a]) :: [b]
+
+Both Map Id xs and Map Maybe xs are valid: m is Unmatchable for the family
+Id and Matchable for the constructor Maybe. So when a call supplies the
+argument whose arrow carries m, instantiate m with a fresh unification
+variable, and let the kind of the argument decide it. GHC used to choose
+Unmatchable before it checked the argument, and then rejected Maybe. The
+variable does not join the defaults of an owner of omitted arrows: the
+argument decides it, and in an equation an undecided variable must stay a
+pattern variable.
+
+The equations of the family need the same rule, in the patterns and in the
+right-hand side. A pattern such as Map f (x ': xs) keeps m as a pattern
+variable, and the recursive call Map f xs takes m from the kind of f. So the
+equation also matches the call Map Maybe '[Int], at m = Matchable.
+-}
 
 {- Note [Matchability forgetfulness in visible type applications]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
