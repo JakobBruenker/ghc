@@ -1485,8 +1485,18 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
                                      , ml_dyn_obj_file_ospath = dyn_o_file }
                      , ms_hspp_opts = updOptLevel 0 $ new_dflags
                      }
+               -- With -fwrite-interface, write the byte code of a closed-call
+               -- dependency next to its interface output, as #16670 does for
+               -- Template Haskell objects.
+               -- See Note [Code for closed calls in types].
+               ms'' <-
+                 if gopt Opt_WriteInterface dflags && needs_closed_call_code ms
+                      && enables_byte_code enable_spec
+                   then write_closed_call_bytecode
+                          ms' { ms_hspp_opts = gopt_set (ms_hspp_opts ms') Opt_WriteByteCode }
+                   else return ms'
                -- Recursive call to catch the other cases
-               enable_code_gen_ms ms'
+               enable_code_gen_ms ms''
 
          -- If -fprefer-byte-code then satisfy dependency by enabling bytecode (if normal object not enough)
          -- we only get to this case if the default backend is already generating object files, but we need dynamic
@@ -1536,6 +1546,9 @@ enableCodeGenWhen logger tmpfs staticLife dynLife unit_env mod_graph = do
           bc_date <- modificationTimeIfExists bc_file
           return ms { ms_location = loc { ml_bytecode_file_ospath = bc_file }
                     , ms_bytecode_date = bc_date }
+
+    enables_byte_code EnableObject = False
+    enables_byte_code _            = True
 
     nocode_enable ms@(ModSummary { ms_hspp_opts = dflags }) =
       not (backendGeneratesCode (backend dflags)) &&
@@ -1707,9 +1720,15 @@ only. Then a new `ghc --make` session compiles the dependencies again,
 also when nothing changed ("Missing bytecode"). So when the backend writes
 files, a dependency of a closed call also gets -fwrite-byte-code, as the
 flag -fbyte-code-and-object-code implies, and the next session reads its
-.gbc file (need_closed_set). Under -fno-code, the backend writes no files,
-so GHC writes no .gbc file. It compiles the dependencies again in each
-session, as it did with temporary objects.
+.gbc file (need_closed_set).
+
+Under -fno-code, a dependency of a closed call gets only byte code. With
+-fwrite-interface, GHC writes its .gbc file next to the place of its
+object file, and writes no object file. This follows #16670, where
+-fno-code -fwrite-interface writes the objects that Template Haskell
+needs to -odir. So a new session reads the .gbc file and does not compile
+the dependency again. Without -fwrite-interface, -fno-code writes no
+files, and GHC compiles the dependencies again in each session.
 
 NOTE: upstream -outputdir does not set -gbcdir. Without -gbcdir, GHC
 writes a .gbc file next to the source file. So write_closed_call_bytecode
@@ -1724,9 +1743,10 @@ compared with the compiler that built no code for closed calls:
     Objects with -dynamic-too cost +1%, +43% and +67%.
   * A rebuild with no change compiles nothing at -O0 and -O1, because
     GHC reads the .gbc files. Without them it compiled 19 of the 22
-    modules again (19 s at -O0 and 31 s at -O1). Under -fno-code it still
-    compiles those 19 modules again (25 s against less than 1 s before),
-    as it did with temporary objects.
+    modules again (19 s at -O0 and 31 s at -O1). Under -fno-code it
+    compiled those 19 modules again (25 s against less than 1 s before).
+    These numbers are from before GHC wrote .gbc files under -fno-code
+    -fwrite-interface.
 
 The trigger is the extension, as for Template Haskell: every non-boot
 module with DependentTypes, also when it makes no closed call. Only the
@@ -1740,7 +1760,8 @@ A cheaper alternative is byte code made lazily from the Core in the
 interface (-fwrite-if-simplified-core). This costs code only for a module
 that a closed call runs, and a new session does not compile it again. It
 does not work yet: GHC cannot write the Core of a module with retained
-dependent types to an interface.
+dependent types to an interface, and it refuses
+-fwrite-if-simplified-core for such a module (GHC-47213).
 -}
 
 {- Note [-fno-code mode]

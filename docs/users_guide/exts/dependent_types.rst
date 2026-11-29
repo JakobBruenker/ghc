@@ -630,8 +630,11 @@ for :extension:`TemplateHaskell` with :ghc-flag:`-fprefer-byte-code`. When
 GHC writes object files, it also writes the byte code of those modules to
 ``.gbc`` files next to their object files (or in :ghc-flag:`-gbcdir ⟨dir⟩`),
 as with :ghc-flag:`-fbyte-code-and-object-code`, so a later build does not
-compile them again. Under :ghc-flag:`-fno-code`, GHC writes no object or
-byte-code files for them.
+compile them again. Under :ghc-flag:`-fno-code`, GHC writes no object files
+for them. With :ghc-flag:`-fno-code` and :ghc-flag:`-fwrite-interface`, it
+writes their ``.gbc`` files in the same places, so a later build does not
+compile them again either. Without :ghc-flag:`-fwrite-interface`, it writes
+no files for them.
 
 When rewrite rules are enabled (:ghc-flag:`-fenable-rewrite-rules`, implied by
 ``-O``), a rule can change the result of a call. GHC then uses the checked

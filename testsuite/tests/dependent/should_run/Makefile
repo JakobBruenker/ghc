@@ -7,10 +7,9 @@ HC_BASE = '$(TEST_HC)' $(TEST_HC_OPTS) -package-env -
 DEPENDENT_BASE_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-base) $(abspath $(TOP)/../../../dependent-base) $(abspath $(TOP)/../../../../dependent-base) $(abspath $(TOP)/../../../../../dependent-base) $(abspath $(TOP)/../../../../../../dependent-base)))
 DEPENDENT_OBS_EQ_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-obs-eq) $(abspath $(TOP)/../../../dependent-obs-eq) $(abspath $(TOP)/../../../../dependent-obs-eq) $(abspath $(TOP)/../../../../../dependent-obs-eq) $(abspath $(TOP)/../../../../../../dependent-obs-eq)))
 
-# Under -fno-code, GHC writes no byte code for a closed-call dependency,
-# so a no-change rebuild compiles it again ([Missing bytecode]). Only the
-# -fno-code no-change rebuild check allows these lines. See
-# Note [Code for closed calls in types] in GHC.Driver.Downsweep.
+# GHC writes the byte code of a closed-call dependency to a .gbc file, also
+# under -fno-code -fwrite-interface, so a no-change rebuild compiles
+# nothing. See Note [Code for closed calls in types] in GHC.Driver.Downsweep.
 
 .PHONY: DepRecompHomeRules DepRecompScopedDictionary DepRecompTypeLambda \
         DepRecompSourceUpgrade DepRecompMapRules DepRecompLocalOpen \
@@ -35,15 +34,13 @@ DepRecompHomeRules:
 	    if [ "$$mode" = nocode ]; then flags="-fno-code -fwrite-interface"; fi; \
 	    $(HC_BASE) -O2 -v1 --make $$flags RuleProof.hs SafeConsumer.hs > initial.log 2>&1; \
 	    $(HC_BASE) -O2 -v1 --make $$flags RuleProof.hs SafeConsumer.hs > noop.log 2>&1; \
-	    if [ "$$mode" = code ] && grep -Fq 'Compiling ' noop.log; then cat noop.log; exit 1; fi; \
-	    if grep 'Compiling ' noop.log | grep -vFq '[Missing bytecode]'; then cat noop.log; exit 1; fi; \
+	    if grep -Fq 'Compiling ' noop.log; then cat noop.log; exit 1; fi; \
 	    cp SafeConsumer.hi safe-before.hi; \
 	    sed 's/NOINLINE private/INLINE private/' RuleHelper.hs > RuleHelper.tmp && mv RuleHelper.tmp RuleHelper.hs; \
 	    $(HC_BASE) -O2 -v1 --make $$flags RuleProof.hs SafeConsumer.hs > changed.log 2>&1; \
 	    grep -Eq 'Compiling RuleHelper .*Source file changed' changed.log; \
 	    grep -Eq 'Compiling RuleProof .*RuleHelper changed \(raw\)' changed.log; \
-	    if [ "$$mode" = code ] && grep -Eq 'Compiling (RuleBridge|SafeConsumer|FoldProvider)' changed.log; then cat changed.log; exit 1; fi; \
-	    if grep -E 'Compiling (RuleBridge|SafeConsumer|FoldProvider)' changed.log | grep -vFq '[Missing bytecode]'; then cat changed.log; exit 1; fi; \
+	    if grep -Eq 'Compiling (RuleBridge|SafeConsumer|FoldProvider)' changed.log; then cat changed.log; exit 1; fi; \
 	    cmp -s safe-before.hi SafeConsumer.hi; \
 	    if [ "$$mode" = code ]; then \
 	      printf '\n{-# RULES "late/home-fold-empty" [0] fold lateStep False [] = True #-}\n' >> RuleHelper.hs; \
@@ -577,9 +574,13 @@ NativeClosedCallNoCodeObjects:
 	$(HC_BASE) -v0 --make -fno-code -outputdir nc_plain NativeClosedCallDependencyCode.hs; \
 	test -z "$$(find . -name '*.o' -o -name '*.dyn_o' -o -name '*.gbc')"; \
 	$(HC_BASE) -v0 --make -fno-code -fwrite-interface -outputdir nc_wif NativeClosedCallDependencyCode.hs; \
-	test -z "$$(find . -name '*.o' -o -name '*.dyn_o' -o -name '*.dyn_hi' -o -name '*.gbc')"; \
+	test -z "$$(find . -name '*.o' -o -name '*.dyn_o' -o -name '*.dyn_hi')"; \
+	test -z "$$(find . -name '*.gbc' -not -path './nc_wif/*')"; \
 	test -f nc_wif/NativeClosedCallDependencyCodeProv.hi; \
+	test -f nc_wif/NativeClosedCallDependencyCodeProv.gbc; \
 	test -f nc_wif/Main.hi; \
+	$(HC_BASE) -v1 --make -fno-code -fwrite-interface -outputdir nc_wif NativeClosedCallDependencyCode.hs > nc_wif.log 2>&1; \
+	if grep -Fq 'Compiling ' nc_wif.log; then cat nc_wif.log; exit 1; fi; \
 	$(HC_BASE) -v0 -O0 --make -no-link -outputdir nc_obj NativeClosedCallDependencyCode.hs; \
 	$(HC_BASE) -v1 -O0 --make -no-link -outputdir nc_obj NativeClosedCallDependencyCode.hs > nc_obj.log 2>&1; \
 	if grep -Fq 'Compiling ' nc_obj.log; then cat nc_obj.log; exit 1; fi; \
