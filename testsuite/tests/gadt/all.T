@@ -199,8 +199,8 @@ test('GadtExtendedOrderedWire',
      [req_interp, req_rts_linker, req_host_target_ghc, only_ways(['normal'])],
      run_command, ['bash GadtExtendedOrderedWire.sh "{compiler}" "{libdir}"'])
 test('GadtPrefixSourceOrder',
-     [req_host_target_ghc, only_ways(['normal'])],
-     run_command, ['$PYTHON GadtPrefixSourceOrder.py "{compiler}" "{libdir}"'])
+     [req_interp, req_host_target_ghc, only_ways(['normal'])],
+     run_command, ['{compiler} --run GadtPrefixSourceOrder.hs -- "{compiler}" "{libdir}"'])
 test('GadtOrderedUnboxed',
      [req_host_target_ghc, only_ways(['normal']),
       extra_files(['GadtOrderedUnboxedProvider.hs', 'GadtOrderedUnboxedScope.hs'])],
