@@ -245,8 +245,18 @@ test('NativeEtaReducedSeqCertified', normal, compile_and_run, ['-fpedantic-botto
 # Group (c): Stateful multi-step recompilation, binary interface mutation, and package DB targets
 test('DepRecompHomeRules',
      [req_host_target_ghc, req_th, req_interp, req_rts_linker, only_ways(['normal']),
-      extra_files(['recomp_home_rules', 'TypeLambda.hs', 'NativeTypeLambdaScope.hs', 'SchemaColumns.hs'])],
+      extra_files(['recomp_home_rules'])],
      makefile_test, ['DepRecompHomeRules'])
+
+test('DepRecompScopedDictionary',
+     [req_host_target_ghc, req_th, req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['recomp_home_rules'])],
+     makefile_test, ['DepRecompScopedDictionary'])
+
+test('DepRecompTypeLambda',
+     [req_host_target_ghc, req_th, req_interp, req_rts_linker, only_ways(['normal']),
+      extra_files(['recomp_home_rules', 'TypeLambda.hs', 'NativeTypeLambdaScope.hs', 'SchemaColumns.hs'])],
+     makefile_test, ['DepRecompTypeLambda'])
 
 test('DepRecompSourceUpgrade',
      [req_host_target_ghc, req_interp, req_rts_linker, only_ways(['normal']),

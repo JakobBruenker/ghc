@@ -7,13 +7,13 @@ HC_BASE = '$(TEST_HC)' $(TEST_HC_OPTS) -package-env -
 DEPENDENT_BASE_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-base) $(abspath $(TOP)/../../../dependent-base) $(abspath $(TOP)/../../../../dependent-base) $(abspath $(TOP)/../../../../../dependent-base) $(abspath $(TOP)/../../../../../../dependent-base)))
 DEPENDENT_OBS_EQ_DIR ?= $(firstword $(wildcard $(abspath $(TOP)/../../dependent-obs-eq) $(abspath $(TOP)/../../../dependent-obs-eq) $(abspath $(TOP)/../../../../dependent-obs-eq) $(abspath $(TOP)/../../../../../dependent-obs-eq) $(abspath $(TOP)/../../../../../../dependent-obs-eq)))
 
-.PHONY: DepRecompHomeRules DepRecompSourceUpgrade DepRecompClosedEval \
+.PHONY: DepRecompHomeRules DepRecompScopedDictionary DepRecompTypeLambda \
+        DepRecompSourceUpgrade DepRecompClosedEval \
         DepIfaceBinaryMutate DepIfaceGadtFieldsMutate \
         DepInstalledBootIfaceDb DepPackageFacadeDb \
         DepPluginsPackageDb DepObsEqPackageDb
 
-# 1. Home-rule interface-hash invalidation, scoped dictionary Core reload,
-#    and type-lambda hidden family / record-selector recompilation.
+# 1a. Home-rule interface-hash invalidation.
 DepRecompHomeRules:
 	@set -euo pipefail; \
 	for mode in code nocode; do \
@@ -40,6 +40,9 @@ DepRecompHomeRules:
 	      grep -Eq 'RuleProof.hs:.*error: \[GHC-83605\]' rule.log; \
 	    fi ); \
 	done
+
+# 1b. Scoped dictionary Core reload.
+DepRecompScopedDictionary:
 	@set -euo pipefail; \
 	mkdir -p sd_prov sd_cli sd_inc sd_bc_prov sd_bc_cli sd_reify; \
 	cp recomp_home_rules/Provider.hs sd_prov/; \
@@ -69,6 +72,9 @@ DepRecompHomeRules:
 	  $(HC_BASE) $(ghcThWayFlags) -v0 -c ScopedMain.hs && \
 	  $(HC_BASE) $(ghcThWayFlags) -v0 ScopedMain.o CompileTime.o -o run && \
 	  test "$$(./run)" = '((True,False),(False,True),(True,()))' )
+
+# 1c. Type-lambda hidden family and record-selector recompilation.
+DepRecompTypeLambda:
 	@set -euo pipefail; \
 	mkdir -p tl_recomp; \
 	cp TypeLambda.hs NativeTypeLambdaScope.hs SchemaColumns.hs tl_recomp/; \
