@@ -401,3 +401,10 @@ test('NativeExistsExplicitList', normal, compile_and_run, [''])
 test('NativeUserGuideSnippets', normal, compile_and_run, [''])
 test('NativeRetainedNestedList', normal, compile_and_run, ['-dcore-lint'])
 test('NativeRetainedNestedListO2', [omit_ways(ghci_ways), extra_files(['NativeRetainedNestedList.hs'])], multimod_compile_and_run, ['NativeRetainedNestedList', '-O2 -dcore-lint'])
+test('NativePromotedPayloadAnywhere',
+     [omit_ways(ghci_ways), extra_files(['NativePromotedPayloadAnywhereProv.hs'])],
+     multimod_compile_and_run, ['NativePromotedPayloadAnywhere', '-O2 -dcore-lint'])
+test('NativePromotedPayloadAnywhereO0',
+     [omit_ways(ghci_ways), extra_files(['NativePromotedPayloadAnywhere.hs', 'NativePromotedPayloadAnywhereProv.hs'])],
+     multimod_compile_and_run, ['NativePromotedPayloadAnywhere', '-dcore-lint'])
+test('NativeRetainedRecordPayloadAnywhere', normal, compile_and_run, ['-dcore-lint'])

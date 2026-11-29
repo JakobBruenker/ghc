@@ -983,7 +983,7 @@ mkRecSelBinds tycons = concat <$> mapM make_selectors tycons
     make_selectors tc
       | [con] <- tyConDataCons tc
       , first : rest <- dataConFieldLabels con
-      , Just (_, payloads) <- promotedRetainedFields con
+      , Just (witness, payloads) <- retainedWitnessPayloads con
       = do { let cons = [RealDataCon con]
                  parent = RecSelData tc
                  selector = fst (mkOneRecordSelector cons parent first FieldSelectors)
@@ -993,8 +993,8 @@ mkRecSelBinds tycons = concat <$> mapM make_selectors tycons
                  parameters = mkTyVarTys (dataConUnivTyVars con)
                  index = mkTyConApp table (parameters ++ [TermVarTy record])
                  (telescope, _) = splitForAllForAllTyBinders (idType selector)
-                 payload_sel fld result =
-                   let res_ty = result index
+                 payload_sel fld payload =
+                   let res_ty = instRetainedFieldType [(witness, index)] payload
                    in if anyFreeVarsOfType (== record) res_ty
                         then mkRecordSelector Nothing
                                (Just (mkForAllTys telescope (mkDepFunTy record res_ty)))

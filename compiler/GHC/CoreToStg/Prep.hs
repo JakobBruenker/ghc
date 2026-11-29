@@ -1352,19 +1352,18 @@ nativeConFields_maybe expr
 -- See Note [Naming fields of a dependent case scrutinee].
 nameNativeConFields :: Platform -> Type -> DataCon -> [Type] -> ([CoreArg] -> CoreExpr) -> [CoreArg]
                     -> UniqSM (CoreExpr, CoercionN, CoreExpr -> CoreExpr)
-nameNativeConFields platform result_ty con tys build (witness_field : payload_fields)
-  | Just (witness, payloads) <- promotedRetainedFields con
-  , payloads `equalLength` payload_fields
-  = do { (witness_atom, witness_co, wrap_witness) <-
-           nameNativeIndexArg platform result_ty witness_field
-       ; let univs = dataConUnivTyVars con
-             inst = substTyWith univs tys
-       ; marker <- mkSysLocalM (fsLit "retained_template") ManyTy (inst (varType witness))
-       ; let name_payload (payload_fn, field) = do
+nameNativeConFields platform result_ty con tys build fields
+  | Just telescope <- promotedRetainedFields con
+  , telescope `equalLength` fields
+  = do { let inst = substTyWith (dataConUnivTyVars con) tys
+             -- Each retained field gets a marker Id. Its naming coercion
+             -- transports the types of the later fields.
+             -- See Note [Promoting one retained witness] in GHC.Core.DataCon.
+             name_fields _ _ [] = return []
+             name_fields transport pairs (((mb_binder, ty), field) : rest) = do
+               let field_ty = inst (instRetainedFieldType pairs ty)
                domain_co <- liftNativeIndexTransport platform
-                              "a retained constructor field"
-                              [(marker, witness_co)]
-                              (inst (payload_fn (TermVarTy marker)))
+                              "a retained constructor field" transport field_ty
                let prepared_field
                      | isReflCo domain_co = field
                      | otherwise = Cast field (SubCo (mkSymCo domain_co))
@@ -1372,10 +1371,15 @@ nameNativeConFields platform result_ty con tys build (witness_field : payload_fi
                  nameNativeIndexArg platform result_ty prepared_field
                let field_co = mkTransCo naming_co
                      (mkGReflRightCo Nominal (coercionRKind naming_co) domain_co)
-               return (atom, field_co, wrap_field)
-       ; named_payloads <- mapM name_payload (zip payloads payload_fields)
-       ; let named = (witness_atom, witness_co, wrap_witness) : named_payloads
-             scrut = build [atom | (atom, _, _) <- named]
+               later <- case mb_binder of
+                 Just binder -> do
+                   marker <- mkSysLocalM (fsLit "retained_template") ManyTy field_ty
+                   name_fields ((marker, field_co) : transport)
+                               ((binder, TermVarTy marker) : pairs) rest
+                 Nothing -> name_fields transport pairs rest
+               return ((atom, field_co, wrap_field) : later)
+       ; named <- name_fields [] [] (zip telescope fields)
+       ; let scrut = build [atom | (atom, _, _) <- named]
              ma_cos = replicate (promotedDataConMatchabilityArity con) (mkNomReflCo unmatchableDataConTy)
              co = mkTyConAppCo Nominal (promoteDataCon con)
                     (ma_cos ++ map mkNomReflCo tys ++ [field_co | (_, field_co, _) <- named])

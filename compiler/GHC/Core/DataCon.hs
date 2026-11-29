@@ -70,7 +70,8 @@ module GHC.Core.DataCon (
         promoteDataCon, promotedDataConMatchabilityArity,
         promotedDataConMatchabilityArgs, mkPromotedDataConApp,
         stripPromotedDataConMatchabilityArgs, splitPromotedDataConApp,
-        promotedRetainedFields, dataConHasPromotedRetained,
+        promotedRetainedFields, retainedWitnessPayloads, instRetainedFieldType,
+        dataConHasPromotedRetained,
         dataConHasPromotedRetainedSiblings, validRetainedRecordFields
     ) where
 
@@ -1608,16 +1609,24 @@ mkDataConWithTelescope source_order arg_binders name declared_infix prom_info
       | null arg_binders
       = mkPromotedDataCon con name prom_info prom_bndrs
                          prom_res_kind (roles Representational) rep_info
-      | Just (witness, payloads) <- promotedRetainedFields con
-      , witness_name : payload_names <- fresh_names
-      = let index = mkTyVar witness_name (varType witness)
-            payload_binder n payload = mkAnonTyConBinder (mkTyVar n (payload (mkTyVarTy index)))
-            binders = prom_tv_bndrs ++
-                      (mkNamedTyConBinder Required index : zipWith payload_binder payload_names payloads)
-        in mkPromotedDataCon con name prom_info binders
-                             prom_res_kind (roles Nominal) rep_info
+      | Just telescope <- promotedRetainedFields con
+      = mkPromotedDataCon con name prom_info
+          (prom_tv_bndrs ++ telescope_binders [] telescope fresh_names)
+          prom_res_kind (roles Nominal) rep_info
       | otherwise
       = pprPanic "promoteDataCon: retained field telescope" (ppr name)
+
+    -- A retained field binds a required type variable, which replaces its
+    -- Id in the kinds of the later fields.
+    -- See Note [Promoting one retained witness].
+    telescope_binders pairs ((mb_binder, ty) : rest) (n : ns)
+      | Just binder <- mb_binder
+      = mkNamedTyConBinder Required tv
+          : telescope_binders ((binder, mkTyVarTy tv) : pairs) rest ns
+      | otherwise
+      = mkAnonTyConBinder tv : telescope_binders pairs rest ns
+      where tv = mkTyVar n (instRetainedFieldType pairs ty)
+    telescope_binders _ _ _ = []
 
     roles field_role
       | OrderedConArgs groups <- source_order
@@ -1640,15 +1649,26 @@ the witness's domain. All the payload argument kinds use this variable.
 Ordinary kind application substitutes the first argument into each
 following argument kind.
 
-The source and interface readers use the same shape check. This
-subset admits one direct occurrence of the witness in the final
-argument of each payload type. The head can be a type constructor, as
-in `Vec a n`, or a universal parameter, as in `p n`. In the latter
-case, the domain of `p` must match the witness type and its result
-must be lifted. Other arguments and the result contain no runtime Ids.
-The supported payload multiplicities affect the
-runtime constructor only. Promotion does not supply any evidence
-that a runtime scrutinee equals this promoted constructor.
+The source and interface readers use the same shape check. A payload
+type can mention the witness anywhere, as in `Vec a n`, `p n` or
+`List (Ty n)`, and no other runtime Id. GHC Proposal #378 (section
+4.9) puts no limit on where a later field mentions a retained binder.
+promotedRetainedFields returns the source telescope itself: each
+field's retained binder, if any, and its type. Each user replaces the
+witness with instRetainedFieldType: the promoted kind uses the required
+type variable, CorePrep uses a marker Id, and a record selector uses the
+witness projection. The substitution is well kinded, because the
+original field type is well typed. The result contains no runtime Ids.
+The supported payload multiplicities affect the runtime constructor
+only. Promotion does not supply any evidence that a runtime scrutinee
+equals this promoted constructor.
+
+The remaining limit is one retained binder, in the first field. The
+runtime constructor accepts more retained binders, but some users of a
+promoted constructor take its first field as the only witness: pattern
+checking (check_fields in GHC.Tc.Gen.Pat), nativeIndexType in
+GHC.Core.Type and the retained witness tables in GHC.Tc.Gen.SourceTable.
+Records keep the same limit.
 -}
 
 -- | Can this retained constructor use a checked promoted telescope?
@@ -1661,57 +1681,54 @@ dataConHasPromotedRetainedSiblings :: DataCon -> Bool
 dataConHasPromotedRetainedSiblings con =
     dataConSourceArity con > 2 && dataConHasPromotedRetained con
 
--- | Keep the runtime Id separate from the required binder in the promoted kind.
--- Each ordinary payload has the same witness as its final index argument.
-promotedRetainedFields :: DataCon -> Maybe (Id, [Type -> Type])
+-- | The source telescope of a retained constructor that can be promoted:
+-- each field's retained binder, if any, and its type over the earlier
+-- binders. See Note [Promoting one retained witness].
+promotedRetainedFields :: DataCon -> Maybe [(Maybe Id, Type)]
 promotedRetainedFields con
-  | Just witness : binders <- dataConRepArgBinders con
-  , (univs, [], [], [], Scaled witness_mult witness_ty : fields@(_ : _), result) <- dataConFullSig con
-  , all isNothing binders
+  | binders@(Just witness : rest) <- dataConRepArgBinders con
+  , (univs, [], [], [], fields@(Scaled witness_mult witness_ty : payloads@(_ : _)), result)
+      <- dataConFullSig con
+  , all isNothing rest
   , map binderVar (dataConUserTyVarBinders con) == univs
   , isManyTy witness_mult
   , isNativeClosedIndexType witness_ty
     || maybe False (`elem` univs) (getTyVar_maybe witness_ty)
   , witness_ty `eqType` varType witness
   , not (anyFreeVarsOfType isId result)
-  , Just payloads <- traverse (promotedRetainedPayload univs witness) fields
-  = Just (witness, payloads)
+  , all (validRetainedPayload witness) payloads
+  = Just (zip binders (map scaledThing fields))
   | otherwise = Nothing
+
+-- | The witness and the payload field types of a promotable retained
+-- constructor. See Note [Promoting one retained witness].
+retainedWitnessPayloads :: DataCon -> Maybe (Id, [Type])
+retainedWitnessPayloads con
+  | Just ((Just witness, _) : payloads) <- promotedRetainedFields con
+  = Just (witness, map snd payloads)
+  | otherwise = Nothing
+
+-- | Replace each earlier retained binder in a field type by the given type.
+-- See Note [Promoting one retained witness].
+instRetainedFieldType :: [(Id, Type)] -> Type -> Type
+instRetainedFieldType pairs ty
+  = foldl' (\t (binder, replacement) -> replaceTermVarInType binder replacement t) ty pairs
+
+-- | A payload field can mention the witness anywhere, but no other runtime Id.
+validRetainedPayload :: Id -> Scaled Type -> Bool
+validRetainedPayload witness (Scaled mult ty)
+  = (isOneTy mult || isManyTy mult)
+    && not (anyFreeVarsOfType (\v -> isId v && v /= witness) ty)
 
 -- | Check that the record has a closed or quantified first witness and promoted payloads.
 -- See Note [Retained constructor field telescopes].
 validRetainedRecordFields :: [Maybe Id] -> [Scaled Type] -> Bool
 validRetainedRecordFields (Just witness : binders) (_ : fields@(_ : _)) =
-  let fam_tvs = [tv | Scaled _ (AppTy (TyVarTy tv) _) <- fields]
-  in all isNothing binders
-     && (isNativeClosedIndexType (varType witness) || isJust (getTyVar_maybe (varType witness)))
-     && any (anyFreeVarsOfType (== witness) . scaledThing) fields
-     && all (isJust . promotedRetainedPayload fam_tvs witness) fields
+  all isNothing binders
+  && (isNativeClosedIndexType (varType witness) || isJust (getTyVar_maybe (varType witness)))
+  && any (anyFreeVarsOfType (== witness) . scaledThing) fields
+  && all (validRetainedPayload witness) fields
 validRetainedRecordFields _ _ = False
-
--- | Abstract the final witness argument of one checked payload type.
-promotedRetainedPayload :: [TyVar] -> Id -> Scaled Type -> Maybe (Type -> Type)
-promotedRetainedPayload univs witness (Scaled mult body)
-  | isOneTy mult || isManyTy mult = abstract_payload body
-  | otherwise = Nothing
-  where
-    abstract_payload (AppTy head_ty@(TyVarTy family) (TermVarTy v))
-      | family `elem` univs
-      , witness == v
-      , Just (_, _, _, domain, range) <- splitFunTy_maybe (tyVarKind family)
-      , domain `eqType` varType witness
-      , range `eqType` liftedTypeKind
-      = Just (mkAppTy head_ty)
-    abstract_payload ty
-      | Just (head_tc, args) <- splitTyConAppNoView_maybe ty
-      , TermVarTy v : reverse_prefix <- reverse args
-      , witness == v
-      , let prefix = reverse reverse_prefix
-      , all (not . anyFreeVarsOfType isId) prefix
-      = Just (\index -> mkTyConApp head_tc (prefix ++ [index]))
-      | not (anyFreeVarsOfType isId ty)
-      = Just (const ty)
-      | otherwise = Nothing
 
 freshNames :: [Name] -> [Name]
 -- Make an infinite list of Names whose Uniques and OccNames
@@ -2364,8 +2381,8 @@ See Note [Retained constructor equality contexts].
 
 A retained package can have record fields and ordinary lifted type
 parameters in datatype order. The labels must align with the arguments.
-The first field is the only retained binder. Every later field must use
-it as the final argument of its type.
+The first field is the only retained binder. A later field can mention
+it anywhere in its type. See Note [Promoting one retained witness].
 Check the payload types after the parent TyCon is available.
 See Note [Source retained constructor declarations] in GHC.Tc.TyCl.
 

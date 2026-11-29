@@ -3021,7 +3021,7 @@ expandRetainedRecordUpdate
   -> TcM (HsExpr GhcRn, TcType, HsCtxt)
 expandRetainedRecordUpdate con fields supplied record_expr res_ty
   | [_] <- tyConDataCons tc
-  , Just (witness, payload_types) <- promotedRetainedFields con
+  , Just (witness, payload_types) <- retainedWitnessPayloads con
   , witness_field : payload_fields <- dataConFieldLabels con
   , Scaled _ witness_orig_ty : payload_orig_tys <- orig_arg_tys
   = case lookupNameEnv supplied (flSelector witness_field) of
@@ -3052,7 +3052,8 @@ expandRetainedRecordUpdate con fields supplied record_expr res_ty
             sig = mkSpecForAllTys (map (unmatchableDataConTy,) (in_tvs ++ extra_out_tvs)) $
                     mkVisFunTyManyU in_rec_ty $
                     mkDepFunTy witness' $
-                    mkVisFunTysManyU [substTy out_subst (ty (TermVarTy witness')) | ty <- payload_types] out_rec_ty
+                    mkVisFunTysManyU [ substTy out_subst (instRetainedFieldType [(witness, TermVarTy witness')] ty)
+                                     | ty <- payload_types ] out_rec_ty
         ds_res_ty <- retainedRecordUpdResTy tc univ_tvs res_ty
         expanded  <- genRetainedRecordUpd sig (old_pat : genVarPat witness_nm : zipWith p_pat p_names p_fields)
                        (genHsApps con_name (map genLHsVar (witness_nm : p_names)))
@@ -3070,7 +3071,7 @@ expandRetainedRecordUpdate con fields supplied record_expr res_ty
           instantiateRetainedRecordUnivs univ_tvs (closeUnivKinds univ_tvs (tyCoVarsOfTypes untouched_tys))
         receiver <- mkSysLocalM (fsLit "record") ManyTy (mkTyConApp tc (mkTyVarTys in_tvs))
         let witness_idx  = mkTyConApp witness_table (mkTyVarTys in_tvs ++ [TermVarTy receiver])
-            field_ty_env = mkNameEnv [ (flSelector pf, substTy out_subst (b witness_idx))
+            field_ty_env = mkNameEnv [ (flSelector pf, substTy out_subst (instRetainedFieldType [(witness, witness_idx)] b))
                                      | (pf, b) <- zip payload_fields payload_types ]
         replacements <- maybe (failWithTc (TcRnRetainedQuantificationError RetainedRecordUpdate)) pure $
           traverse (\(sel, L _ f) -> (\t -> (idName sel, t, hfbRHS f)) <$> lookupNameEnv field_ty_env (idName sel)) fields

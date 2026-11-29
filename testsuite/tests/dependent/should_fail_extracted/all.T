@@ -151,7 +151,6 @@ test('NativeRetainedSiblingFieldsRejects', extra_files(['../should_run/PackedVec
 test('NativeNamedSiblingRecordSyntaxFail', normal, compile_fail, [''])
 test('NativeNamedSiblingRecordHeadFail', normal, compile_fail, [''])
 test('NativeNamedSiblingForeignFieldFail', extra_files(['../should_run/PackedVecLibrary.hs', '../should_run/NamedSiblingColumns.hs']), multimod_compile_fail, ['NativeNamedSiblingForeignFieldFail', '-v0'])
-test('NativeNamedSiblingDeclFieldFail', extra_files(['../should_run/PackedVecLibrary.hs']), multimod_compile_fail, ['NativeNamedSiblingDeclFieldFail', '-v0'])
 test('NativeNamedSiblingMissingWerror', extra_files(['../should_run/PackedVecLibrary.hs', '../should_run/NamedSiblingColumns.hs']), multimod_compile_fail, ['NativeNamedSiblingMissingWerror', '-v0 -Werror=missing-fields'])
 test('NativeNamedSiblingTcRejects', extra_files(['../should_run/PackedVecLibrary.hs', '../should_run/NamedSiblingColumns.hs', '../should_run/ParamColumns.hs']), multimod_compile_fail, ['NativeNamedSiblingTcRejects', '-v0 -O1 -fenable-rewrite-rules'])
 test('NativeNamedRetainedRecordReifyFail', [req_th, req_interp, req_rts_linker, only_ways(['normal']), extra_files(['../should_run/PackedVecLibrary.hs', '../should_run/NamedSiblingColumns.hs'])], multimod_compile_fail, ['NativeNamedRetainedRecordReifyFail', '-v0 ' + config.ghc_th_way_flags])

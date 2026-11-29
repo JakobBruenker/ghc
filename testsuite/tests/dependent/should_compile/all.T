@@ -252,3 +252,5 @@ test('NativeBodyExportRecomp',
      makefile_test, ['NativeBodyExportRecomp'])
 test('NativeMatchabilityPolyFamily', normal, compile, ['-dcore-lint'])
 test('NativePmcRetainedGivens', normal, compile, [''])
+test('NativePromotedRetainedField', normal, compile, ['-dcore-lint'])
+test('NativeNamedSiblingDeclField', extra_files(['../should_run/PackedVecLibrary.hs']), multimod_compile, ['NativeNamedSiblingDeclField', '-v0'])

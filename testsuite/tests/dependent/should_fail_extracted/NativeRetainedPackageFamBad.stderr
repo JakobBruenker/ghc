@@ -7,12 +7,6 @@ NativeRetainedPackageFamBad.hs:8:29: error: [GHC-83865]
       In the type ‘Retained Calculate’
       In the type synonym declaration for ‘WrongFamily’
 
-NativeRetainedPackageFamBad.hs:13:19: error: [GHC-83605]
-    • This retained constructor has no supported promoted field telescope.
-      Promotion requires one witness followed by fields whose final type argument is that witness.
-    • In the first argument of ‘ShiftWitness’, namely ‘('Shift n _)’
-      In the type family declaration for ‘ShiftWitness’
-
 NativeRetainedPackageFamBad.hs:15:30: error: [GHC-83865]
     • Couldn't match kind ‘S Z’ with ‘Z’
       Expected kind ‘Vec Bool Z’,
