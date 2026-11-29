@@ -3025,7 +3025,7 @@ isNativeRetainedField :: Id -> Bool
 isNativeRetainedField v
   = isNativeOpaqueValueId v && isManyTy (idMult v)
     && (isNativeIndexType ty || isNativeIndexedFieldDomain ty || isTyVarTy ty
-        || isNativeRetainedFieldFunctionType ty)
+        || isNativeRetainedFieldFunctionType ty || isNativeOpaqueFieldType ty)
   where
     ty = varType v
 
@@ -3036,6 +3036,21 @@ isNativeRetainedFieldType ty
   = isNativeIndexType ty || isNativeIndexedFieldDomain ty
     || isNativeRetainedFieldFunctionType ty
     || (isTyVarTy ty && isNativeOpaqueValueType ty)
+    || isNativeOpaqueFieldType ty
+
+-- | Test for a closed lifted ordinary data type, such as 'Int', at a
+-- retained field. See Note [Opaque algebraic retained binders].
+isNativeOpaqueFieldType :: Type -> Bool
+isNativeOpaqueFieldType ty
+  | TyConApp tc _ <- coreFullView ty
+  , isVanillaAlgTyCon tc, isBoxedDataTyCon tc
+  , isNativeOpaqueValueType ty, noFreeVarsOfType ty
+  = all vanilla_con (tyConDataCons tc)
+  | otherwise = False
+  where
+    vanilla_con dc
+      | (_, exs, specs, theta, _, _) <- dataConFullSig dc
+      = null exs && null specs && null theta
 
 -- | Test whether a lifted algebraic type is a lazy indexed GADT domain
 -- eligible as a retained constructor field or result.
@@ -3120,6 +3135,14 @@ That policy rejects a structural cycle through an unsupported retained
 telescope. The value-binder check only uses the outer lifted data head.
 Use the field predicate in source and interface constructor checking and
 when building DataCon metadata.
+
+A closed lifted data type with only ordinary constructors, such as Int,
+is also a valid field domain. The field is then an opaque value, as for a
+function binder. GHC Proposal #378 (§4.9) declares
+MkT :: forall (a :: Int) -> foreach (b :: Int) -> X a b -> T. An index at
+such a field is a local runtime Id, equal only to itself (§4.6). A newtype,
+a data family instance and a GADT are not such domains. An indexed GADT
+field keeps the structural policy above.
 
 Agda's checkPiTelescope checks the domain and extends the context for the
 result (Norell, 2007; GHC Proposal #378, §4.6). The GHC binder preserves the
