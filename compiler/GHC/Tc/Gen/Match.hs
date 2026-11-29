@@ -638,7 +638,7 @@ tcRetainedMatches herald ctxt mctxt arity invis_pat_tys ty raw_matches = do
                    do { let L g_loc [L m_loc m0@(Match { m_pats = L p_loc ps0 })] = mg_alts single_group
                             m1 = m0 { m_pats = L p_loc (bindRetainedWildcards names ps0) }
                             prepared = single_group { mg_alts = L g_loc [L m_loc m1] }
-                      ; group' <- maybe (pure prepared) (\(prefix, indices) -> splitRetainedSuffix prefix indices prepared) boundary
+                      ; group' <- maybe (pure prepared) (\(prefix, erased, indices) -> splitRetainedSuffix prefix erased indices prepared) boundary
                       ; tcExprMatchesWithWhereFrom id mctxt (invis_pat_tys ++ pat_tys) rhs_ty group' }
                Nothing -> failWithTc (TcRnRetainedQuantificationError RetainedConstructorArguments) }
       | [source_column] <- filter (`elem` constructor_columns matches) (retained_columns 0 ty)
@@ -676,7 +676,7 @@ tcRetainedMatches herald ctxt mctxt arity invis_pat_tys ty raw_matches = do
               tcRetainedVarMatches herald ctxt ty pats $ \pat_tys rhs_ty boundary names ->
                 do { let match' = match { m_pats = L pat_loc (bindRetainedWildcards names pats) }
                          prepared = matches { mg_alts = L (getLoc (mg_alts matches)) [L loc match'] }
-                   ; group' <- maybe (pure prepared) (\(prefix, indices) -> splitRetainedSuffix prefix indices prepared) boundary
+                   ; group' <- maybe (pure prepared) (\(prefix, erased, indices) -> splitRetainedSuffix prefix erased indices prepared) boundary
                    ; tcExprMatchesWithWhereFrom (const match) mctxt (invis_pat_tys ++ pat_tys) rhs_ty group' }
           rows@(_ : _ : _)
             | plain_visible_arrows arity ty
@@ -1455,7 +1455,7 @@ Under @-XStrict@, generated evidence and capture patterns are wrapped in
 -- See Note [Erased suffixes in retained matches].
 tcRetainedVarMatches :: ExpectedFunTyCtxt -> UserTypeCtxt -> Type
                      -> [LPat GhcRn]
-                     -> ([ExpPatType] -> ExpRhoType -> Maybe (Int, [Id]) -> [Maybe Name] -> TcM a)
+                     -> ([ExpPatType] -> ExpRhoType -> Maybe (Int, [ExpPatType], [Id]) -> [Maybe Name] -> TcM a)
                      -> TcM (HsWrapper, a)
 tcRetainedVarMatches herald ctxt initial_ty source_pats = go [] initial_ty initial_pats
   where
@@ -1532,19 +1532,21 @@ tcRetainedVarMatches herald ctxt initial_ty source_pats = go [] initial_ty initi
                                     (not strict && nonforcing_pattern pat)
            ; unless (null pats || and (zipWith can_split visible initial_pats)) $
                failWithTc (TcRnRetainedQuantificationError err)
-           ; let (indices, co) = expose_suffix ty
+           ; let (erased, indices, co) = expose_suffix ty
            ; (wrap, result) <- finish acc (mkCheckExpType (coercionLKind co))
-                                 (Just (length visible, indices)) thing_inside
+                                 (Just (length visible, erased, indices)) thing_inside
            ; return (mkWpCastR co <.> wrap, result) }
 
+    -- The erased binders before the exposed ones keep their @pat patterns.
+    -- See Note [Erased suffixes in retained matches].
     expose_suffix ty
       | (indices@(_:_), co) <- exposeInvisibleRetained ty
-      = (indices, co)
+      = ([], indices, co)
       | ForAllTy ma binder body <- coreFullView ty
       , isInvisibleForAllTyFlag (binderFlag binder)
-      , (indices@(_:_), co) <- expose_suffix body
-      = (indices, mkHomoForAllCos [(mkNomReflCo ma, binder)] co)
-      | otherwise = ([], mkRepReflCo ty)
+      , (erased, indices@(_:_), co) <- expose_suffix body
+      = (ExpForAllPatTy ma binder : erased, indices, mkHomoForAllCos [(mkNomReflCo ma, binder)] co)
+      | otherwise = ([], [], mkRepReflCo ty)
 
     nonforcing_pattern (L _ pat) = case pat of
       VarPat{} -> True
@@ -1628,14 +1630,14 @@ wildcards to that column's shared index 'Name'.
 
 -- | Check an erased suffix as an expression inside its runtime prefix.
 -- See Note [Erased suffixes in retained matches].
-splitRetainedSuffix :: Int -> [Id] -> MatchGroup GhcRn (LHsExpr GhcRn)
+splitRetainedSuffix :: Int -> [ExpPatType] -> [Id] -> MatchGroup GhcRn (LHsExpr GhcRn)
                      -> TcM (MatchGroup GhcRn (LHsExpr GhcRn))
-splitRetainedSuffix prefix indices group@(MG { mg_alts = L loc [L match_loc match]
+splitRetainedSuffix prefix erased indices group@(MG { mg_alts = L loc [L match_loc match]
                                      , mg_ext = ext })
   = do { let Match { m_pats = L pats_loc pats } = match
              (before, after) = split_prefix prefix pats
              inner = match { m_ctxt = LamAlt LamSingle, m_pats = L pats_loc after }
-       ; inner' <- alignInvisibleRetainedPatterns True [] indices (L match_loc inner)
+       ; inner' <- alignInvisibleRetainedPatterns True erased indices (L match_loc inner)
        ; let lambda = L match_loc (HsLam noAnn LamSingle
                         (MG { mg_alts = L loc [inner'], mg_ext = ext }))
              outer = match { m_pats = L pats_loc before
@@ -1647,7 +1649,7 @@ splitRetainedSuffix prefix indices group@(MG { mg_alts = L loc [L match_loc matc
       = let (before, after) = split_prefix (if isVisArgLPat pat then n-1 else n) ps
         in (pat : before, after)
     split_prefix n [] = pprPanic "splitRetainedSuffix: missing prefix" (ppr n)
-splitRetainedSuffix _ _ _ = panic "splitRetainedSuffix: multiple equations"
+splitRetainedSuffix _ _ _ _ = panic "splitRetainedSuffix: multiple equations"
 
 {- Note [Erased suffixes in retained matches]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1655,7 +1657,9 @@ Because 'MatchGroupTc' cannot interleave type or evidence lambdas between
 runtime value arguments, 'tcRetainedVarMatches' splits a single-equation match
 at an interior @forall@ or constraint context into an inner 'HsLam' checked at
 the suffix polytype, exposing any trailing invisible retained @Type@ binders
-via 'alignInvisibleRetainedPatterns'. The split is permitted only when no
+via 'alignInvisibleRetainedPatterns'. The erased binders before the exposed
+ones, as forall a in foreach n. forall a. foreach m., keep their @pat
+patterns there, so @m still meets the binder m. The split is permitted only when no
 remaining value patterns follow or when all preceding patterns are non-forcing
 (and @-XStrict@ is disabled), preserving Haskell argument demand (GHC Proposal
 #281).

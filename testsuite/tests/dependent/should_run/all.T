@@ -395,3 +395,4 @@ test('NativeClosedCallNoCodeObjects',
       extra_files(['NativeClosedCallDependencyCode.hs', 'NativeClosedCallDependencyCodeProv.hs'])],
      makefile_test, ['NativeClosedCallNoCodeObjects'])
 test('NativeIntLiteralDisplay', normal, ghci_script, ['NativeIntLiteralDisplay.script'])
+test('NativeInterleavedForEachForall', normal, compile_and_run, [''])

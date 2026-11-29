@@ -914,6 +914,9 @@ mkScopedSigBndrs sigs = \n -> lookupNameEnv env n `orElse` ([], [], [])
       = (pos, mapMaybe hsLTyVarName bndrs) : retained_scopes pos body
       | L _ (HsForEachTy _ bndrs body) <- ignoreParens ty
       = retained_scopes (pos + length bndrs) body
+      -- An erased invisible forall takes no value pattern.
+      | L _ (HsForAllTy { hst_tele = HsForAllInvis {}, hst_body = body }) <- ignoreParens ty
+      = retained_scopes pos body
       | otherwise = []
 
 {- Note [Invisible retained definitions]
@@ -927,6 +930,10 @@ Use the prefix after the outer context because complete-signature checking
 skolemises that context before checking value patterns. GHC.Tc.Gen.Match
 adds runtime patterns for this prefix once it has the checked domains.
 The renamed equations keep their written pattern list.
+
+The prefix can have erased invisible forall binders between the retained
+binders, as in foreach n. forall a. foreach m. Vec a n -> Vec a m -> Int.
+They take no value pattern, so m scopes over the definition too.
 
 A contiguous retained telescope can also put an invisible binder after
 visible retained binders. Count the preceding visible binders. Add the
