@@ -314,3 +314,7 @@ test('NativeClosedCallRuleLocal',
      [req_interp, req_rts_linker, only_ways(['normal']), extra_files(closed_rule_files)],
      multimod_compile_fail, ['NativeClosedCallRuleLocal', '-v0 -O1 ' + config.ghc_th_way_flags])
 test('NativeTypeVariableSomeFail', normal, compile_fail, [''])
+test('NativeIdentityRuleLocalO1', normal, compile_fail, ['-O1'])
+test('NativeIdentityRuleImportedO1',
+     [extra_files(['NativeIdentityRuleO1Prov.hs'])],
+     multimod_compile_fail, ['NativeIdentityRuleImportedO1', '-v0 -O1'])
