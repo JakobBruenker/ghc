@@ -2324,6 +2324,15 @@ pprTyTcApp ctxt_prec tc tys =
        , IA_Arg (IfaceLitTy (IfaceCharTyLit c)) (IfaceForAllTyFlag Required) IA_Nil <- tys
        -> text (show c) <> char '#'
 
+       -- An Int index 'I# n# prints as the numeral n, as a Char or Natural
+       -- index prints as its literal. See Note [Int literals in types] in
+       -- GHC.Tc.Gen.HsType.
+       | tc `ifaceTyConHasKey` intDataConKey
+       , isPromoted (ifaceTyConIsPromoted info)
+       , not debug
+       , IA_Arg (IfaceLitTy (IfaceIntPrimTyLit n)) _ IA_Nil <- tys
+       -> if n < 0 then maybeParen ctxt_prec opPrec (integer n) else integer n
+
        | IfaceTupleTyCon arity sort <- ifaceTyConSort info
        , not debug
        , arity == ifaceVisAppArgsLength tys

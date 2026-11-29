@@ -394,3 +394,4 @@ test('NativeClosedCallNoCodeObjects',
      [req_interp, req_rts_linker, only_ways(['normal']),
       extra_files(['NativeClosedCallDependencyCode.hs', 'NativeClosedCallDependencyCodeProv.hs'])],
      makefile_test, ['NativeClosedCallNoCodeObjects'])
+test('NativeIntLiteralDisplay', normal, ghci_script, ['NativeIntLiteralDisplay.script'])
