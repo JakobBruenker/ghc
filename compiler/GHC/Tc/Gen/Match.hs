@@ -1553,6 +1553,8 @@ tcRetainedVarMatches herald ctxt initial_ty source_pats = go [] initial_ty initi
       ParPat _ inner -> nonforcing_pattern inner
       AsPat _ _ inner -> nonforcing_pattern inner
       SigPat _ inner _ -> nonforcing_pattern inner
+      -- A retained @n pattern binds a variable. See tyPatToRetainedPat.
+      XPat (HsPatExpanded _ VarPat{}) -> True
       _ -> False
 
 -- | Check an ordinary arrow consumed by a new runtime lambda.

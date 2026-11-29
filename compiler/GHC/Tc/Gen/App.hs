@@ -2553,6 +2553,11 @@ tcInferInvisibleRetained tvs binder body args
       , Just kind <- abstractNativeIndices indices (varType next)
       = do { name <- newSysName (mkTyVarOcc "retained_argument")
            ; collect ((TermVarTy next, mkTyVar name kind) : indices) rest }
+      | ForAllTy _ (Bndr tv flag) rest <- coreFullView ty
+      , isTyVar tv, isInvisibleForAllTyFlag flag
+      , Just kind <- abstractNativeIndices indices (tyVarKind tv)
+      = do { name <- newSysName (nameOccName (getName tv))
+           ; collect ((mkTyVarTy tv, mkTyVar name kind) : indices) rest }
       | otherwise = return (indices, ty)
 
     select template variables pairs
@@ -2639,6 +2644,13 @@ insert the same runtime operand. Keep the written argument and its position
 for the usual cache and diagnostics. Emit usage once at Many and let the
 remaining application instantiate constraints with the chosen local Id.
 See Note [Retained application evidence].
+
+For quickLength :: foreach (n :: Nat). forall a. Vec a n -> Nat, an
+erased binder follows the invisible retained binder. Abstract it with a
+fresh match variable as well. Do not put it in the selected parameters.
+The domain Vec a n then matches Vec Char (Succ Zero). The remaining
+application instantiates a in the usual way. GHC Proposal #378 (§4.14)
+says that we could reverse the order of implicit arguments in quickLength.
 
 For appendHidden, the two consecutive invisible Nat binders precede
 Vec a n and Vec a m. Abstract each binder with a fresh template. Abstract
