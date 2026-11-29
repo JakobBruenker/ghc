@@ -102,6 +102,8 @@ test('NativeTypeLamLargeElim', normal, compile, ['-dcore-lint'])
 test('NativeHigherOrderLargeElim', normal, compile, ['-dcore-lint -dstg-lint'])
 test('NativeTypeCaseQuote', [req_th, only_ways(['normal'])],
      compile, [config.ghc_th_way_flags])
+test('NativeSourceCallQuote', [req_th, only_ways(['normal'])],
+     compile, [config.ghc_th_way_flags])
 
 test('NativeSourceCallIface',
      extra_files(['ClosedTableLibrary.hs',
