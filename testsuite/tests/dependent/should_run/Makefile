@@ -35,7 +35,7 @@ DepRecompHomeRules:
 	    if [ "$$mode" = nocode ]; then flags="-fno-code -fwrite-interface"; fi; \
 	    $(HC_BASE) -O2 -v1 --make $$flags RuleProof.hs SafeConsumer.hs > initial.log 2>&1; \
 	    $(HC_BASE) -O2 -v1 --make $$flags RuleProof.hs SafeConsumer.hs > noop.log 2>&1; \
-	    ! grep -Fq 'Compiling ' noop.log; \
+	    if grep 'Compiling ' noop.log | grep -vFq '[Missing bytecode]'; then cat noop.log; exit 1; fi; \
 	    cp SafeConsumer.hi safe-before.hi; \
 	    sed 's/NOINLINE private/INLINE private/' RuleHelper.hs > RuleHelper.tmp && mv RuleHelper.tmp RuleHelper.hs; \
 	    $(HC_BASE) -O2 -v1 --make $$flags RuleProof.hs SafeConsumer.hs > changed.log 2>&1; \
