@@ -1,0 +1,106 @@
+# Design Ambiguities and Their Resolutions
+
+This document records design questions where the sources for Dependent
+Haskell are silent, ambiguous, or in conflict with established practice.
+Each entry gives the sources, the resolution in GHC, the reason, and the
+status.
+
+The sources have this order of precedence:
+
+1. [GHC Proposal #378](https://github.com/ghc-proposals/ghc-proposals/blob/master/proposals/0378-dependent-type-design.rst)
+   (*Design for Dependent Types*).
+2. Accepted companion proposals.
+3. Eisenberg's PhD thesis (2016) and the ICFP 2017 specification paper.
+4. Established practice in other dependently typed languages.
+
+When a detail of the thesis has a high cost and other languages do not
+follow it, GHC follows
+[Idris 2](https://idris2.readthedocs.io/en/latest/tutorial/modules.html)
+and the
+[Lean 4 module system](https://lean-lang.org/doc/reference/4.25.0/The-Module-System/Visibility/).
+GHC already deviates from the Agda default for function bodies (see B1).
+
+## B. Function bodies and module boundaries
+
+Eisenberg's thesis, §4.4.6, separates the type of a function from its
+body:
+
+> If a user includes pred in an import/export list, only the name pred and
+> its type are involved. On the other hand, writing pred(..) (with a literal
+> (..) in the source code) in the import/export list also includes pred's
+> implementation.
+
+Proposal #378 does not discuss this topic.
+
+### B1. Default visibility of a body
+
+- **Sources:** The thesis rule applies to items in an export list. Agda
+  exports a body unless the definition is in an `abstract` or `opaque`
+  block. Idris 2 exports a body only for `public export`. Lean 4 exposes a
+  `def` body only with `@[expose]`.
+- **Resolution:** In a `-XDependentTypes` module with an export list, the
+  item `f` exports the name and the type of `f`. The item `f (..)` also
+  exports the body. A module without an export list exports all bodies,
+  because Haskell exports all names in that case. A module without
+  `-XDependentTypes` exports all bodies (the Opt-In Principle).
+- **Reason:** The thesis rule, Idris 2 and Lean 4 agree. The rule without
+  an export list follows the Haskell convention, like a Lean 4
+  `@[expose] public section`.
+- **Status:** Implemented. See `Note [Exporting function bodies]` in
+  `GHC.Tc.Gen.SourceTable`.
+
+### B2. Import lists and bodies
+
+- **Sources:** The thesis rule names "import/export list", so an import
+  list can also remove a body. Idris 2 and Lean 4 control bodies only at
+  the definition site. Lean 4 has `import all`, which adds bodies and never
+  removes them.
+- **Resolution:** An import list cannot remove a body that the defining
+  module exports. An import item `f (..)` has the same effect as `f`.
+- **Reason:** One interface serves all importers, and the solver uses the
+  equations of `f` wherever they are visible. With the thesis rule,
+  `import Prelude ((.))` would stop `(.)` from reducing in types. Idris 2
+  and Lean 4 do not have the import side of the rule.
+- **Status:** Implemented. This is a deviation from the thesis.
+
+### B3. An exported body that uses a hidden name
+
+- **Sources:** The thesis does not discuss this case. Idris 2: "`public
+  export` definitions cannot use `private` or `export` names". Lean 4: "No
+  information from the private scope can be used in the public scope".
+- **Resolution:** If the body of an item `f (..)` uses a function `g`
+  whose body is not exported, GHC reports an error at the definition of
+  `f`. The user exports `g (..)`, or exports `f` without `(..)`.
+  Constructors, types, and functions from modules without
+  `-XDependentTypes` are always permitted.
+- **Reason:** Idris 2 and Lean 4 agree. The rule exports no body that the
+  author did not export, and it needs no reachability analysis.
+- **Status:** Planned. At present GHC exports the equations of an
+  unexported function, so that an exported body can call it.
+
+### B4. Instance methods
+
+- **Sources:** The thesis does not discuss this case. Haskell exports all
+  instances. Lean 4 always exposes the body of an `instance`, and a single
+  field can be marked `private`. The Idris 2 documentation does not discuss
+  the visibility of implementations.
+- **Resolution:** Open. The two options are an error, as in B3, or a
+  method body that importers cannot reduce when it uses a hidden name.
+- **Reason:** Haskell has no syntax to hide one method of an instance. The
+  choice depends on how much existing code each option breaks.
+- **Status:** Open. The number of affected instances is being measured.
+
+### B5. Computation with a body that is not exported
+
+- **Sources:** The thesis: "hiding the implementation of pred would
+  prevent an importing module from writing safeTail". Idris 2 uses an
+  `export` definition only by its type. Lean 4: a constant without an
+  exposed body "cannot be unfolded".
+- **Resolution:** An importer treats a call of `f` as a stuck type when the
+  body of `f` is not exported. GHC also does not run the compiled code of
+  `f` to evaluate a closed call.
+- **Reason:** Without this, a closed call such as `f 4` still reveals the
+  body of `f`.
+- **Status:** Partly implemented. Open calls are stuck. A closed call of a
+  function without exported equations still runs its compiled code. A fix
+  is planned.

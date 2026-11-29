@@ -157,4 +157,5 @@ toList (fill 2)
 | Surface language and flags | [GHC User's Guide (`-XDependentTypes`)](../users_guide/exts/dependent_types.rst) |
 | Proposal conformance | [Proposal `#378` and companion proposals](PROPOSAL-378.md) |
 | Typed Core and `.hi` invariants | [Dependent Core specification](CORE.md) |
+| Design ambiguities and their resolutions | [Ambiguities](AMBIGUITIES.md) |
 | End-to-end runnable examples | [Showcase.hs](Showcase.hs), [Showcase.stdout](Showcase.stdout), [indexed vectors](examples/packed-vector/README.md), [qualified retained functions](examples/qualified-pi/README.md) |
