@@ -287,6 +287,7 @@ test('NativeBodyImportMinimal',
 test('NativeLambdaCapturesPolyFunction', normal, compile, ['-dcore-lint'])
 test('NativeCallSpineGiven', normal, compile, ['-dcore-lint'])
 test('NativeEmptyCaseWildcardRows', normal, compile, ['-Werror=incomplete-patterns -Werror=inaccessible-code'])
+test('NativeDependentCaseUnreachableNil', normal, compile, ['-Werror=incomplete-patterns -Werror=overlapping-patterns'])
 test('NativePartialRetainedClosed', normal, compile, ['-Werror=overlapping-patterns -Werror=inaccessible-code'])
 test('NativePartialRetainedStuck', normal, compile, ['-Werror=overlapping-patterns -Werror=inaccessible-code'])
 # See Note [Nested contexts in constructor signatures without DependentTypes]
