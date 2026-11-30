@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 
 -- TerminatingStlcEval without the TERMINATING pragma. Size-change
 -- termination cannot prove eval, so its calls stay opaque in types.

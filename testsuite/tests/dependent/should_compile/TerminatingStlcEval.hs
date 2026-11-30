@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 
 -- The typed lambda calculus of Eisenberg's thesis (section 3.1), with a real
 -- first-order substitution. eval is not structurally recursive: a beta step
