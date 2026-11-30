@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes, StandaloneKindSignatures #-}
+{-# LANGUAGE DependentTypes, StandaloneKindSignatures, NoListTuplePuns #-}
 {-# OPTIONS_GHC -fwrite-source-equations -fno-enable-rewrite-rules #-}
 module DependentHoleFits where
 

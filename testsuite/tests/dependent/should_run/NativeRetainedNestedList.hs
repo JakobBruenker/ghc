@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 
 -- A retained field is the result index of its constructor, and its domain
 -- reaches one datatype at two instantiations: List E reaches List T through

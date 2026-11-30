@@ -2742,7 +2742,7 @@ xFlagsDeps = concatMap makeExtensionFlags [minBound .. maxBound]
              , (NotDeprecated, FlagSpec "ExtendedLet" LangExt.DependentTypes nop AllModes)
              ]
 
--- | Enable the core dependent-types extension bundle and disable list and tuple puns.
+-- | Enable the core dependent-types extension bundle.
 -- See Note [Proposal #378 DependentTypes bundle and telescopes].
 setDependentTypesBundle :: TurnOnFlag -> DynP ()
 setDependentTypesBundle False = return ()
@@ -2762,7 +2762,6 @@ setDependentTypesBundle True  = do
     , LangExt.RequiredTypeArguments
     , LangExt.ExplicitNamespaces
     ]
-  unSetExtensionFlag LangExt.ListTuplePuns
   upd $ \dflags ->
     let in_ghc_internal =
           homeUnitId_ dflags == ghcInternalUnitId ||
@@ -2776,9 +2775,12 @@ setDependentTypesBundle True  = do
 GHC Proposal #378 (Section 4.12) and GHC Proposal #102 specify one umbrella
 extension, -XDependentTypes. Enabling -XDependentTypes activates
 the standard dependent-types extension bundle
-in setDependentTypesBundle. It also disables ListTuplePuns so that list and
-tuple syntax in types follows GHC Proposal #475. Users can re-enable
-ListTuplePuns with a later pragma or flag.
+in setDependentTypesBundle. It does not disable ListTuplePuns: a module that
+adds -XDependentTypes keeps its list and tuple syntax, such as
+`main :: IO ()`. #378 says only that programmers "may find it convenient to
+avoid punning". A module that writes list and tuple values in types enables
+NoListTuplePuns (GHC Proposal #475) itself. See entry E1 of
+docs/dependent-haskell/IMPLEMENTATION-NOTES.md.
 
 MakeDynFlagsConsistent also enables Opt_WriteSourceEquations by default when
 DependentTypes is active outside the ghc-internal home unit. When

@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes, MagicHash, TypeFamilies, UnboxedTuples #-}
+{-# LANGUAGE DependentTypes, MagicHash, TypeFamilies, UnboxedTuples, NoListTuplePuns #-}
 module NativeUnboxedTupleNoPuns (FstUNP, SndUNP, p1, p2) where
 import Data.Type.Equality ((:~:)(Refl))
 

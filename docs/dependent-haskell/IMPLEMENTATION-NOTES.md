@@ -7,6 +7,9 @@ Dependent Haskell:
   sources are silent, ambiguous, or in conflict with established practice.
   Each entry gives the sources, the resolution in GHC, the reason, and the
   status.
+- **Extensions** (section E): decisions about extensions and the flags that
+  they imply, where the sources leave the choice open. Each entry gives the
+  sources, the resolution, the reason, and the status.
 - **Known limitations** (section L): programs that the sources allow but
   that GHC does not accept yet, or accepts only in part. Each entry gives
   the limit, the reason, the workaround, and the status.
@@ -139,6 +142,22 @@ Proposal #378 does not discuss this topic.
   function without equations whose body is withheld with `WithheldBodyId`,
   and GHC refuses to run its compiled code in a closed call. See
   `Note [Exporting function bodies]` in `GHC.Tc.Gen.SourceTable`.
+
+## E. Extensions
+
+### E1. `DependentTypes` and list and tuple puns
+
+- **Sources:** #378 is silent on whether `-XDependentTypes` implies
+  `NoListTuplePuns` (GHC Proposal #475). It says only that "DH programmers
+  may find it convenient to avoid punning".
+- **Resolution:** `-XDependentTypes` does not imply `NoListTuplePuns`. A
+  module that writes lists or tuples as values in types enables
+  `NoListTuplePuns` itself, or uses the promoted forms `'[x, y]` and
+  `'(x, y)`.
+- **Reason:** Consistency and least surprise. No other implied extension
+  changes how existing code parses, and a user who adds `DependentTypes` to
+  the extensions of a package keeps a working `main :: IO ()`.
+- **Status:** Implemented.
 
 ## L. Known limitations
 

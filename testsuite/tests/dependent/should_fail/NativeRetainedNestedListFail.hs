@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 
 -- The retained field of a nested domain must equal the result index.
 module NativeRetainedNestedListFail where

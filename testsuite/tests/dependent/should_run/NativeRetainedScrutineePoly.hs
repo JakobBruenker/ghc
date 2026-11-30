@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 {-# OPTIONS_GHC -fno-enable-rewrite-rules #-}
 module Main (main) where
 

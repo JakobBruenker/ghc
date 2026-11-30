@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 -- A constructor with a retained field 'k' can appear in a type when a later
 -- field mentions 'k' below another type constructor (here 'List'), as it can
 -- when 'k' is the final argument of the field type ('Ty k').

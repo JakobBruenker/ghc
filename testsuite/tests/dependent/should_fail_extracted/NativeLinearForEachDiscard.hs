@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes, LinearTypes #-}
+{-# LANGUAGE DependentTypes, LinearTypes, NoListTuplePuns #-}
 module NativeLinearForEachDiscard where
 import Data.Proxy (Proxy (..))
 import GHC.Tuple (Unit)

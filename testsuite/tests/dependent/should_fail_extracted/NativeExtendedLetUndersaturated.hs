@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 module NativeExtendedLetUndersaturated where
 import GHC.Tuple (Tuple2)
 bad :: Int

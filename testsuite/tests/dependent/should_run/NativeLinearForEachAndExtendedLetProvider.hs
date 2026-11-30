@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes, LinearTypes #-}
+{-# LANGUAGE DependentTypes, LinearTypes, NoListTuplePuns #-}
 module NativeLinearForEachAndExtendedLetProvider
   ( Nat (..)
   , Vec (..)

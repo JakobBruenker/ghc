@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 module NativeRetainedScrutineeUncertified where
 import Data.Type.Equality ((:~:)(Refl))
 import GHC.Types (List)

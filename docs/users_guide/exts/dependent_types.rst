@@ -13,7 +13,7 @@ Dependent types
               :extension:`TypeApplications`, :extension:`TypeAbstractions`,
               :extension:`StandaloneKindSignatures`, :extension:`EmptyCase`,
               :extension:`Modifiers`, :extension:`RequiredTypeArguments`,
-              :extension:`ExplicitNamespaces`, :extension:`NoListTuplePuns`
+              :extension:`ExplicitNamespaces`
     :since: 10.2
     :status: Experimental
 
@@ -57,9 +57,15 @@ Dependent types
 GHC disables :extension:`DependentTypes` by default. Enabling
 :extension:`DependentTypes` turns on :ghc-flag:`-fwrite-source-equations` by
 default. Pass :ghc-flag:`-fno-write-source-equations` to disable
-source-equation publication. Place a ``No...`` flag or pragma (or
-:extension:`ListTuplePuns`) after :extension:`DependentTypes` to override any
-implied extension.
+source-equation publication. Place a ``No...`` flag or pragma after
+:extension:`DependentTypes` to override any implied extension.
+
+:extension:`DependentTypes` does not imply :extension:`NoListTuplePuns`, so
+adding it to a module or to the extensions of a package keeps list and tuple
+syntax such as ``main :: IO ()``. A module that writes lists or tuples as
+values in types, as in ``Vec a [1, 2]`` or ``f (x, y)``, enables
+:extension:`NoListTuplePuns` itself, or writes the promoted forms ``'[1, 2]``
+and ``'(x, y)``.
 
 These extensions enable ``foreach``, ``exists``, and ``some`` in types, and
 ``foreach`` also in required type argument positions. With
@@ -1001,9 +1007,9 @@ implies :extension:`ExistentialTypes`, :extension:`ExtendedLet`,
 :extension:`TypeApplications`, :extension:`TypeAbstractions`,
 :extension:`StandaloneKindSignatures` (which disables :extension:`CUSKs`),
 :extension:`EmptyCase`, :extension:`Modifiers`,
-:extension:`RequiredTypeArguments`, :extension:`ExplicitNamespaces`, and
-:extension:`NoListTuplePuns`. A later ``No...`` or :extension:`ListTuplePuns`
-flag or pragma overrides any implied extension. :extension:`DependentTypes` also
+:extension:`RequiredTypeArguments`, and :extension:`ExplicitNamespaces`. It
+does not imply :extension:`NoListTuplePuns`. A later ``No...`` flag or pragma
+overrides any implied extension. :extension:`DependentTypes` also
 permits unsaturated type-family and type-synonym applications at unmatchable
 arrow kinds without implying :extension:`TypeFamilies` or
 :ghc-flag:`-fprint-explicit-matchabilities`.

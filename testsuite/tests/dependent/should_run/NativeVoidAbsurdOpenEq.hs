@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 module Main (main) where
 
 import Control.Exception (ErrorCall (..), evaluate, throwIO, try)

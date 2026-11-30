@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 -- Promote, construct and match retained constructors whose later fields
 -- mention the retained binder anywhere, from another module.
 module Main where
