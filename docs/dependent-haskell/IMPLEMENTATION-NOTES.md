@@ -7,6 +7,9 @@ Dependent Haskell:
   sources are silent, ambiguous, or in conflict with established practice.
   Each entry gives the sources, the resolution in GHC, the reason, and the
   status.
+- **Constructor telescopes** (section C): the order of fields, equalities
+  and binders in a constructor type. Each entry gives the sources, the
+  resolution, the reason, and the status.
 - **Extensions** (section E): decisions about extensions and the flags that
   they imply, where the sources leave the choice open. Each entry gives the
   sources, the resolution, the reason, and the status.
@@ -142,6 +145,47 @@ Proposal #378 does not discuss this topic.
   function without equations whose body is withheld with `WithheldBodyId`,
   and GHC refuses to run its compiled code in a closed call. See
   `Note [Exporting function bodies]` in `GHC.Tc.Gen.SourceTable`.
+
+## C. Constructor telescopes
+
+### C1. An equality after a retained field
+
+- **Sources:** The thesis, §3.1, has constructors with "an equality
+  constraint after a runtime argument", for example
+  `Stepped :: Π (e' :: Expr '[] ty) → ('eval e ∼ 'eval e') ⇒ StepResult e`,
+  and says that "generalizing this form poses no real difficulty". In Pico
+  (thesis, §5), "later binders may depend on earlier ones". In the core
+  language of the ICFP 2017 paper, a coercion abstraction can occur under a
+  relevant abstraction. Proposal #378 does not discuss this case. Proposal
+  #402 permits "a free order of quantifiers".
+- **Resolution:** A constructor with a `foreach` field can have a context
+  of `(~)` constraints after its last field. The constraints can mention
+  the fields. The worker takes the coercions after the fields, and a match
+  gives them as Givens after the field patterns.
+- **Reason:** The equality mentions a field, so its evidence must come
+  after that field. The coercions have no runtime representation.
+- **Status:** Implemented. A class constraint after a field, a context
+  between fields, a `forall` after a field, and a trailing context together
+  with a prefix context or an existential are not supported yet.
+
+### C2. A result index computed from a retained field
+
+- **Sources:** The thesis, Proposal #378 and the ICFP 2017 paper do not
+  discuss this case. Stock GHC accepts the singleton form
+  `SNat z -> Cmp m (Plus m (S z))`.
+- **Resolution:** A result argument can be any type that mentions the
+  retained fields, for example `Cmp m (plus m (S z))`. GHC makes a fresh
+  parameter and the equality `n ~ plus m (S z)`, as for an ordinary GADT.
+- **Reason:** This gives parity with stock GHC. A match gives the equality
+  but does not determine the field from the index.
+- **Status:** Implemented.
+
+### C3. Promotion of a constructor with a field equality
+
+- **Resolution:** GHC rejects the promotion of a constructor with an
+  equality context after its fields.
+- **Status:** Limitation. See L1 for the sources, the reason and the
+  workaround.
 
 ## E. Extensions
 
