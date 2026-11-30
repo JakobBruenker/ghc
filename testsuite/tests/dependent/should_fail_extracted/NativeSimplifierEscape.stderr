@@ -12,7 +12,7 @@ NativeSimplifierEscape.hs:6:57: error: [GHC-25897]
       In the expression: case builder b of Payload value _ -> value
     • Relevant bindings include
         value :: t0 (bound at NativeSimplifierEscape.hs:6:46)
-        unpacked_a1Bi :: Bool -> Payload t0 (bound at <no location info>)
+        unpacked_a1B7 :: Bool -> Payload t0 (bound at <no location info>)
         escape :: RankedBuilder -> Bool -> a
           (bound at NativeSimplifierEscape.hs:6:1)
 

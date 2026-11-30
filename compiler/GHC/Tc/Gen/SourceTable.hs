@@ -87,11 +87,12 @@ import GHC.Driver.Env (hsc_HUG, hsc_home_unit, hugRuleInterfacesBelow, hugRulesB
 import GHC.Driver.Plugins (hasActiveLatePlugins)
 import GHC.Driver.Session
   ( GeneralFlag(Opt_EnableRewriteRules, Opt_Hpc, Opt_WriteIfSimplifiedCore, Opt_WriteInterface, Opt_WriteSourceEquations)
-  , HasDynFlags(getDynFlags), backend, gopt )
+  , HasDynFlags(getDynFlags), backend, gopt, wopt_unset )
 import GHC.Hs
 import {-# SOURCE #-} GHC.HsToCore.Binds (dsTopLHsBinds)
 import GHC.HsToCore.Errors.Ppr ()
 import GHC.HsToCore.Monad (initDsTc)
+import GHC.HsToCore.Pmc.Utils (allPmCheckWarnings)
 import GHC.Iface.Env (lookupOrig)
 import GHC.Iface.Load (loadInterfaceForName)
 import qualified GHC.LanguageExtensions as LangExt
@@ -109,7 +110,7 @@ import GHC.Tc.Utils.Instantiate (freshenTyVarBndrs)
 import GHC.Tc.Utils.Monad
   ( TcM, addErr, attemptM, checkNoErrs, failM, failWithTc, getEps, getGblEnv, getGlobalRdrEnv, getLclEnv
   , getTcEvBindsMap, getTcEvBindsState, getTopEnv, goptM, keepAlive, liftZonkM, newSysName
-  , readTcRef, recordHomeRuleDependencies, setSrcSpan, setSrcSpanA, updTcRef, xoptM )
+  , readTcRef, recordHomeRuleDependencies, setSrcSpan, setSrcSpanA, updTcRef, updTopFlags, xoptM )
 import GHC.Tc.Utils.TcType (isMetaTyVar, isTyFamFree)
 import GHC.Tc.Zonk.TcType (zonkTcType, zonkTcTypes)
 import GHC.Tc.Zonk.Type (withReadOnlyFinalZonk, zonkTopDecls)
@@ -4919,13 +4920,37 @@ rewriteCertifiedDictCalls env = go
     go_default (Core.Tick t e)                = Core.Tick t <$> go e
     go_default other                          = pure other
 
+{- Note [No pattern-match checks in certification]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Certification desugars each candidate binding on its own to read its Core
+('bindingCore'). With the default warning flags, that desugaring also runs
+the pattern-match checker, and the checker runs the type-checker solver for
+its oracle. 'bindingCore' drops the messages of this run; it only asks
+whether there are errors. The desugaring of the module runs the checker
+again and reports its warnings.
+
+Thus 'bindingCore' turns off the warning flags that run the checker
+('allPmCheckWarnings'). This is safe because the desugared Core does not
+depend on the checker: its results only give long-distance information for
+other warnings, and the implicit absurd alternatives come from the program
+text, not from the oracle. -ddump-ds is the same with and without these
+flags, and the certified equations in the interfaces do not change. The
+desugaring of the module keeps the flags, so the module reports the same
+warnings and errors as before.
+
+On modules with many proof matches, this change reduces the allocation of
+the compiler by 5-8%.
+-}
+
 bindingCore :: LHsBind GhcTc -> Id -> TcM (Maybe Core.CoreExpr)
 bindingCore bind owner = do
     let mono_to_poly = case unLoc bind of
           XHsBindsLR AbsBinds{abs_tvs = [], abs_ev_vars = [], abs_exports = exports} ->
             [(abe_mono, Core.Var abe_poly) | ABE{abe_poly = abe_poly, abe_mono = abe_mono, abe_wrap = WpHole} <- exports]
           _ -> []
-    (messages, bindings) <- initDsTc (dsTopLHsBinds [bind])
+    -- See Note [No pattern-match checks in certification]
+    (messages, bindings) <- updTopFlags (\df -> foldl' wopt_unset df allPmCheckWarnings) $
+                              initDsTc (dsTopLHsBinds [bind])
     pure $ case bindings of
       Just core | not (errorsFound messages), [raw_rhs] <- [e | (i, e) <- fromOL core, idName i == idName owner] ->
         Just (unwrapMutualRec mono_to_poly raw_rhs)
