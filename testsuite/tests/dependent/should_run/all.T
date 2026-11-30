@@ -427,3 +427,4 @@ test('NativeBodyExportClosed',
      multimod_compile_and_run, ['NativeBodyExportClosed', config.ghc_th_way_flags])
 # A port of the Hasochism programs by Jakob Bruenker. See the test header.
 test('HasochismDependent', normal, compile_and_run, ['-dcore-lint'])
+test('NativeInvisRetainedRequiredArg', normal, compile_and_run, ['-dcore-lint'])

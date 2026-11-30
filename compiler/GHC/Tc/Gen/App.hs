@@ -2674,6 +2674,17 @@ expected type in the same way when no value argument remains. Inference
 mode has no expected type. GHC Proposal #378 (§4.4) says that at call
 sites the compiler works out a suitable Nat for foreach (n :: Nat).
 
+An outer erased parameter can still be a metavariable at this point. For
+
+  trunc :: forall x. foreach (m :: Nat). forall (n :: Nat) -> Vec (Add m n) x -> Vec m x
+
+the result Vec m x0 matches Vec (Succ Zero) Int only after x0 := Int.
+tcPreUnifyRetainedSpine makes this assignment from the expected result
+type and from the declared argument types. It steps over a required type
+binder such as forall (n :: Nat) ->. The binder consumes one written
+argument. That argument is a type, so it has no value domain. Put the
+binder in the crossed set, because the result can mention it.
+
 For quickLength :: foreach (n :: Nat). forall a. Vec a n -> Nat, an
 erased binder follows the invisible retained binder. Abstract it with a
 fresh match variable as well. Do not put it in the selected parameters.
@@ -4807,6 +4818,7 @@ tcPreUnifyRetainedSpine fun_orig inst_final mb_exp fun_ty0 val_args = do
           DepFunTy DepFunInvisible b r -> peel_result (extendVarSet crossed b) n r
           DepDictTy d r                -> peel_result (extendVarSet crossed d) n r
           DepFunTy DepFunVisible b r   -> peel_result (extendVarSet crossed b) (n - 1) r
+          ForAllTy _ (Bndr tv Required) r -> peel_result (extendVarSet crossed tv) (n - 1) r
           FunTy af _ _ _ r
             | isInvisibleFunArg af     -> peel_result crossed n r
             | otherwise                -> peel_result crossed (n - 1) r
@@ -4820,6 +4832,8 @@ tcPreUnifyRetainedSpine fun_orig inst_final mb_exp fun_ty0 val_args = do
       FunTy af _ _ _ r | isInvisibleFunArg af -> collect_domains crossed va r
       DepFunTy DepFunVisible b r   ->
         (crossed, True, varType b, v) : collect_domains (extendVarSet crossed b) vs r
+      -- A required type argument has no value domain.
+      ForAllTy _ (Bndr tv Required) r -> collect_domains (extendVarSet crossed tv) vs r
       FunTy _ _ _ dom r            ->
         (crossed, False, dom, v) : collect_domains crossed vs r
       _ -> []
