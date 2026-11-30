@@ -68,7 +68,7 @@ import GHC.Core.TyCon
 import GHC.Core.Type
 import GHC.Hs
 import GHC.Types.Basic (DefMethSpec (..), TupleSort (..))
-import GHC.Types.Id (idInfo, idType, setIdType)
+import GHC.Types.Id (idType, setIdType)
 import GHC.Types.Id.Info (invisibleRetainedIdInfo)
 import GHC.Types.Name
 import GHC.Types.Name.Reader (mkVarUnqual)
