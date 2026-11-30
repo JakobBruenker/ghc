@@ -1427,7 +1427,7 @@ renameSig ctxt sig@(SCCFunSig (_, st) v s)
         ; let new_s = fmap rnStringLit <$> s
         ; return (SCCFunSig (noAnn, st) new_v new_s, emptyFNs) }
 
--- See Note [Pragmas of DependentTypes] in GHC.Parser.Lexer.
+-- See Note [The TERMINATING pragma] in GHC.Tc.Gen.SourceTable.
 renameSig ctxt sig@(TerminatingSig (_, st) v)
   = do  { new_v <- lookupSigOccRn ctxt sig v
         ; env <- getGblEnv

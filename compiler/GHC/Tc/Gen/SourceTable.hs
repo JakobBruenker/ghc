@@ -5058,6 +5058,36 @@ nominalBindPrecheck binding = do
         (cevs :) . concat <$> traverse checkPat (hsConPatArgs details)
       _ -> Nothing
 
+{- Note [The TERMINATING pragma]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A nominal source table normally needs a termination proof: size-change
+termination (Note [Size-change termination for nominal source tables])
+must accept its self-calls. Without a proof, the function has no equations
+and stays opaque in types, as a partial def in Lean 4.
+
+Under DependentTypes, the pragma {-# TERMINATING f #-} asserts that f
+terminates, as the pragma of the same name does in Agda. GHC then publishes
+the equations of f without the size-change check. Reduction in types then
+relies on the reduction-depth limit, as Eisenberg's thesis (section 4.4.7)
+describes: "GHC counts reduction steps and halts with an error message if
+the count gets too high". A function that does not terminate gives a
+reduction stack overflow, and GHC does not hang.
+
+Consistency does not depend on termination. The rows of a table come from
+complete constructor splits: expandCaseDefaults expands a DEFAULT branch
+into the missing constructors, and completeCase requires all of them. So the
+equations are pairwise apart, as for the instances of an open type family.
+
+The pragma changes only the termination check. Every other check of the
+certifier still applies, so a function outside the certified fragment stays
+opaque. For a mutual group, every member must carry the pragma. The renamer
+records the names in tcg_terminating and accepts the pragma only at the top
+level. Without DependentTypes the lexer does not know the pragma (Note
+[Pragmas of DependentTypes] in GHC.Parser.Lexer), as in stock GHC. The
+advisory totality report does not read the pragma, so it still reports the
+function as unknown.
+-}
+
 sourceTableTyCons :: Bool -> Bool -> LHsBinds GhcTc -> TcM [(Id, TyCon)]
 sourceTableTyCons local final_exports raw_binds = do
     let binds = unpackSourceBinds raw_binds
@@ -5066,6 +5096,9 @@ sourceTableTyCons local final_exports raw_binds = do
     rules <- goptM Opt_EnableRewriteRules
     dflags <- getDynFlags
     env <- getGblEnv
+    -- See Note [The TERMINATING pragma].
+    terminating <- readTcRef (tcg_terminating env)
+    let asserted owner = dep_types && idName owner `elemNameSet` terminating
     let generates_code = backendGeneratesCode (backend dflags)
         produces_iface = gopt Opt_WriteInterface dflags || not (isOneShot (ghcMode dflags))
     no_code_final <- if generates_code || not final_exports || not produces_iface ||
@@ -5177,7 +5210,7 @@ sourceTableTyCons local final_exports raw_binds = do
                 , ccs_allow_tail_self = dep_types && not strict, ccs_allow_sct_self = dep_types && not strict
                 , ccs_allow_top_apply = dep_types && not strict, ccs_allow_guard = dep_types && not strict
                 , ccs_allow_call_self = True, ccs_check_kind_public = False }
-          case compileCoreEquations spec owner opt_rhs >>= checkNominalCoreShape strict of
+          case compileCoreEquations spec owner opt_rhs >>= checkNominalCoreShapeWithSct strict (not (asserted owner)) of
             Just cct -> do
               mb_pub <- case if final_exports then sourceTableOccurrence env owner >>= sourceTableId_maybe else Nothing of
                 Just existing -> pure (Just (existing, []))
@@ -5242,7 +5275,8 @@ sourceTableTyCons local final_exports raw_binds = do
                           mb_ccts = [ compileCoreEquations spec o opt_r >>= checkNominalCoreShapeWithSct False False
                                     | (o, _, opt_r, _) <- members ]
                       case sequence mb_ccts of
-                        Just ccts | checkMutualSizeChangeTermination (zip ph_tcs ccts) -> do
+                        Just ccts | all (\(o, _, _, _) -> asserted o) members
+                                    || checkMutualSizeChangeTermination (zip ph_tcs ccts) -> do
                           mb_raw_pubs <- zipWithM (\(o, _, _, _) cct ->
                             case if final_exports then sourceTableOccurrence env o >>= sourceTableId_maybe else Nothing of
                               Just existing -> pure (Just (existing, []))

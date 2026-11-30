@@ -1,0 +1,6 @@
+TerminatingNominal.hs:20:1: warning: [GHC-92842] [-Wnon-total-bindings (in -Wtotality)]
+    Binding ‘log2’ could not be verified as structurally total (non-structural recursive call).
+
+TerminatingNominal.hs:33:1: warning: [GHC-92842] [-Wnon-total-bindings (in -Wtotality)]
+    Binding ‘retained’ could not be verified as structurally total (calls non-total local function).
+

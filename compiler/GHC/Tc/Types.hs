@@ -722,6 +722,7 @@ data TcGblEnv
 
         tcg_terminating :: !(TcRef NameSet),
           -- ^ The functions of this module with a TERMINATING pragma.
+          -- See Note [The TERMINATING pragma] in GHC.Tc.Gen.SourceTable.
 
         tcg_local_open_demands :: Maybe (TcRef [(Name, SrcSpan)]),
           -- ^ Record only the local term heads admitted by the source group renamer.
