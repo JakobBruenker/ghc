@@ -277,6 +277,7 @@ test('NativeTotalityFail', normal, compile_fail, ['-Werror=totality'])
 test('NativeTotalityCoverageFail', normal, compile_fail, ['-Werror=non-total-bindings'])
 test('NativeTotalityRejected', normal, compile_fail, ['-Werror=totality'])
 test('NativeTotalityRuleFail', normal, compile_fail, ['-Werror=non-total-bindings'])
+test('NativeTotalityTerminating', normal, compile_fail, ['-Werror=non-total-bindings'])
 test('NativeTotalityImports',
      extra_files(['NativeTotalityImportsProv.hs', 'NativeTotalityImportsPlain.hs',
                   'NativeTotalityImportsBoot.hs', 'NativeTotalityImportsBoot.hs-boot']),

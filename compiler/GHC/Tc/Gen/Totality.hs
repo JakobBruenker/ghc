@@ -151,6 +151,7 @@ import Control.DeepSeq (rnf)
 import Control.Exception (catch, evaluate)
 import Control.Monad (mfilter)
 import Data.Data (Data, cast, gmapQ)
+import Data.IORef (readIORef)
 import Data.List (sortBy)
 import qualified Data.List as List
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
@@ -284,6 +285,11 @@ violations:
   * a foreign call, a primitive operation that can fail
     ('primOpOkForSpeculation'), and `unsafeEqualityProof`, `unsafeCoerce#`
     and the method of `WithDict`;
+  * a TERMINATING pragma on the function. The pragma asserts termination,
+    and the check does not take an assertion as a proof, also when it could
+    prove the function total (see Note [The TERMINATING pragma] in
+    GHC.Tc.Gen.SourceTable). A type-valued function with the pragma has a
+    certified table without a termination check, so it is not total either;
   * a method selection on a dictionary that the binding does not bind, and
     an occurrence of a dictionary function or of a dictionary that the
     module binds at the top level. Instances are not checked yet. Equality
@@ -354,6 +360,8 @@ data TotalityReason
   | UnsafeId !Name
   | RuleHead
     -- ^ A rewrite rule of the module can replace the calls of the binding
+  | AssertedTermination
+    -- ^ A TERMINATING pragma asserts that the binding terminates
   | UncheckedLargeElim
   | UnsupportedBinding
 
@@ -381,6 +389,7 @@ reasonRank r = case r of
   UnsafePrimOp {}        -> 9
   UnsafeId {}            -> 9
   RuleHead               -> 6
+  AssertedTermination    -> 5
   UncheckedLargeElim     -> 10
   UnsupportedBinding     -> 10
 
@@ -419,6 +428,7 @@ instance Outputable TotalityReason where
                                <+> text "which can fail"
     UnsafeId n            -> text "uses" <+> quotes (ppr n)
     RuleHead              -> text "a rewrite rule can replace its calls"
+    AssertedTermination   -> text "a TERMINATING pragma asserts its termination; GHC does not check it"
     UncheckedLargeElim    -> text "the type-level equations are not certified"
     UnsupportedBinding    -> text "the binding could not be desugared"
     where
@@ -451,6 +461,7 @@ pprReasonKind k culprit = case k of
   ReasonLargeElim          -> text "type-valued functions are not checked yet"
   ReasonUnsupported        -> text "the binding could not be checked"
   ReasonSourceImport       -> text "calls" <+> named <+> text "through a {-# SOURCE #-} import"
+  ReasonAssertedTermination -> text "a TERMINATING pragma asserts its termination"
   where
     named = maybe (text "a function") (quotes . ppr) culprit
 
@@ -513,6 +524,7 @@ checkModuleTotality hsc_env tcg_env = do
       want_record    = gopt Opt_WriteTotality dflags
 
   eps <- hscEPS hsc_env
+  asserted <- readIORef (tcg_terminating tcg_env)
   home_rules <- hugRulesBelow hsc_env (homeUnitId (hsc_home_unit hsc_env))
                   (GWIB (moduleName (tcg_mod tcg_env)) NotBoot)
   let units    = hsc_units hsc_env
@@ -540,6 +552,7 @@ checkModuleTotality hsc_env tcg_env = do
               , cc_rule_heads = untrustedRuleHeads hsc_env tcg_env
               , cc_rewritten  = \v -> any (not . trustedClosedRule units) (getRules rule_env v)
               , cc_source_import = sourceImported tcg_env
+              , cc_asserted   = asserted
               , cc_certified  = \n -> case lookupTypeEnv (tcg_type_env tcg_env) n of
                   Just (AnId v) | SourceTableId {} <- idDetails v -> True
                   _                                               -> False
@@ -688,6 +701,7 @@ reasonKind r = case r of
   NoDecrease {}          -> ReasonNoDecrease
   TooManyGraphs          -> ReasonTooManyGraphs
   RuleHead               -> ReasonRuleHead
+  AssertedTermination    -> ReasonAssertedTermination
   CallsNotTotal {}       -> ReasonCallsNotTotal
   CallsUnclassified {}   -> ReasonCallsNotTotal
   CallsImported {}       -> ReasonCallsNotTotal
@@ -909,6 +923,8 @@ data ClassifyCtx = ClassifyCtx
   , cc_non_pos  :: !(TyCon -> Bool)
   , cc_rule_heads :: !NameSet
     -- ^ The heads of the rewrite rules of the module that GHC does not trust
+  , cc_asserted :: !NameSet
+    -- ^ The functions of the module with a TERMINATING pragma
   , cc_certified :: Name -> Bool
     -- ^ Does the function have a certified source table?
   , cc_source_import :: Name -> Bool
@@ -1096,6 +1112,7 @@ analyseUnit ctx status_env members =
           , nd_extra = [ r | (tb, bc') <- members, tbName tb == idName b, Just r <- [bc_coverage bc'] ]
                        ++ [ UncheckedLargeElim | isLargeElim (idType b), not (cc_certified ctx (idName b)) ]
                        ++ [ RuleHead | idName b `elemNameSet` cc_rule_heads ctx ]
+                       ++ [ AssertedTermination | idName b `elemNameSet` cc_asserted ctx ]
                        ++ mapMaybe (castReason ctx) rhs_cos
           }
       | (b, rhs, bc) <- top_pairs

@@ -815,8 +815,9 @@ pragma, it reduces to ``Succ (Succ Zero)``.
 - The pragma changes only the termination check. A function outside the
   fragment that GHC can compile to equations still does not reduce.
 - For mutually recursive functions, each function needs the pragma.
-- The pragma does not change :ghc-flag:`-Wtotality`. An asserted function is
-  not proved total, so the report still names it.
+- The pragma does not make a function total for :ghc-flag:`-Wtotality`. An
+  asserted function is not proved total, so the report names it as
+  ``unknown``, also when the check could prove it, and so are its callers.
 - The pragma is allowed under :extension:`Safe`. Its equations do not overlap,
   so a false assertion can make type checking fail, but it cannot make it
   unsound.

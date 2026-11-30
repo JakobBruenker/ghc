@@ -58,6 +58,7 @@ data ReasonKind
   | ReasonLargeElim
   | ReasonUnsupported
   | ReasonSourceImport
+  | ReasonAssertedTermination
   deriving (Eq, Enum, Bounded)
 
 instance Outputable TotalityInfo where
@@ -90,6 +91,7 @@ instance Outputable ReasonKind where
     ReasonLargeElim          -> "large-elimination"
     ReasonUnsupported        -> "unsupported"
     ReasonSourceImport       -> "source-import"
+    ReasonAssertedTermination -> "asserted-termination"
 
 instance NFData TotalityInfo where
   rnf TotalityUnchecked       = ()
