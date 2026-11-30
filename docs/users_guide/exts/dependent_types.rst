@@ -1012,9 +1012,11 @@ the warning group :ghc-flag:`-Wtotality`, or the dump flag
     A call of an imported function uses the verdict that its module
     recorded with :ghc-flag:`-fwrite-totality`. A function of a module
     that recorded no verdicts, or of a ``{-# SOURCE #-}`` import, makes
-    the caller ``unknown``. Instances and type-valued functions are not
-    checked yet, so a binding that uses them is ``unknown``. The check
-    does not check productivity: ``ones = 1 : ones`` is ``unknown``.
+    the caller ``unknown``. A function whose result is a type is
+    ``total`` when GHC certifies its equations for use in types, because
+    the certification checks that they terminate. Instances are not checked
+    yet, so a binding that uses one is ``unknown``. The check does not check
+    productivity: ``ones = 1 : ones`` is ``unknown``.
 
 Standard GHC plugins (:ghc-flag:`-fplugin=⟨module⟩`) work with
 :extension:`DependentTypes`: source, renamer, splice, driver, interface,

@@ -5,6 +5,7 @@
 module NativeTotalityRejected where
 
 import Data.List (List)
+import Data.Kind (Type)
 import Data.Void (Void)
 
 data Nat = Zero | Succ Nat
@@ -63,3 +64,7 @@ selfApp b = case b of MkBad g -> g b
 
 boom :: Void
 boom = selfApp (MkBad selfApp)
+
+-- A type-valued function whose equations GHC does not certify.
+loopT :: Nat -> Type
+loopT n = loopT n

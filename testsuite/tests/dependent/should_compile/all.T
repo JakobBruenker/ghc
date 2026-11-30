@@ -135,6 +135,7 @@ test('NativeSourceTypeApp',
      multimod_compile, ['NativeSourceTypeApp', '-v0 -dcore-lint'])
 test('NativeTotalityWarnings', normal, compile, ['-Wtotality'])
 test('NativeTotalityAccepted', normal, compile, ['-Werror=totality'])
+test('NativeTotalityLargeElim', normal, compile, ['-Werror=totality'])
 test('NativeTotalityIface',
      extra_files(['NativeTotalityIface.hs', 'NativeTotalityIfaceClient.hs',
                   'NativeTotalityIfacePlain.hs']),

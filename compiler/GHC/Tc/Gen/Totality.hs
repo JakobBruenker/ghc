@@ -92,7 +92,7 @@ import GHC.Types.Error
   , getWarningMessages
   )
 import GHC.Types.Id
-  ( Id, idInfo, idMult, idName, idType, modifyIdInfo, isClassOpId_maybe, isDFunId, isDataConWorkId_maybe
+  ( Id, idDetails, idInfo, idMult, idName, idType, modifyIdInfo, isClassOpId_maybe, isDFunId, isDataConWorkId_maybe
   , isDataConWrapId_maybe, isDeadEndId, isFCallId, isJoinId, isPrimOpId_maybe )
 import GHC.Types.Name
   ( Name
@@ -142,7 +142,7 @@ import GHC.Unit.Module.Env (lookupInstalledModuleEnv)
 import GHC.Unit.Types (GenWithIsBoot (..), IsBootInterface (..))
 import GHC.Utils.Error (mkMsgEnvelope)
 import GHC.Utils.Logger (DumpFormat (FormatText), logHasDumpFlag, putDumpFileMaybe')
-import GHC.Types.Id.Info (setTotalityInfo, totalityInfo)
+import GHC.Types.Id.Info (IdDetails (..), setTotalityInfo, totalityInfo)
 import GHC.Utils.Misc (equalLength)
 import GHC.Utils.Panic (GhcException)
 import GHC.Utils.Outputable
@@ -305,7 +305,12 @@ total.
 
 A function whose result is a type (a large elimination) has the runtime Core
 `typeError "evaluated type expression"#`: its equations live only in its
-source table. The classifier does not check these functions yet.
+source table. Such a function is total when GHC certified its equations as a
+source table, because the certification checks that the equations
+terminate (see Note [Certifying source equations from Core] in
+GHC.Tc.Gen.SourceTable). The walk does not apply to its runtime Core, but
+its coverage check does. A type-valued function without a certified table
+is not total.
 -}
 
 -- | Totality classification for one binding.
@@ -414,7 +419,7 @@ instance Outputable TotalityReason where
                                <+> text "which can fail"
     UnsafeId n            -> text "uses" <+> quotes (ppr n)
     RuleHead              -> text "a rewrite rule can replace its calls"
-    UncheckedLargeElim    -> text "type-valued functions are not checked yet"
+    UncheckedLargeElim    -> text "the type-level equations are not certified"
     UnsupportedBinding    -> text "the binding could not be desugared"
     where
       -- One level of a chain of reasons. See Note [Advisory totality report].
@@ -535,6 +540,9 @@ checkModuleTotality hsc_env tcg_env = do
               , cc_rule_heads = untrustedRuleHeads hsc_env tcg_env
               , cc_rewritten  = \v -> any (not . trustedClosedRule units) (getRules rule_env v)
               , cc_source_import = sourceImported tcg_env
+              , cc_certified  = \n -> case lookupTypeEnv (tcg_type_env tcg_env) n of
+                  Just (AnId v) | SourceTableId {} <- idDetails v -> True
+                  _                                               -> False
               }
             nodes    = [ DigraphNode e (tbName tb) (bindingCallees top_set bc)
                        | e@(tb, bc) <- entries ]
@@ -901,6 +909,8 @@ data ClassifyCtx = ClassifyCtx
   , cc_non_pos  :: !(TyCon -> Bool)
   , cc_rule_heads :: !NameSet
     -- ^ The heads of the rewrite rules of the module that GHC does not trust
+  , cc_certified :: Name -> Bool
+    -- ^ Does the function have a certified source table?
   , cc_source_import :: Name -> Bool
     -- ^ Does the name come from a {-# SOURCE #-} import?
   , cc_rewritten :: Id -> Bool
@@ -1084,7 +1094,7 @@ analyseUnit ctx status_env members =
               , we_bound   = mkVarSet own
               }
           , nd_extra = [ r | (tb, bc') <- members, tbName tb == idName b, Just r <- [bc_coverage bc'] ]
-                       ++ [ UncheckedLargeElim | isLargeElim (idType b) ]
+                       ++ [ UncheckedLargeElim | isLargeElim (idType b), not (cc_certified ctx (idName b)) ]
                        ++ [ RuleHead | idName b `elemNameSet` cc_rule_heads ctx ]
                        ++ mapMaybe (castReason ctx) rhs_cos
           }
@@ -1120,9 +1130,12 @@ analyseUnit ctx status_env members =
             , Just (NotTotal r) <- [lookupVarEnv acc v] ]
           own (d, out)
             | any isLargeElimReason (nd_extra d) = Just UncheckedLargeElim
-            | otherwise = case nd_extra d ++ wo_bad out ++ callee_bad out of
-                [] -> Nothing
-                rs -> Just (List.minimumBy (comparing reasonRank) rs)
+            -- Only the coverage of a certified type-valued function counts.
+            -- See Note [Totality of desugared Core].
+            | isLargeElim (idType (nd_var d)) = firstReason (nd_extra d)
+            | otherwise = firstReason (nd_extra d ++ wo_bad out ++ callee_bad out)
+          firstReason [] = Nothing
+          firstReason rs = Just (List.minimumBy (comparing reasonRank) rs)
           isLargeElimReason UncheckedLargeElim = True
           isLargeElimReason _                  = False
           owns = [ (d, r) | m@(d, _) <- ms, Just r <- [own m] ]
