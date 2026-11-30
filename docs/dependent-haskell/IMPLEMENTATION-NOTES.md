@@ -1,6 +1,6 @@
 # Notes on the Implementation
 
-This document records four kinds of notes about how GHC implements
+This document records five kinds of notes about how GHC implements
 Dependent Haskell:
 
 - **Ambiguities and deviations** (section B): design questions where the
@@ -13,6 +13,9 @@ Dependent Haskell:
 - **Extensions** (section E): decisions about extensions and the flags that
   they imply, where the sources leave the choice open. Each entry gives the
   sources, the resolution, the reason, and the status.
+- **Termination** (section T): what GHC does with a function in a type
+  when it has no termination proof, and how a user asserts termination.
+  Each entry gives the sources, the resolution, the reason, and the status.
 - **Known limitations** (section L): programs that the sources allow but
   that GHC does not accept yet, or accepts only in part. Each entry gives
   the limit, the reason, the workaround, and the status.
@@ -204,6 +207,72 @@ Proposal #378 does not discuss this topic.
   the extensions of a package keeps a working `main :: IO ()`.
 - **Status:** Implemented.
 
+## T. Termination of functions in types
+
+GHC uses the equations of a function in types only when its certifier accepts
+the function. That includes a proof that the recursion terminates. This
+section records what GHC does without such a proof, and how a user can assert
+termination.
+
+### T1. A function without a termination proof
+
+- **Sources:** GHC Proposal #378 (section "Term variables in types") makes a
+  term in a type a skolem that is "equal only to itself", and it has no
+  termination requirement for such terms. Eisenberg's thesis (section 4.4.7)
+  accepts that type checking is undecidable and relies on the reduction-depth
+  limit. Lean 4 accepts a `partial def` but does not unfold it in types. Agda
+  rejects a definition that its termination checker does not accept, unless the
+  user asserts termination.
+- **Resolution:** a function that size-change termination cannot prove keeps
+  its runtime meaning and stays opaque in types. A call of it in a type is equal
+  only to itself, as for a `partial def` in Lean 4. GHC does not reject the
+  function.
+- **Reason:** this rule satisfies #378 and needs no user action. Opaque calls
+  add no equalities, so the rule is sound. See Note [Fallback for uncertified
+  local source functions] in `GHC.Tc.Gen.SourceTable`.
+- **Status:** implemented, and it is the default.
+
+### T2. The `TERMINATING` pragma
+
+- **Sources:** the thesis (section 4.4.7): "GHC counts reduction steps and halts
+  with an error message if the count gets too high". Agda's
+  `{-# TERMINATING #-}` pragma asserts that a definition terminates and skips
+  the termination checker.
+- **Resolution:** under `-XDependentTypes`, `{-# TERMINATING f #-}` on a
+  top-level function `f` makes GHC publish the equations of `f` without the
+  size-change check. Reduction in types then relies on `-freduction-depth`. A
+  false assertion stops with a reduction stack overflow, and GHC does not hang.
+  All other checks of the certifier still apply. For a mutual group, every
+  member needs the pragma.
+- **Soundness:** consistency does not depend on termination. The rows of a
+  table come from complete constructor splits, so they are pairwise apart, as
+  the instances of an open type family are. In `GHC.Tc.Gen.SourceTable`,
+  `expandCaseDefaults` expands a `DEFAULT` branch into the missing constructors
+  and `completeCase` requires all of them. In `GHC.Tc.Gen.SourceClosure`,
+  `descendTree` gives a row for each constructor or refutes it.
+  - **Retained arguments:** an asserted function has checked equations, so a
+    retained argument accepts a call of it (test `TerminatingNominal`).
+  - **Safe Haskell:** the pragma is allowed, as `UndecidableInstances` is. A
+    false assertion can make type checking fail, but it cannot make it unsound.
+  - **Totality:** the advisory totality report (`-Wtotality`) does not read the
+    pragma, so it still reports an asserted function as not proved total.
+  - **Without `-XDependentTypes`:** the lexer does not know the pragma, as in
+    stock GHC. GHC warns under `-Wunrecognised-pragmas` and ignores it.
+- **Status:** implemented in both certifiers. See Note [The TERMINATING pragma] in
+  `GHC.Tc.Gen.SourceTable` and Note [The TERMINATING pragma in the closure certifier] in
+  `GHC.Tc.Gen.SourceClosure`. For scope-indexed data, an asserted function can call itself with
+  any argument, and the body of a case on a recursive result can call it again, as the thesis
+  evaluator does (`eval (App e1 e2) = case eval e1 of LamVal b -> eval (subst e2 b)`).
+  - The three clauses of the thesis typed-STLC `step` type-check (test `TerminatingStlcEval`): the
+    value, the step inside the function, and the beta step as an equality.
+  - Scope for improvement:
+    - The full `step` still fails in its beta clause: GHC rejects the retained argument
+      `substE LZ e2 body` (GHC-83605). A certified call of a cast GADT field alone is accepted,
+      so the cast alone is not the cause. With `let e' = ...`, the solver does not refine
+      `$case:eval v e2` through the dependent case on the retained `v`. Both are outside the
+      certifier.
+    - A mutual `eval`/`apply` pair is not supported in the closure certifier. Inline `apply` instead.
+
 ## L. Known limitations
 
 ### L1. Promotion of a constructor with an equality after a field
@@ -227,17 +296,22 @@ Proposal #378 does not discuss this topic.
 - **Status:** open. A solution needs its own design, with Proposal #547 as
   a constraint.
 
-### L2. A call of a function without equations in one equation
+### L2. A function that calls a function without a table
 
-- **Limit:** if one equation of a function calls a function that has no
-  checked equations (for example a helper whose body is `undefined`), GHC
-  publishes no equations for the whole function. Calls of the function in
-  types then stay stuck, also for arguments that the other equations
-  cover.
-- **Reason:** certification rejects the whole function. GHC Proposal #378
-  (section "Term variables in types") makes a call that GHC cannot reduce
-  an opaque type that is equal only to itself, so only the equations that
-  make such a call need to give a stuck result.
-- **Workaround:** give the helper checked equations, or move the
-  uncovered case into a separate function.
-- **Status:** under investigation.
+- **Sources:** the thesis (section 3.3.3): "Idris embraces partiality, but then
+  refuses to evaluate partial functions during type-checking. Dependent Haskell,
+  on the other hand, does not care about totality." GHC Proposal #378 makes a
+  call that GHC cannot reduce equal only to itself.
+- **Problem:** a function whose equation calls a function without checked
+  equations gets no table. A data declaration then sees only the opaque head
+  `U:f`, and no equation of `f` reduces, also the equations that do not make the
+  call.
+- **Intended rule:** `f` gets its table, and the call becomes the opaque head
+  `U:g`. The closed evaluator still runs first, and the table is only the
+  fallback, so a call that reduces today still reduces.
+- **Workaround:** give the helper checked equations, or move the uncovered
+  case into a separate function.
+- **Status:** under investigation. A first attempt installed the incomplete
+  table as the ordinary table `T:f`. That changed the renamer, open
+  evaluation, the rule checks and the head that an importer sees. The next
+  design puts the equations on the opaque head `U:f` instead.
