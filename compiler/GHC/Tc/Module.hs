@@ -132,7 +132,7 @@ import GHC.Hs hiding ( FunDep(..) )
 import GHC.Hs.Dump
 
 import GHC.Core.PatSyn
-import GHC.Core.Predicate ( classMethodTy )
+import GHC.Core.Predicate ( classMethodTy, getClassPredTys_maybe )
 import GHC.Core.InstEnv
 import GHC.Core.TyCon
 import GHC.Core.DataCon
@@ -2834,7 +2834,8 @@ holdBackOverlappingInstances early rest = do
   where
     early_insts = [ inst | tg <- hs_tyclds early, null (group_tyclds tg), inst <- group_instds tg ]
     rest_insts  = [ inst | tg <- hs_tyclds rest, inst <- group_instds tg ]
-    -- The attached deriving clauses of the early group are derived in a later batch.
+    -- Some attached deriving clauses of the early group can go to a later
+    -- batch, so count all of them.
     later_classes = mkNameSet (mapMaybe inst_class rest_insts ++ deriv_classes rest ++ deriv_classes early)
     shared = mkNameSet (mapMaybe inst_class early_insts) `intersectNameSet` later_classes
 
@@ -2879,6 +2880,33 @@ restInstanceClasses rest_ty_names rest = mkNameSet
   where
     names_in :: Data a => a -> [Name]
     names_in node = maybeToList (cast node) ++ concat (gmapQ names_in node)
+
+-- | The classes that a deriving clause derives.
+derivClauseClasses :: LHsDerivingClause GhcRn -> [Name]
+derivClauseClasses (L _ HsDerivingClause{deriv_clause_tys = L _ dct}) =
+  [ unLocWithUserRdr cls
+  | ty <- case dct of { DctSingle _ t -> [t]; DctMulti _ ts -> ts }
+  , Just cls <- [getLHsInstDeclClass_maybe ty] ]
+
+-- | Is a name from outside the current module, or already checked?
+checkedName :: TcGblEnv -> Name -> Bool
+checkedName env n =
+  not (isExternalName n) || not (nameIsLocalOrFrom (tcg_semantic_mod env) n)
+  || isJust (lookupTypeEnv (tcg_type_env env) n)
+
+-- | The transitive superclasses of each checked class that a deriving clause
+-- names. See Note [Deriving for early source tables].
+derivSuperclasses :: TcGblEnv -> [DerivInfo] -> TcM (NameEnv [Name])
+derivSuperclasses env infos = mkNameEnv <$> mapM supers classes
+  where
+    classes = nameSetElemsStable $ mkNameSet
+      [ cls | info <- infos, clause <- di_clauses info, cls <- derivClauseClasses clause
+            , checkedName env cls ]
+    supers name = do
+      cls <- tcLookupClass name
+      let pred = mkClassPred cls (mkTyVarTys (classTyVars cls))
+      pure (name, [ getName sc | sc_pred <- transSuperClasses pred
+                               , Just (sc, _) <- [getClassPredTys_maybe sc_pred] ])
 
 closedSourceFamilyUsesIn :: HsGroup GhcRn -> Name -> Bool
 closedSourceFamilyUsesIn grp fam = check_closed_uses grp
@@ -3295,13 +3323,15 @@ GHC.Rename.Module, but not the other instances of the group. So
 readyDeriving derives a clause early only when:
 
 * each local declaration that the clause names is checked, and
-* no class of the clause is blocked.
+* no class of the clause, and no superclass of such a class, is blocked.
 
 A class is blocked when holdBackOverlappingInstances keeps its instances in
 the rest group, or when the rest group has an instance or a standalone
 deriving declaration of the class whose head names no type of the rest
 group (restInstanceClasses). Such an instance can be the one that the
-derived instance needs. A clause that is not ready also blocks its classes,
+derived instance needs, for a field or for a superclass. For example,
+deriving Ord for T needs Eq T, which a standalone deriving declaration in
+the rest group can give. A clause that is not ready also blocks its classes,
 for the same reason, and readyDeriving repeats until no new class is
 blocked. The batch returns the other clauses as DerivInfo, and the last
 batch derives them with DeriveAll.
@@ -4358,8 +4388,10 @@ tcTyClsInstDecls previous_deriving tycl_decls deriv_decls default_decls binds
           ; case previous_deriving of
               DeferDeriving -> pure (tcg_env, inst_info, th_bndrs, emptyValBindsRn, deriv_info)
               DeriveAll earlier -> derive (deriv_info ++ earlier) []
-              DeriveReady blocked earlier ->
-                uncurry derive (readyDeriving tcg_env blocked (deriv_info ++ earlier))
+              DeriveReady blocked earlier -> do
+                let infos = deriv_info ++ earlier
+                supers <- derivSuperclasses tcg_env infos
+                uncurry derive (readyDeriving tcg_env supers blocked infos)
       }}}
 
 -- | How a source batch handles the attached deriving clauses of its types.
@@ -4375,11 +4407,13 @@ data BatchDeriving
 
 -- | Split deriving clauses into the clauses that an early batch derives and
 -- the clauses that it returns for a later batch. A clause is ready when
--- each local name in it is checked, and none of its classes is blocked. A
--- clause that is not ready blocks its classes, because a ready clause can
--- need its instance. See Note [Deriving for early source tables].
-readyDeriving :: TcGblEnv -> NameSet -> [DerivInfo] -> ([DerivInfo], [DerivInfo])
-readyDeriving env blocked0 infos = go blocked0
+-- each local name in it is checked, and none of its classes and their
+-- superclasses is blocked. A clause that is not ready blocks its classes,
+-- because a ready clause can need its instance. The second argument gives
+-- the superclasses of each checked class.
+-- See Note [Deriving for early source tables].
+readyDeriving :: TcGblEnv -> NameEnv [Name] -> NameSet -> [DerivInfo] -> ([DerivInfo], [DerivInfo])
+readyDeriving env supers blocked0 infos = go blocked0
   where
     clauses = [ (idx, clause) | (idx, info) <- zip [0 :: Int ..] infos, clause <- di_clauses info ]
     go blocked
@@ -4389,14 +4423,10 @@ readyDeriving env blocked0 infos = go blocked0
         (now, later) = partition (ready blocked . snd) clauses
         later_classes = mkNameSet (concatMap (clause_classes . snd) later)
     ready blocked clause =
-      all checked (names_in clause) && not (any (`elemNameSet` blocked) (clause_classes clause))
-    checked n = not (isExternalName n) || not (nameIsLocalOrFrom (tcg_semantic_mod env) n)
-                || isJust (lookupTypeEnv (tcg_type_env env) n)
-    clause_classes :: LHsDerivingClause GhcRn -> [Name]
-    clause_classes (L _ HsDerivingClause{deriv_clause_tys = L _ dct}) =
-      [ unLocWithUserRdr cls
-      | ty <- case dct of { DctSingle _ t -> [t]; DctMulti _ ts -> ts }
-      , Just cls <- [getLHsInstDeclClass_maybe ty] ]
+      all (checkedName env) (names_in clause)
+      && not (any (`elemNameSet` blocked) (concatMap with_supers (clause_classes clause)))
+    with_supers cls = cls : fromMaybe [] (lookupNameEnv supers cls)
+    clause_classes = derivClauseClasses
     names_in :: Data a => a -> [Name]
     names_in node = maybeToList (cast node) ++ concat (gmapQ names_in node)
     regroup pairs =
