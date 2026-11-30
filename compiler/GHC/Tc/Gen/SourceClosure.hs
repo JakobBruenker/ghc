@@ -91,7 +91,7 @@ import GHC.Types.Name
   , mkSourceTableOcc, mkTcOcc, mkTyVarOcc, mkVarOcc, nameModule_maybe, nameOccName, nameSrcSpan
   , nameStableString, occNameString, stableNameCmp )
 import GHC.Types.Name.Env (NameEnv, filterNameEnv, lookupNameEnv, mapNameEnv, mkNameEnv, nonDetNameEnvElts)
-import GHC.Types.Name.Occurrence (lookupOccEnv, mkOccEnv_C)
+import GHC.Types.Name.Occurrence (lookupOccEnv, mkOccEnv_C, sourceTableTermOcc)
 import GHC.Types.Name.Reader (isLocalGRE, lookupGRE_Name)
 import GHC.Types.Name.Set (NameSet, elemNameSet, emptyNameSet, extendNameSetList, mkNameSet, nameSetElemsStable)
 import GHC.Types.SourceText (SourceText(NoSourceText))
@@ -620,7 +620,8 @@ applyRow (IndexedEquation vars lhs rhs) family = mkBranch vars lhs (rhs family)
 data CompiledIndexed = CompiledIndexed
   { ci_binders       :: [TyConBinder]
   , ci_res_kind      :: Kind
-  , ci_rows          :: [(IndexedEquation, Maybe (TyCon, CoAxBranch))]
+  , ci_rows          :: [(IndexedEquation, Maybe (TyCon -> (TyCon, CoAxBranch)))]
+    -- ^ Each row, with its result-case continuation for a given owner family.
   , ci_case_names    :: Maybe (Name, Name)
   , ci_mb_worker     :: Maybe Id
   , ci_table_callees :: [Id]
@@ -682,11 +683,15 @@ indexedConstructor specialize callee args = do
     guard (length supplied == length (DC.dataConUserTyVars con))
     pure (con, supplied, values)
 
-indexedResultCase :: CoreExpr -> Maybe IndexedResultCase
-indexedResultCase expr = go [] expr
+-- | Recognise a case on the result of a recursive call. The first argument
+-- tests for a pattern-match failure. A @DEFAULT@ branch that only fails is
+-- unreachable when no other constructor can match, so it is dropped.
+indexedResultCase :: (CoreExpr -> Bool) -> CoreExpr -> Maybe IndexedResultCase
+indexedResultCase is_failure expr = go [] expr
   where
-    go acc (Core.Case call binder kind [Core.Alt (Core.DataAlt con) binders body])
-      | Just (tc, args) <- splitTyConApp_maybe (varType binder)
+    go acc (Core.Case call binder kind alts)
+      | [Core.Alt (Core.DataAlt con) binders body] <- filter (not . failing) alts
+      , Just (tc, args) <- splitTyConApp_maybe (varType binder)
       , isRuntimeAlgTyCon tc
       , [only_con] <- [c | c <- tyConDataCons tc, not (DC.dataConCannotMatch args c)]
       , only_con == con
@@ -697,6 +702,69 @@ indexedResultCase expr = go [] expr
         in go acc' body <|> Just (IndexedResultCase acc' body)
     go acc@(_ : _) body = Just (IndexedResultCase acc body)
     go [] _ = Nothing
+
+    failing (Core.Alt Core.DEFAULT [] rhs) = is_failure rhs
+    failing _ = False
+
+{- Note [The TERMINATING pragma in the closure certifier]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+For an owner with {-# TERMINATING f #-}, compileIndexedCore drops its two
+termination conditions. See Note [The TERMINATING pragma] in
+GHC.Tc.Gen.SourceTable for the pragma and the soundness argument.
+
+  * compileSelf accepts a recursive call with any argument that has no
+    recursive call itself. Otherwise each recursive call must make one
+    argument structurally smaller.
+  * The body of a result-case continuation (item 4 of Note [Indexed GADT
+    decision-tree and continuation compilation]) can call the owner again.
+
+The second rule needs the continuation family to refer to the owner family,
+and the owner family refers to the continuation. So a row stores its
+continuation as a function of the owner family. The row checks apply it to
+the placeholder header, and publishCompiledIndexedM applies it to the
+published family. For example, the thesis evaluator for a typed lambda
+calculus
+
+  {-# TERMINATING eval #-}
+  eval (App e1 e2) = case eval e1 of LamVal body -> eval (subst e2 body)
+
+gives T:eval (App e1 e2) = $case (T:eval e1) e2 and
+$case (LamVal body) e2 = T:eval (subst e2 body).
+-}
+
+{- Note [Orienting a result-case substitution]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A result case matches a constructor on the result of a recursive call. Its
+continuation needs one substitution that solves the proofs of the row and of
+the match. A most general unifier can map in either direction. For a GADT
+constructor such as
+
+  LamVal :: Expr [arg] res -> Val (Arr arg res)
+
+on a result of type Val (Arr a t), the match gives a ~ arg and t ~ res,
+where arg and res belong to the alternative. If the unifier maps the row
+variables a and t to arg and res, the continuation and the call of it do
+not agree on their types, and the row fails its checks.
+
+So first try the unifier of all proofs, as before. If the row then fails,
+apply the row substitution and unify the proofs of the match so that the
+variables of the alternative map to the types of the row.
+-}
+
+{- Note [Row variables in a result-case continuation]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The body of a result-case continuation can use a field of the matched row,
+as e2 in
+
+  eval (App e1 e2) = case eval e1 of LamVal body -> eval (subst e2 body)
+
+The continuation family then needs that variable as an argument. Its
+equation passes the variables of the body that are not already in its
+left-hand side as more arguments, after the results of the recursive calls.
+The call in the owner's equation passes the same variables. The validity
+check of the owner's equation (validBranch) makes sure that they are bound
+there.
+-}
 
 -- | Compile a mixed-telescope indexed Core definition into closed-family equations.
 -- See Note [Indexed GADT decision-tree and continuation compilation].
@@ -711,10 +779,13 @@ compileIndexedCore bindings resolveTable mb_case_names mb_expected owner rhs = d
     (hdr_binders, hdr_res) <- lift (buildHeaderTelescope pis sig_out_ty)
     dummy_name <- lift (newImplicitBinder (idName owner) mkSourceTableOcc)
     dummy_ax <- lift (newImplicitBinder dummy_name mkInstTyCoOcc)
+    -- See Note [The TERMINATING pragma in the closure certifier].
+    terminating <- lift (getGblEnv >>= readTcRef . tcg_terminating)
     let header = mkFamily dummy_name dummy_ax hdr_binders hdr_res []
         init_in_scope = mkInScopeSet (tyCoVarsOfTypes [varType owner, exprType rhs])
+        asserted = idName owner `elemNameSet` terminating
     compileConAlias pis hdr_binders hdr_res header <|>
-      compileFullTree pis sig_out_ty init_in_scope hdr_binders hdr_res header
+      compileFullTree asserted pis sig_out_ty init_in_scope hdr_binders hdr_res header
   where
     compileConAlias pis hdr_binders hdr_res header = do
       let (left_pis, rest_pis) = span (\case { Left _ -> True; _ -> False }) pis
@@ -730,7 +801,7 @@ compileIndexedCore bindings resolveTable mb_case_names mb_expected owner rhs = d
       guard (isScopeConAlias (varType arg_tv) hdr_res eq header && validBranch (applyRow eq header))
       pure (CompiledIndexed hdr_binders hdr_res [(eq, Nothing)] Nothing Nothing [])
 
-    compileFullTree pis sig_out_ty init_in_scope hdr_binders hdr_res header = do
+    compileFullTree asserted pis sig_out_ty init_in_scope hdr_binders hdr_res header = do
       guard (exprType rhs `eqType` varType owner)
       (bndrs, inst_out_ty, body0) <- peelMixedBinders pis sig_out_ty (mkEmptySubst init_in_scope) (betaReduceTypeApps rhs)
       guard (exprType body0 `eqType` inst_out_ty)
@@ -853,7 +924,7 @@ compileIndexedCore bindings resolveTable mb_case_names mb_expected owner rhs = d
                             _ -> MaybeT (pure Nothing)) cons
               _ | allow_rc, is_prenex, isNothing mb_pack
                 , any (\(_, pat) -> case pat of { IndexedConstructor{} -> True; _ -> False }) pats
-                , Just rc <- indexedResultCase (unwrapLocalCallbackLets expr)
+                , Just rc <- indexedResultCase (isPatErrorExpr bindings) (unwrapLocalCallbackLets expr)
                 -> pure [(pats, proofs, Right rc)]
               Core.Case{} -> MaybeT (pure Nothing)
               _ -> pure [(pats, proofs, Left (unwrapLocalCallbackLets expr))]
@@ -1017,10 +1088,17 @@ compileIndexedCore bindings resolveTable mb_case_names mb_expected owner rhs = d
                             (arg_self, arg_tables, arg_fn) <- go fl False arg_e
                             guard (not arg_self)
                             pure (False, arg_tables, arg_fn)
+                        -- An asserted owner can pass any argument without a
+                        -- self-call. See Note [The TERMINATING pragma in the
+                        -- closure certifier].
+                        | asserted = do
+                            (arg_self, arg_tables, arg_fn) <- go fl False arg_e
+                            guard (not arg_self)
+                            pure (False, arg_tables, arg_fn)
                         | otherwise = MaybeT (pure Nothing)
                   checked_params <- traverse checkParam (zip val_params suffix)
                   let (decreased_flags, table_lists, arg_fns) = unzip3 checked_params
-                  guard (or decreased_flags &&
+                  guard ((asserted || or decreased_flags) &&
                          eqTypes (map (typeKind . ($ header)) arg_fns) (map (substTyWith prenex_tvs tys . varType) val_params) &&
                          specialize (exprType expr) `eqType` substTyWith prenex_tvs tys inst_out_ty)
                   pure (True, concat table_lists, \fam -> mkTyConApp fam (tys ++ map ($ fam) arg_fns))
@@ -1038,31 +1116,54 @@ compileIndexedCore bindings resolveTable mb_case_names mb_expected owner rhs = d
                 (c_name, c_ax) <- MaybeT (pure mb_cnames)
                 let all_rc_proofs = proofs ++ concat [eqs | (_, _, _, eqs) <- steps]
                     rc_eqs = map CoVarCo all_rc_proofs
-                rc_subst <- MaybeT (pure (tcUnifyTys alwaysBindTv (map coercionLKind rc_eqs) (map coercionRKind rc_eqs)))
-                let rc_spec = substTyUnchecked rc_subst
-                    rc_res_kind = rc_spec inst_out_ty
-                step_compiled <- traverse (\(call_e, bndr, c_pat, _) -> do
-                  (s_self, s_tabs, s_fn) <- compileExpr True row_pats param_lhs_env bindings val_env specialize proofs Nothing False (unwrapLocalCallbackLets call_e)
-                  let case_kind = rc_spec (varType bndr)
-                  (c_packed, c_fields) <- indexedPatternTypes rc_spec c_pat
-                  guard (typeKind (s_fn header) `eqType` case_kind && typeKind c_packed `eqType` case_kind)
-                  op_tv <- lift (freshVar "case" case_kind)
-                  pure (s_self, s_tabs, s_fn, op_tv, c_packed, c_fields)) steps
-                let (s_selfs, s_tab_lists, s_fns, op_tvs, c_packeds, c_field_lists) = unzip6 step_compiled
-                    case_kinds = map varType op_tvs
-                    locals = tyCoVarsOfTypesWellScoped (case_kinds ++ [rc_res_kind])
-                    local_tys = mkTyVarTys locals
-                    merged_fields = concat c_field_lists ++ [(u, rc_spec t) | (u, t) <- val_env]
-                guard (or s_selfs && all isTyVar locals)
-                (b_self, b_tabs, b_fn) <- compileExpr False [] [] bindings merged_fields rc_spec all_rc_proofs Nothing False (unwrapLocalCallbackLets c_body)
-                guard (not b_self)
-                let c_rhs = b_fn header
-                    c_lhs = local_tys ++ c_packeds
-                    c_vars = tyCoVarsOfTypesWellScoped c_lhs
-                    c_br = mkBranch c_vars c_lhs c_rhs
-                guard (all isTyVar c_vars && typeKind c_rhs `eqType` rc_res_kind && validBranch c_br && rc_res_kind `eqType` res_kind)
-                let c_tc = mkFamily c_name c_ax (mkNamedTyConBinders Specified locals ++ map mkAnonTyConBinder op_tvs) rc_res_kind [c_br]
-                pure (\fam -> mkTyConApp c_tc (local_tys ++ [fn fam | fn <- s_fns]), Just (c_tc, c_br), True, concat s_tab_lists ++ b_tabs)
+                -- Try the substitution of all proofs first. Then bind the
+                -- variables of the matched alternatives to the row's types.
+                -- See Note [Orienting a result-case substitution].
+                let step_eqs = map CoVarCo (concat [eqs | (_, _, _, eqs) <- steps])
+                    whole_spec = substTyUnchecked <$>
+                      tcUnifyTys alwaysBindTv (map coercionLKind rc_eqs) (map coercionRKind rc_eqs)
+                    step_spec = (\sub -> substTyUnchecked sub . specialize) <$>
+                      tcUnifyTys alwaysBindTv (map (specialize . coercionRKind) step_eqs)
+                                              (map (specialize . coercionLKind) step_eqs)
+                    build_rc rc_spec = do
+                      let rc_res_kind = rc_spec inst_out_ty
+                      step_compiled <- traverse (\(call_e, bndr, c_pat, _) -> do
+                        (s_self, s_tabs, s_fn) <- compileExpr True row_pats param_lhs_env bindings val_env specialize proofs Nothing False (unwrapLocalCallbackLets call_e)
+                        let case_kind = rc_spec (varType bndr)
+                        (c_packed, c_fields) <- indexedPatternTypes rc_spec c_pat
+                        guard (typeKind (s_fn header) `eqType` case_kind && typeKind c_packed `eqType` case_kind)
+                        op_tv <- lift (freshVar "case" case_kind)
+                        pure (s_self, s_tabs, s_fn, op_tv, c_packed, c_fields)) steps
+                      let (s_selfs, s_tab_lists, s_fns, op_tvs, c_packeds, c_field_lists) = unzip6 step_compiled
+                          case_kinds = map varType op_tvs
+                          locals = tyCoVarsOfTypesWellScoped (case_kinds ++ [rc_res_kind])
+                          local_tys = mkTyVarTys locals
+                          merged_fields = concat c_field_lists ++ [(u, rc_spec t) | (u, t) <- val_env]
+                      guard (or s_selfs && all isTyVar locals)
+                      -- The body of an asserted owner can call the owner again.
+                      -- See Note [The TERMINATING pragma in the closure certifier].
+                      (b_self, b_tabs, b_fn) <- compileExpr asserted [] [] bindings merged_fields rc_spec all_rc_proofs Nothing False (unwrapLocalCallbackLets c_body)
+                      guard (asserted || not b_self)
+                      -- The body can use variables of the row. Pass them to
+                      -- the continuation as more arguments.
+                      -- See Note [Row variables in a result-case continuation].
+                      let base_lhs = local_tys ++ c_packeds
+                          base_set = mkVarSet (tyCoVarsOfTypesWellScoped base_lhs)
+                          captured = filter (\v -> isTyVar v && not (v `elemVarSet` base_set))
+                                            (tyCoVarsOfTypesWellScoped [b_fn header])
+                          c_lhs = base_lhs ++ mkTyVarTys captured
+                          c_vars = tyCoVarsOfTypesWellScoped c_lhs
+                          c_binders = mkNamedTyConBinders Specified locals ++ map mkAnonTyConBinder (op_tvs ++ captured)
+                          continuation fam =
+                            let c_br = mkBranch c_vars c_lhs (b_fn fam)
+                            in (mkFamily c_name c_ax c_binders rc_res_kind [c_br], c_br)
+                          (_, header_br) = continuation header
+                      guard (all isTyVar c_vars && typeKind (coAxBranchRHS header_br) `eqType` rc_res_kind &&
+                             validBranch header_br && rc_res_kind `eqType` res_kind)
+                      pure (\fam -> mkTyConApp (fst (continuation fam))
+                                       (local_tys ++ [fn fam | fn <- s_fns] ++ mkTyVarTys captured),
+                            Just continuation, True, concat s_tab_lists ++ b_tabs)
+                asum [build_rc spec | Just spec <- [whole_spec, step_spec]]
                 where
                   unzip6 xs = ( [a | (a, _, _, _, _, _) <- xs]
                               , [b | (_, b, _, _, _, _) <- xs]
@@ -1344,7 +1445,9 @@ sameCompiledIndexed header orig fin
         sameIndexedRow (applyRow o_eq header) (applyRow f_eq header)
         case (o_c, f_c) of
           (Nothing, Nothing) -> pure ()
-          (Just (ltc, lbr), Just (rtc, rbr)) -> guard (tyConKind ltc `eqType` tyConKind rtc) *> sameIndexedRow lbr rbr
+          (Just l_cont, Just r_cont)
+            | (ltc, lbr) <- l_cont header, (rtc, rbr) <- r_cont header
+            -> guard (tyConKind ltc `eqType` tyConKind rtc) *> sameIndexedRow lbr rbr
           _ -> MaybeT (pure Nothing)) (ci_rows orig) (ci_rows fin)
   | all (isNothing . snd) (ci_rows orig ++ ci_rows fin) = do
       let mkTemp rows =
@@ -1377,7 +1480,7 @@ publishCompiledIndexedM is_early public owner orig mb_fin helpers = runMaybeT $ 
           _        -> (orig, helpers)
         branches = [applyRow eq table | (eq, _) <- ci_rows chosen]
         table = make branches
-        families = table : [tc | (_, Just (tc, _)) <- ci_rows chosen]
+        families = table : [fst (cont table) | (_, Just cont) <- ci_rows chosen]
     guard (all validBranch branches &&
            all (\tc -> tc `elem` families || public tc) (sourceEquationDatatypes families))
     pure (setIdDetails owner (mkClosureOwnerDetails owner table chosen_helpers), families)
@@ -2576,6 +2679,13 @@ validateEarlyIndexedLookups plugins_free rules desugared_binds mb_simplified mb_
         let name = idName owner
             imported_callees = [idName v | Just v <- callee_owners, nameModule_maybe (idName v) /= nameModule_maybe name]
             all_helpers = nameSetElemsStable (mkNameSet (helpers ++ imported_callees))
+            -- The early table and its continuations name their callee tables.
+            -- A local callee need not carry its table in the type environment
+            -- yet, so also find the table by the callee's name.
+            callee_tables = concatMap (fromMaybe [] . sourceTableCallees) (table : companions)
+            named_table v = find (\tc -> sourceTableTermOcc (nameOccName (tyConName tc)) == Just (nameOccName (idName v))
+                                       && nameModule_maybe (tyConName tc) == nameModule_maybe (idName v)) callee_tables
+            entry_resolve v = resolveTable v <|> named_table v
         case find (`elemNameSet` active_rule_owners) (name : all_helpers) of
           Just ruled -> setSrcSpan (nameSrcSpan name) (addErr (TcRnRetainedQuantificationError (RetainedSourceRule ruled)))
           Nothing -> do
@@ -2584,7 +2694,7 @@ validateEarlyIndexedLookups plugins_free rules desugared_binds mb_simplified mb_
               expected <- MaybeT (pure (fromBranches . coAxiomBranches <$> closedFamilyTyConCoAxiom_maybe table))
               guard (not (null expected))
               simp_sb <- MaybeT (pure mb_simp_sb)
-              checkEntry exported resolveTable expected table owner all_helpers companions raw_desug_sb desug_sb simp_sb mb_tidy_sb
+              checkEntry exported entry_resolve expected table owner all_helpers companions raw_desug_sb desug_sb simp_sb mb_tidy_sb
             unless ok $ setSrcSpan (nameSrcSpan name) (addErr (TcRnNoSourceTable name))
       failIfErrsM
   where

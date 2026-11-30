@@ -5080,7 +5080,9 @@ equations are pairwise apart, as for the instances of an open type family.
 
 The pragma changes only the termination check. Every other check of the
 certifier still applies, so a function outside the certified fragment stays
-opaque. For a mutual group, every member must carry the pragma. The renamer
+opaque. The closure certifier for scope-indexed data reads the pragma too:
+see Note [The TERMINATING pragma in the closure certifier] in
+GHC.Tc.Gen.SourceClosure. For a mutual group, every member must carry the pragma. The renamer
 records the names in tcg_terminating and accepts the pragma only at the top
 level. Without DependentTypes the lexer does not know the pragma (Note
 [Pragmas of DependentTypes] in GHC.Parser.Lexer), as in stock GHC. The

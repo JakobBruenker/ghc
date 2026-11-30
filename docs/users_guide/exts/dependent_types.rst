@@ -820,8 +820,19 @@ pragma, it reduces to ``Succ (Succ Zero)``.
 - The pragma is allowed under :extension:`Safe`. Its equations do not overlap,
   so a false assertion can make type checking fail, but it cannot make it
   unsound.
-- At present the pragma does not apply to functions over scope-indexed data
-  types, such as the evaluator of a typed lambda calculus.
+- The pragma also applies to a function over a scope-indexed data type, such
+  as the evaluator of a typed lambda calculus. There, a case on the result of
+  a recursive call can call the function again::
+
+      {-# TERMINATING eval #-}
+      eval :: Expr [] ty -> Val ty
+      eval (Lam body)  = LamVal body
+      eval (App e1 e2) = case eval e1 of
+        LamVal body -> eval (substE LZ e2 body)
+      eval TT          = TTVal
+
+  Mutually recursive functions over such types, such as a separate ``apply``,
+  are not supported yet.
 - Without :extension:`DependentTypes`, GHC does not know the pragma. It warns
   under :ghc-flag:`-Wunrecognised-pragmas` and ignores it.
 
