@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 -- Eisenberg (2016), §3.1: constructors with an equality constraint after a
 -- runtime field. StepResult is the thesis declaration over typed
 -- expressions. AStepResult has the same form over arithmetic expressions,
