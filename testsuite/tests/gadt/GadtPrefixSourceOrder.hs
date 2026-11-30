@@ -17,7 +17,7 @@ ordered groups order = unwords [g | key <- order, Just g <- [lookup key groups]]
 sources :: FilePath -> FilePath -> IO ()
 sources provider reader = do
   writeFile (provider </> "Provider.hs") $
-    "{-# LANGUAGE ExplicitForAll, GADTs, LinearTypes, RequiredTypeArguments #-}\n"
+    "{-# LANGUAGE DependentTypes, ExplicitForAll, GADTs, LinearTypes, RequiredTypeArguments #-}\n"
       ++ "module Provider (T(..)) where\n\n"
       ++ "data T a b c where\n"
       ++ concat declarations

@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs #-}
+{-# LANGUAGE GADTs, DependentTypes #-}
 module GadtTrailingContextScope where
 
 data T a b where

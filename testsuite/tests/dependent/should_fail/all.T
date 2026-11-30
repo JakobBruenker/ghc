@@ -341,3 +341,6 @@ test('NativeBodyExportClosedFail',
      [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['../should_run/NativeBodyExportClosedProv.hs'])],
      multimod_compile_fail, ['NativeBodyExportClosedFail', '-v0 ' + config.ghc_th_way_flags])
 test('NativeCallSpineGivenFail', normal, compile_fail, [''])
+# See Note [Nested contexts in constructor signatures without DependentTypes]
+# in GHC.Rename.Module.
+test('GadtNestedContextStock', normal, compile_fail, [''])

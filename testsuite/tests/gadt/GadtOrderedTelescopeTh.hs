@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, TemplateHaskell, TypeAbstractions, TypeApplications #-}
+{-# LANGUAGE GADTs, TemplateHaskell, TypeAbstractions, TypeApplications, DependentTypes #-}
 module Main where
 
 import qualified Language.Haskell.TH as TH

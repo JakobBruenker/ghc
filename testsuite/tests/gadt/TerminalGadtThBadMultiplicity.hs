@@ -1,4 +1,4 @@
-{-# LANGUAGE DataKinds, GADTs, LinearTypes, RequiredTypeArguments, TemplateHaskell #-}
+{-# LANGUAGE DataKinds, GADTs, LinearTypes, RequiredTypeArguments, TemplateHaskell, DependentTypes #-}
 module TerminalGadtThBadMultiplicity where
 
 $([d| data G a b where

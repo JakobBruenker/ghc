@@ -1,4 +1,4 @@
-{-# LANGUAGE DataKinds, ExplicitNamespaces, GADTs, LinearTypes, RequiredTypeArguments, TemplateHaskell, TypeApplications #-}
+{-# LANGUAGE DataKinds, ExplicitNamespaces, GADTs, LinearTypes, RequiredTypeArguments, TemplateHaskell, TypeApplications, DependentTypes #-}
 module Main where
 
 import Control.Exception (SomeException, evaluate, try)

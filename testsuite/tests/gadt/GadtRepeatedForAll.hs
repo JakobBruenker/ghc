@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, Haskell2010, ImpredicativeTypes, NoDependentTypes #-}
+{-# LANGUAGE GADTs, Haskell2010, ImpredicativeTypes, NoDependentTypes, DependentTypes #-}
 {-# LANGUAGE ScopedTypeVariables, TypeAbstractions, TypeApplications #-}
 module Main where
 

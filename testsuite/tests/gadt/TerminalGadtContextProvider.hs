@@ -1,4 +1,4 @@
-{-# LANGUAGE FlexibleContexts, GADTs, KindSignatures, RequiredTypeArguments #-}
+{-# LANGUAGE FlexibleContexts, GADTs, KindSignatures, RequiredTypeArguments, DependentTypes #-}
 module TerminalGadtContextProvider (G(..), Observe(..), Recursive(..), IndexedTag(..)) where
 
 import Data.Kind (Type)

@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs #-}
+{-# LANGUAGE GADTs, DependentTypes #-}
 
 module CurriedGadtContextsProvider (Packed(..)) where
 

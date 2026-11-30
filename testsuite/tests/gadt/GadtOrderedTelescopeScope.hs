@@ -1,4 +1,4 @@
-{-# LANGUAGE ExplicitNamespaces, GADTs, ScopedTypeVariables, TypeAbstractions, ViewPatterns #-}
+{-# LANGUAGE ExplicitNamespaces, GADTs, ScopedTypeVariables, TypeAbstractions, ViewPatterns, DependentTypes #-}
 module GadtOrderedTelescopeScope where
 
 import GadtOrderedTelescopeProvider (FieldCheck(..), Mixed(..), RequiredFieldCheck(..))

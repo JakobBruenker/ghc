@@ -1,4 +1,4 @@
-{-# LANGUAGE DataKinds, ExplicitNamespaces, GADTs, ImpredicativeTypes, RequiredTypeArguments, StandaloneKindSignatures, TypeApplications #-}
+{-# LANGUAGE DataKinds, ExplicitNamespaces, GADTs, ImpredicativeTypes, RequiredTypeArguments, StandaloneKindSignatures, TypeApplications, DependentTypes #-}
 module Main where
 
 import Control.Exception (SomeException, evaluate, try)

@@ -3792,6 +3792,9 @@ rnConDecl _ decl@(ConDeclGADT { con_names   = names
                = result
                | otherwise = new_res_ty
        ; addNoNestedForallsContextsErr ctxt NFC_GadtConSig con_result
+       ; when (isNothing (noNestedForallsContextsErr NFC_GadtConSig con_result)) $
+           unlessXOptM LangExt.DependentTypes $
+             checkStockGadtSignature ctxt inner_bndrs' new_args new_res_ty
 
         ; let all_fvs = fvs2 `plusFN` fvs3 `plusFN` mods_fvs
 
@@ -3804,6 +3807,63 @@ rnConDecl _ decl@(ConDeclGADT { con_names   = names
                               , con_g_args = new_args, con_res_ty = new_res_ty
                               , con_doc = new_mb_doc, con_modifiers = mods' },
                   all_fvs) } }
+
+{- Note [Nested contexts in constructor signatures without DependentTypes]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC Proposal #402 permits foralls and contexts in any order in a prefix
+constructor signature, for example `MkT :: Int -> forall a. Eq a => T a`.
+GHC accepts this order only with -XDependentTypes. Without it, a
+constructor signature has the shape that GHC without the fork accepts:
+foralls, then consecutive contexts (#27424 permits curried contexts), then
+the fields and the result. Parentheses can enclose the whole signature
+(#27423), but not a later part of it. A forall after a context, or a forall
+or a context after a field, gives the error of that GHC (GHC-71492, or
+GHC-51580 for a visible forall). This follows the Opt-In Principle of #378:
+a module without -XDependentTypes behaves as without the fork.
+
+`checkStockGadtSignature` removes the leading foralls and contexts (when no
+field comes before them), then the fields, and checks the rest with
+`noNestedForallsContextsErr`, as the renamer of that GHC does with the
+result of `splitLHsGadtTy`. A forall group, or a parenthesis group, of the
+telescope after a context is an error too. When the existing check of `rnConDecl` already reports the
+constructor, this one adds nothing.
+-}
+
+-- | Without -XDependentTypes, reject a constructor signature that stock GHC
+-- rejects. See Note [Nested contexts in constructor signatures without
+-- DependentTypes].
+checkStockGadtSignature :: HsDocContext -> [LHsGadtTelescope GhcRn]
+                        -> HsConDeclGADTDetails GhcRn -> LHsType GhcRn -> RnM ()
+checkStockGadtSignature ctxt tele args res_ty =
+  case dropWhile is_context (dropWhile (not . is_context) tele) of
+    L l (HsGadtForAll _ HsForAllVis{}) : _ ->
+      addErrAt (locA l) $ TcRnWithHsDocContext ctxt $ TcRnVDQInTermType Nothing
+    L l group : _ | nested group ->
+      addErrAt (locA l) $ TcRnWithHsDocContext ctxt $ TcRnNestedForallsContexts NFC_GadtConSig
+    _ -> addNoNestedForallsContextsErr ctxt NFC_GadtConSig (fields_off (prefix_off res_ty))
+  where
+    is_context (L _ HsGadtContext{}) = True
+    is_context _ = False
+    -- A forall, or parentheses around the rest of the signature, after a
+    -- context.
+    nested HsGadtForAll{} = True
+    nested HsGadtPar{} = True
+    nested _ = False
+    no_fields = case args of
+      PrefixConGADT _ [] -> True
+      _ -> False
+    prefix_off ty
+      | no_fields, null tele = go False (ignoreParens ty)
+      | no_fields = go (any is_context tele) ty
+      | otherwise = ty
+      where
+        go seen_context t = case t of
+          L _ HsForAllTy{hst_body = body} | not seen_context -> go False body
+          L _ HsQualTy{hst_body = body} -> go True body
+          _ -> t
+    fields_off t = case ignoreParens t of
+      L _ (HsFunTy _ _ _ body) -> fields_off body
+      _ -> t
 
 {- Note [Required type arguments in empty GADT groups]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

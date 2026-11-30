@@ -1,4 +1,4 @@
-{-# LANGUAGE Haskell2010, ExplicitNamespaces, GADTs, ImpredicativeTypes, RequiredTypeArguments, TypeApplications, TypeOperators #-}
+{-# LANGUAGE Haskell2010, ExplicitNamespaces, GADTs, ImpredicativeTypes, RequiredTypeArguments, TypeApplications, TypeOperators, DependentTypes #-}
 module Main where
 
 import Control.Exception (SomeException, evaluate, try)

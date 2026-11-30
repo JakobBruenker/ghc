@@ -1,4 +1,4 @@
-{-# LANGUAGE ExplicitNamespaces, GADTs, LinearTypes, MagicHash, RankNTypes #-}
+{-# LANGUAGE ExplicitNamespaces, GADTs, LinearTypes, MagicHash, RankNTypes, DependentTypes #-}
 {-# LANGUAGE RequiredTypeArguments, TemplateHaskell, TypeAbstractions, TypeFamilies #-}
 {-# LANGUAGE UnliftedNewtypes #-}
 module Main where

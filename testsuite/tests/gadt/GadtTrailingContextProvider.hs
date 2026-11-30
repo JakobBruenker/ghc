@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, RequiredTypeArguments #-}
+{-# LANGUAGE GADTs, RequiredTypeArguments, DependentTypes #-}
 module GadtTrailingContextProvider (T(..), Witness(..), Checked(..), Evidence(..), Combined(..), F(..), Box(..)) where
 
 data T a where

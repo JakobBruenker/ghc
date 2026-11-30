@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, RequiredTypeArguments #-}
+{-# LANGUAGE GADTs, RequiredTypeArguments, DependentTypes #-}
 module GadtLeadingRequiredThProvider where
 
 data T where

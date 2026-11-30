@@ -1,4 +1,4 @@
-{-# LANGUAGE ExplicitNamespaces, GADTs, NoDependentTypes #-}
+{-# LANGUAGE ExplicitNamespaces, GADTs, NoDependentTypes, DependentTypes #-}
 {-# LANGUAGE RequiredTypeArguments, TemplateHaskell, TypeApplications #-}
 module Main where
 

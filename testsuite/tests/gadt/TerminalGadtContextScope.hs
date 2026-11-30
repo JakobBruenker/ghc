@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, RequiredTypeArguments #-}
+{-# LANGUAGE GADTs, RequiredTypeArguments, DependentTypes #-}
 module TerminalGadtContextScope where
 
 data G a b where

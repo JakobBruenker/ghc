@@ -279,3 +279,6 @@ test('NativeCallSpineGiven', normal, compile, ['-dcore-lint'])
 test('NativeEmptyCaseWildcardRows', normal, compile, ['-Werror=incomplete-patterns -Werror=inaccessible-code'])
 test('NativePartialRetainedClosed', normal, compile, ['-Werror=overlapping-patterns -Werror=inaccessible-code'])
 test('NativePartialRetainedStuck', normal, compile, ['-Werror=overlapping-patterns -Werror=inaccessible-code'])
+# See Note [Nested contexts in constructor signatures without DependentTypes]
+# in GHC.Rename.Module.
+test('GadtNestedContextStockOk', normal, compile, [''])

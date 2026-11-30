@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, RequiredTypeArguments #-}
+{-# LANGUAGE GADTs, RequiredTypeArguments, DependentTypes #-}
 module GadtLateFieldProvider where
 
 data Late where

@@ -1,4 +1,4 @@
-{-# LANGUAGE DataKinds, GADTs, LinearTypes, RequiredTypeArguments #-}
+{-# LANGUAGE DataKinds, GADTs, LinearTypes, RequiredTypeArguments, DependentTypes #-}
 module TerminalGadtThProvider (Original(..)) where
 
 import Data.Kind (Type)

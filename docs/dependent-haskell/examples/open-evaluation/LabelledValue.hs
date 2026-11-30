@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, KindSignatures, RequiredTypeArguments #-}
+{-# LANGUAGE DependentTypes, GADTs, KindSignatures, RequiredTypeArguments #-}
 module LabelledValue
     (LabelledValue(..), LabelledPair(..), StoredCheck(..), RankedPair(..), TypedNote(..), TypeTag(..)) where
 

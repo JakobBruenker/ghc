@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, LinearTypes, RequiredTypeArguments, TemplateHaskell, TypeAbstractions #-}
+{-# LANGUAGE GADTs, LinearTypes, RequiredTypeArguments, TemplateHaskell, TypeAbstractions, DependentTypes #-}
 module Main where
 import GHC.Types (Multiplicity(Many))
 import qualified Language.Haskell.TH as TH

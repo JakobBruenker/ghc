@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, RequiredTypeArguments, ScopedTypeVariables, TypeAbstractions #-}
+{-# LANGUAGE GADTs, RequiredTypeArguments, ScopedTypeVariables, TypeAbstractions, DependentTypes #-}
 module GadtInteriorForAllScope where
 
 data Box a where

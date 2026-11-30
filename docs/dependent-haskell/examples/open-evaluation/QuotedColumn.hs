@@ -1,4 +1,4 @@
-{-# LANGUAGE DataKinds, GADTs, LinearTypes, RequiredTypeArguments, TemplateHaskell #-}
+{-# LANGUAGE DataKinds, DependentTypes, GADTs, LinearTypes, RequiredTypeArguments, TemplateHaskell #-}
 module QuotedColumn (readQuoted) where
 
 import Data.Kind (Type)

@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, LinearTypes, MagicHash, RequiredTypeArguments #-}
+{-# LANGUAGE GADTs, LinearTypes, MagicHash, RequiredTypeArguments, DependentTypes #-}
 {-# LANGUAGE StandaloneKindSignatures, TypeFamilies, UnliftedNewtypes #-}
 module GadtOrderedNewtypeProvider where
 

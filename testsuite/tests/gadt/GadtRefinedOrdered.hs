@@ -1,4 +1,4 @@
-{-# LANGUAGE ExplicitNamespaces, GADTs, RankNTypes, RequiredTypeArguments #-}
+{-# LANGUAGE ExplicitNamespaces, GADTs, RankNTypes, RequiredTypeArguments, DependentTypes #-}
 {-# LANGUAGE ScopedTypeVariables, TemplateHaskell, TypeAbstractions, TypeFamilies, TypeOperators #-}
 module Main where
 

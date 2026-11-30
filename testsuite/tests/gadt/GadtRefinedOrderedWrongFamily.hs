@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, RequiredTypeArguments, TypeFamilies #-}
+{-# LANGUAGE GADTs, RequiredTypeArguments, TypeFamilies, DependentTypes #-}
 module GadtRefinedOrderedWrongFamily where
 
 data family Family tag b

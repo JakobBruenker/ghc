@@ -1,4 +1,4 @@
-{-# LANGUAGE ExplicitNamespaces, GADTs, ImpredicativeTypes, LinearTypes, RequiredTypeArguments, TypeAbstractions, TypeApplications, TypeOperators, ViewPatterns #-}
+{-# LANGUAGE ExplicitNamespaces, GADTs, ImpredicativeTypes, LinearTypes, RequiredTypeArguments, TypeAbstractions, TypeApplications, TypeOperators, ViewPatterns, DependentTypes #-}
 module Main where
 
 import Control.Exception (SomeException, evaluate, try)

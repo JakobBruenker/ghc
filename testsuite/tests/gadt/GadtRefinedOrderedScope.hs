@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, ViewPatterns #-}
+{-# LANGUAGE GADTs, ViewPatterns, DependentTypes #-}
 module GadtRefinedOrderedScope where
 
 import Data.Proxy

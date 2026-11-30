@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs #-}
+{-# LANGUAGE GADTs, DependentTypes #-}
 module GadtRepeatedForAllProvider (Parcel(..), Indexed(..)) where
 
 data Parcel where

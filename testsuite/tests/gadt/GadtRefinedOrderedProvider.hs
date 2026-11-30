@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, RequiredTypeArguments, TypeFamilies, UnliftedDatatypes #-}
+{-# LANGUAGE GADTs, RequiredTypeArguments, TypeFamilies, UnliftedDatatypes, DependentTypes #-}
 {-# LANGUAGE StandaloneKindSignatures #-}
 module GadtRefinedOrderedProvider where
 

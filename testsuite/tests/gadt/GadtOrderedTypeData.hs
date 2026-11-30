@@ -1,4 +1,4 @@
-{-# LANGUAGE DataKinds, ExplicitNamespaces, GADTs, PolyKinds, TypeOperators #-}
+{-# LANGUAGE DataKinds, ExplicitNamespaces, GADTs, PolyKinds, TypeOperators, DependentTypes #-}
 {-# LANGUAGE RequiredTypeArguments, TemplateHaskell, TypeData #-}
 module Main where
 

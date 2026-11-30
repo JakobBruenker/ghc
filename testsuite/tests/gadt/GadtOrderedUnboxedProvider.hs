@@ -1,4 +1,4 @@
-{-# LANGUAGE DataKinds, GADTs, LinearTypes, MagicHash, RequiredTypeArguments #-}
+{-# LANGUAGE DataKinds, GADTs, LinearTypes, MagicHash, RequiredTypeArguments, DependentTypes #-}
 module GadtOrderedUnboxedProvider (Payload(..), T4(..)) where
 
 import GHC.Exts (Int#)

@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs #-}
+{-# LANGUAGE GADTs, DependentTypes #-}
 {-# LANGUAGE RequiredTypeArguments #-}
 
 module GadtEmptyGroupsProvider where

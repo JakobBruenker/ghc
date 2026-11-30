@@ -1,4 +1,4 @@
-{-# LANGUAGE ExplicitNamespaces, GADTs, RequiredTypeArguments #-}
+{-# LANGUAGE ExplicitNamespaces, GADTs, RequiredTypeArguments, DependentTypes #-}
 {-# LANGUAGE ScopedTypeVariables, TypeApplications, ViewPatterns #-}
 module GadtTrailingFieldScope where
 

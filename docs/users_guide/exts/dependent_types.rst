@@ -283,7 +283,9 @@ and the context come in one prefix before the first ``foreach`` field, as in
 ``forall`` or a context after a ``foreach`` field, as in
 ``MkT :: foreach (n :: Nat) -> forall a. Vec a n -> T a``, is not supported
 yet and reports ``GHC-83605``. A constructor without ``foreach`` fields accepts
-nested ``forall`` binders and contexts in any order (GHC Proposal #402).
+nested ``forall`` binders and contexts in any order (GHC Proposal #402). This
+needs :extension:`DependentTypes`: without it, a ``forall`` or a context after
+the context or after a field reports ``GHC-71492``, as in stock GHC.
 Unsigned aliases of retained functions require a complete signature and report
 ``GHC-83605``.
 

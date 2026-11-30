@@ -1,4 +1,4 @@
-{-# LANGUAGE DataKinds, GADTs, PolyKinds, TypeData, TypeOperators #-}
+{-# LANGUAGE DataKinds, GADTs, PolyKinds, TypeData, TypeOperators, DependentTypes #-}
 {-# LANGUAGE RequiredTypeArguments #-}
 module GadtOrderedTypeDataProvider where
 

@@ -1,4 +1,4 @@
-{-# LANGUAGE GADTs, RequiredTypeArguments #-}
+{-# LANGUAGE GADTs, RequiredTypeArguments, DependentTypes #-}
 module GadtInteriorContextProvider (Tag(..), Two(..), Hidden(..)) where
 
 data Tag a where

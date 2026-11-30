@@ -1,4 +1,4 @@
-{-# LANGUAGE ExplicitNamespaces, GADTs, RequiredTypeArguments #-}
+{-# LANGUAGE ExplicitNamespaces, GADTs, RequiredTypeArguments, DependentTypes #-}
 {-# LANGUAGE TypeAbstractions, TypeApplications, ViewPatterns #-}
 module Main where
 
