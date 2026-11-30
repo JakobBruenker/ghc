@@ -1,6 +1,6 @@
 # Notes on the Implementation
 
-This document records three kinds of notes about how GHC implements
+This document records four kinds of notes about how GHC implements
 Dependent Haskell:
 
 - **Ambiguities and deviations** (section B): design questions where the
