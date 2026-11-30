@@ -107,6 +107,18 @@ NativeTotalityIface:
 	'$(TEST_HC)' $(TEST_HC_OPTS) --show-iface plainf/NativeTotalityIfacePlain.hi > plainf.iface
 	grep -Fq 'Totality: total' plainf.iface
 
+# A client recompiles when the verdict of an imported function changes.
+# See Note [Totality verdicts in interfaces] in GHC.Tc.Gen.Totality.
+NativeTotalityRecomp:
+	mkdir -p recomp_tot
+	cp NativeTotalityRecomp.hs recomp_tot/NativeTotalityRecomp.hs
+	cp NativeTotalityRecompProvA.hs recomp_tot/NativeTotalityRecompProv.hs
+	'$(TEST_HC)' $(TEST_HC_OPTS) -v0 --make -i -irecomp_tot -outputdir recomp_tot recomp_tot/NativeTotalityRecomp.hs 2> first.stderr
+	! grep -Fq 'GHC-92842' first.stderr
+	cp NativeTotalityRecompProvB.hs recomp_tot/NativeTotalityRecompProv.hs
+	'$(TEST_HC)' $(TEST_HC_OPTS) -v0 --make -i -irecomp_tot -outputdir recomp_tot recomp_tot/NativeTotalityRecomp.hs 2> second.stderr
+	grep -Fq 'which is not total (missing cases)' second.stderr
+
 body_recomp_hc = '$(TEST_HC)' $(TEST_HC_OPTS) -v0 -fno-force-recomp --make -i -irecomp -outputdir recomp
 
 # See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.

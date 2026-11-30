@@ -139,6 +139,10 @@ test('NativeTotalityIface',
      extra_files(['NativeTotalityIface.hs', 'NativeTotalityIfaceClient.hs',
                   'NativeTotalityIfacePlain.hs']),
      makefile_test, ['NativeTotalityIface'])
+test('NativeTotalityRecomp',
+     extra_files(['NativeTotalityRecomp.hs', 'NativeTotalityRecompProvA.hs',
+                  'NativeTotalityRecompProvB.hs']),
+     makefile_test, ['NativeTotalityRecomp'])
 test('NativeTypeRhsLocalBinds', normal, compile, [''])
 test('NativeSourceFamilyConParam', normal, compile, ['-dcore-lint'])
 test('NativeRuleFreeIdentity',

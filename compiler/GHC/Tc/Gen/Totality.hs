@@ -28,7 +28,8 @@ import GHC.Core.FVs (exprSomeFreeVarsList)
 import GHC.Core.Multiplicity (scaledThing)
 import GHC.Core.Predicate (Pred (..), classifyPredType, isEqualityClass)
 import GHC.Core.Reduction (reductionReducedType)
-import GHC.Core.Rules.Trust (bootRuleUnit)
+import GHC.Core.Rules (RuleEnv (..), emptyRuleEnv, getRules)
+import GHC.Core.Rules.Trust (bootRuleUnit, trustedClosedRule)
 import GHC.Core.SimpleOpt (simpleOptExpr)
 import GHC.Core.Dependent (hasExistentialExpr, hasNativeDependentExpr)
 import GHC.Core.TyCo.Compare (eqTypes)
@@ -68,7 +69,7 @@ import GHC.Driver.DynFlags
   , wopt
   , wopt_set
   )
-import GHC.Driver.Env (HscEnv (..), hscEPS, hscUpdateFlags, hsc_unit_env, hsc_units)
+import GHC.Driver.Env (HscEnv (..), hscEPS, hscUpdateFlags, hsc_home_unit, hsc_unit_env, hsc_units, hugRulesBelow)
 import GHC.Hs
 import GHC.HsToCore.Binds (dsTopLHsBinds)
 import GHC.HsToCore.Errors.Types (DsMessage (..))
@@ -79,7 +80,7 @@ import GHC.HsToCore.Types (DsGblEnv (..))
 import GHC.Tc.Gen.SourceTable (sourceRuleOwners)
 import GHC.Tc.Gen.SizeChange
   ( SctVerdict (..), SizeArg (..), SizePat (..), callGraph, extendedSct, sizeChange )
-import GHC.Tc.Types (TcGblEnv (..))
+import GHC.Tc.Types (TcGblEnv (..), tcVisibleOrphanMods)
 import GHC.Tc.Types.Evidence (HsWrapper, TcEvBinds)
 import GHC.Tc.Utils.Monad (updGblEnv)
 import GHC.Types.Error
@@ -134,7 +135,11 @@ import GHC.Types.Var.Set
   , mkVarSet
   )
 import GHC.Unit.External (ExternalPackageState (..))
-import GHC.Unit.Module (Module, moduleUnit, moduleUnitId)
+import GHC.Unit.Home (homeUnitId)
+import GHC.Unit.Module (Module, mkModule, moduleName, moduleUnit, moduleUnitId)
+import GHC.Unit.Module.Deps (ImportAvails (..))
+import GHC.Unit.Module.Env (lookupInstalledModuleEnv)
+import GHC.Unit.Types (GenWithIsBoot (..), IsBootInterface (..))
 import GHC.Utils.Error (mkMsgEnvelope)
 import GHC.Utils.Logger (DumpFormat (FormatText), logHasDumpFlag, putDumpFileMaybe')
 import GHC.Types.Id.Info (setTotalityInfo, totalityInfo)
@@ -330,6 +335,10 @@ data TotalityReason
     -- ^ A binding of this module that is not total
   | CallsUnclassified !Name
     -- ^ A binding of this module that the checker did not classify
+  | CallsImported !Name !ReasonKind !(Maybe Name)
+    -- ^ An imported function whose recorded verdict is not total
+  | CallsSourceImport !Name
+    -- ^ An imported function from a {-# SOURCE #-} import
   | CallsUnchecked !Name
     -- ^ An imported function without a totality verdict
   | CallsInstanceMethod !Name
@@ -358,6 +367,8 @@ reasonRank r = case r of
   TooManyGraphs          -> 6
   CallsNotTotal {}       -> 7
   CallsUnclassified {}   -> 7
+  CallsImported {}       -> 7
+  CallsSourceImport {}   -> 8
   CallsUnchecked {}      -> 8
   CallsInstanceMethod {} -> 8
   UsesInstance {}        -> 8
@@ -387,6 +398,11 @@ instance Outputable TotalityReason where
     CallsNotTotal n inner -> text "calls" <+> quotes (ppr n) <> comma
                                <+> text "which is not total" <+> parens (nested inner)
     CallsUnclassified n   -> text "calls" <+> quotes (ppr n) <> comma <+> text "which is not checked"
+    CallsImported n k c   -> text "calls" <+> quotes (ppr n) <> comma
+                               <+> text "which is not total" <+> parens (pprReasonKind k c)
+    CallsSourceImport n   -> text "calls" <+> quotes (ppr n)
+                               <+> text "through a {-# SOURCE #-} import;"
+                               <+> text "recursion across modules is not checked"
     CallsUnchecked n      -> text "calls" <+> quotes (ppr n)
                                <+> parens (pprModuleOf n <+> text "has no totality information")
     CallsInstanceMethod n -> text "calls the method" <+> quotes (ppr n)
@@ -408,6 +424,31 @@ instance Outputable TotalityReason where
         Just m  -> text "module" <+> quotes (ppr m)
         Nothing -> text "its module"
 
+-- | The recorded reason of an imported function, one level deep.
+-- See Note [Totality of imported functions].
+pprReasonKind :: ReasonKind -> Maybe Name -> SDoc
+pprReasonKind k culprit = case k of
+  ReasonMissingCases       -> text "missing cases"
+  ReasonPartialSelector    -> text "uses a partial field selector"
+  ReasonCallsBottom        -> text "calls" <+> named
+  ReasonDeferredTypeError  -> text "deferred type error"
+  ReasonMissingRecordField -> text "a record construction leaves a field undefined"
+  ReasonNonPositiveType    -> text "uses the non-positive datatype" <+> named
+  ReasonEscapingRecursion  -> text "a recursive function is used as a value"
+  ReasonNoDecrease         -> text "recursion does not decrease"
+  ReasonTooManyGraphs      -> text "the size-change test exceeded 512 call graphs"
+  ReasonRuleHead           -> text "a rewrite rule can replace its calls"
+  ReasonCallsNotTotal      -> text "calls" <+> named <> comma <+> text "which is not total"
+  ReasonCallsUnchecked     -> text "calls" <+> named <> comma <+> text "which has no totality information"
+  ReasonInstance           -> text "uses an instance; instances are not checked yet"
+  ReasonForeignCall        -> text "calls a foreign function"
+  ReasonUnsafe             -> text "uses an unsafe operation"
+  ReasonLargeElim          -> text "type-valued functions are not checked yet"
+  ReasonUnsupported        -> text "the binding could not be checked"
+  ReasonSourceImport       -> text "calls" <+> named <+> text "through a {-# SOURCE #-} import"
+  where
+    named = maybe (text "a function") (quotes . ppr) culprit
+
 -- | The name in a reason whose first source occurrence locates it.
 reasonCulprit :: TotalityReason -> Maybe Name
 reasonCulprit r = case r of
@@ -418,6 +459,8 @@ reasonCulprit r = case r of
   NoDecrease (_ : n : _) -> Just n
   CallsNotTotal n _     -> Just n
   CallsUnclassified n   -> Just n
+  CallsImported n _ _   -> Just n
+  CallsSourceImport n   -> Just n
   CallsUnchecked n      -> Just n
   CallsInstanceMethod n -> Just n
   ForeignCall n         -> Just n
@@ -465,6 +508,12 @@ checkModuleTotality hsc_env tcg_env = do
       want_record    = gopt Opt_WriteTotality dflags
 
   eps <- hscEPS hsc_env
+  home_rules <- hugRulesBelow hsc_env (homeUnitId (hsc_home_unit hsc_env))
+                  (GWIB (moduleName (tcg_mod tcg_env)) NotBoot)
+  let units    = hsc_units hsc_env
+      rule_env = emptyRuleEnv { re_home_rules    = home_rules
+                              , re_eps_rules     = eps_rule_base eps
+                              , re_visible_orphs = tcVisibleOrphanMods tcg_env }
   let fam_envs      = (eps_fam_inst_env eps, tcg_fam_inst_env tcg_env)
       local_non_pos = findNonPositiveDatatypes fam_envs this_mod (tcg_tcs tcg_env)
       non_pos_tcs   = filter isUserTyCon local_non_pos
@@ -484,6 +533,8 @@ checkModuleTotality hsc_env tcg_env = do
               , cc_non_pos   = nonPositiveTyCon fam_envs this_mod
                                  (mkNameSet (map tyConName local_non_pos)) universe
               , cc_rule_heads = untrustedRuleHeads hsc_env tcg_env
+              , cc_rewritten  = \v -> any (not . trustedClosedRule units) (getRules rule_env v)
+              , cc_source_import = sourceImported tcg_env
               }
             nodes    = [ DigraphNode e (tbName tb) (bindingCallees top_set bc)
                        | e@(tb, bc) <- entries ]
@@ -631,6 +682,8 @@ reasonKind r = case r of
   RuleHead               -> ReasonRuleHead
   CallsNotTotal {}       -> ReasonCallsNotTotal
   CallsUnclassified {}   -> ReasonCallsNotTotal
+  CallsImported {}       -> ReasonCallsNotTotal
+  CallsSourceImport {}   -> ReasonSourceImport
   CallsUnchecked {}      -> ReasonCallsUnchecked
   CallsInstanceMethod {} -> ReasonInstance
   UsesInstance {}        -> ReasonInstance
@@ -848,13 +901,25 @@ data ClassifyCtx = ClassifyCtx
   , cc_non_pos  :: !(TyCon -> Bool)
   , cc_rule_heads :: !NameSet
     -- ^ The heads of the rewrite rules of the module that GHC does not trust
+  , cc_source_import :: Name -> Bool
+    -- ^ Does the name come from a {-# SOURCE #-} import?
+  , cc_rewritten :: Id -> Bool
+    -- ^ Can a visible rewrite rule that GHC does not trust replace a call
+    -- of this imported function?
   }
+
+-- | Does a name come from a module that this module imports through a
+-- {-# SOURCE #-} import? See Note [Totality of imported functions].
+sourceImported :: TcGblEnv -> Name -> Bool
+sourceImported tcg_env n = case nameModule_maybe n of
+  Just m | Just (_, gwib) <- lookupInstalledModuleEnv (imp_direct_dep_mods (tcg_imports tcg_env))
+                                                      (mkModule (moduleUnitId m) (moduleName m))
+         -> gwib_isBoot gwib == IsBoot
+  _ -> False
 
 -- | The functions of the module that a rewrite rule can replace, unless GHC
 -- trusts the rules of this unit. See Note [Totality and rewrite rules].
 untrustedRuleHeads :: HscEnv -> TcGblEnv -> NameSet
--- TODO: See Note [Totality and rewrite rules]. The rules of other modules on
--- imported functions are not checked yet.
 untrustedRuleHeads hsc_env tcg_env
   | bootRuleUnit (hsc_units hsc_env) (moduleUnitId (tcg_mod tcg_env)) = emptyNameSet
   | otherwise = sourceRuleOwners (tcg_rules tcg_env)
@@ -871,8 +936,31 @@ total, and neither are its callers. The verdict does not depend on
 
 The check trusts the rules that GHC trusts for closed calls: rules that
 are never active, and the rules of the GHC boot libraries (see
-Note [Rewrite rules and closed calls] in GHC.Tc.Gen.ClosedEval). The rules
-of other modules on imported functions are not checked yet.
+Note [Rewrite rules and closed calls] in GHC.Tc.Gen.ClosedEval). A rule of
+the module can also have an imported head, and an imported module can have
+a rule on an imported function. A call of such a function is not total
+either ('cc_rewritten').
+-}
+
+{- Note [Totality of imported functions]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Without hs-boot files, imports are acyclic, so an imported function is
+never in a unit of this module and its verdict is final. The checker uses
+the verdict that the defining module recorded
+(Note [Totality verdicts in interfaces]); it never analyses imported code.
+Agda (`funTerminates`) and Idris 2 (`Totality`) use the same model.
+
+  * A recorded total verdict allows the call.
+  * A recorded verdict that is not total makes the caller unknown. The
+    message gives the recorded reason, one level deep: the record names one
+    function or TyCon, and the dump of the defining module has the rest.
+  * A function without a verdict, from a module that did not record
+    verdicts or from a {-# SOURCE #-} import, makes the caller unknown. A
+    boot interface has no bodies, so it has no verdicts. In a cycle of
+    modules through an hs-boot file, each module sees the other's functions
+    without verdicts, so nothing on the cycle is total.
+  * A rewrite rule that GHC does not trust can replace a call of an
+    imported function (Note [Totality and rewrite rules]).
 -}
 
 -- | Classify one SCC of top-level bindings (a unit), after the units it
@@ -1162,7 +1250,19 @@ walkNode ctx status_env top_shapes def = walkExpr (nd_env def) (nd_body def)
           Just Total        -> mempty
           Just (NotTotal r) -> bad (CallsNotTotal name r)
           Nothing           -> bad (CallsUnclassified name)
-      | otherwise = bad (CallsUnchecked name)
+      | otherwise = importedOut v
+      where
+        name = idName v
+
+    -- See Note [Totality of imported functions].
+    importedOut v
+      | name `elemNameSet` cc_rule_heads ctx || cc_rewritten ctx v =
+          bad (CallsImported name ReasonRuleHead Nothing)
+      | otherwise = case totalityInfo (idInfo v) of
+          TotalityFun VerdictTotal          -> mempty
+          TotalityFun (VerdictNotTotal k c) -> bad (CallsImported name k c)
+          _ | cc_source_import ctx name     -> bad (CallsSourceImport name)
+            | otherwise                     -> bad (CallsUnchecked name)
       where
         name = idName v
 

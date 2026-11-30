@@ -277,6 +277,10 @@ test('NativeTotalityFail', normal, compile_fail, ['-Werror=totality'])
 test('NativeTotalityCoverageFail', normal, compile_fail, ['-Werror=non-total-bindings'])
 test('NativeTotalityRejected', normal, compile_fail, ['-Werror=totality'])
 test('NativeTotalityRuleFail', normal, compile_fail, ['-Werror=non-total-bindings'])
+test('NativeTotalityImports',
+     extra_files(['NativeTotalityImportsProv.hs', 'NativeTotalityImportsPlain.hs',
+                  'NativeTotalityImportsBoot.hs', 'NativeTotalityImportsBoot.hs-boot']),
+     multimod_compile_fail, ['NativeTotalityImports', '-v0'])
 test('NativeLargeElimCatchAllStuck', normal, compile_fail, [''])
 test('NativeClosedFusedRule', [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['NativeClosedFusedRuleLib.hs'])], multi_compile_fail, [None, [('NativeClosedFusedRuleLib.hs', '')], '-O1 -fenable-rewrite-rules -fno-omit-interface-pragmas -fno-ignore-interface-pragmas -fno-worker-wrapper -fno-write-if-simplified-core ' + config.ghc_th_way_flags])
 test('NativeOpenPairLinkable', [req_interp, req_rts_linker, only_ways(['normal']), extra_files(['../should_run/NativeOpenPairLinkableAux.hs', '../should_run/NativeOpenPairLinkableWorker.hs', 'NativeOpenPairLinkableMixed.hs'])], multimod_compile_fail, ['NativeOpenPairLinkable', '-v0 -fenable-rewrite-rules -fno-omit-interface-pragmas -fno-write-if-simplified-core ' + config.ghc_th_way_flags])
