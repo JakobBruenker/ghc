@@ -16,6 +16,7 @@ module GHC.Core.DataCon (
 
         -- ** Equality specs
         EqSpec, mkEqSpec, eqSpecTyVar, eqSpecType,
+        ConTeleBndr(..), validConTeleBndrs,
         eqSpecPair, eqSpecPreds, buildGadtProofs_maybe, dataConGadtProof_maybe,
         dataConGadtSourceCoercions_maybe,
 
@@ -37,11 +38,13 @@ module GHC.Core.DataCon (
         dataConSourceOrder, dataConInteriorContext, dataConContextFieldCount, dataConInteriorForAll,
         orderedConArgsHaveScope,
         dataConTheta, dataConHasRetainedResult, validRetainedResultEqSpec,
+        dataConLateEvidence, dataConHasLateEvidence,
         retainedResultFields_maybe, validRetainedResultKind,
         dataConStupidTheta,
         dataConOtherTheta, validRetainedConTheta,
         dataConInstArgTys, dataConOrigArgTys, dataConOrigResTy,
-        dataConInstOrigArgTys, dataConRepArgTys, dataConRepArgBinders, dataConResRepTyArgs,
+        dataConInstOrigArgTys, dataConRepArgTys, dataConRepArgBinders, dataConTeleBndrs,
+        dataConResRepTyArgs,
         dataConInstUnivs,
         dataConFieldLabels, dataConFieldType, dataConFieldType_maybe,
         dataConSrcBangs,
@@ -519,6 +522,8 @@ data DataCon
 
         dcOrigArgBinders :: [Maybe Id], -- Retained field binders; [] for ordinary fields
                                        -- See Note [Retained constructor field telescopes].
+        dcTeleBndrs :: [ConTeleBndr],   -- Worker binders after source fields; usually []
+                                       -- See Note [Constructor telescope after the fields].
         dcOrigArgTys :: [Scaled Type],  -- Original argument types
                                         -- (before unboxing and flattening of strict fields)
         dcOrigResTy :: Type,            -- Original result type, as seen by the user
@@ -919,6 +924,30 @@ eqSpecPreds :: [EqSpec] -> ThetaType
 eqSpecPreds spec = [ mkNomEqPred (mkTyVarTy tv) ty
                    | EqSpec tv ty <- spec ]
 
+-- | A binder of the constructor worker telescope that follows source fields.
+-- See Note [Constructor telescope after the fields].
+data ConTeleBndr = ConTeleBndr
+  { ctb_after :: !Arity   -- ^ Number of source fields before this binder
+  , ctb_var   :: TyCoVar  -- ^ The binder
+  }
+
+-- | Check the binders that follow the fields of a retained constructor.
+-- Each binder is a nominal equality coercion after the last field. Its type
+-- can mention the universals and the retained fields.
+-- See Note [Constructor telescope after the fields].
+validConTeleBndrs :: [TyVar] -> [Maybe Id] -> [ConTeleBndr] -> Bool
+validConTeleBndrs univs arg_binders bndrs
+  = all valid bndrs && sizeVarSet (mkVarSet vars) == length vars
+  where
+    vars = map ctb_var bndrs
+    scope = mkVarSet (univs ++ [b | Just b <- arg_binders])
+    valid (ConTeleBndr after var)
+      = after == length arg_binders && not (null arg_binders)
+        && isCoVar var && not (var `elemVarSet` scope)
+        && case getEqPredTys_maybe (varType var) of
+             Just (Nominal, _, _) -> tyCoVarsOfType (varType var) `subVarSet` scope
+             _ -> False
+
 -- | A worker field and any coercion needed to recover the source endpoints.
 type GadtProofField = (PredType, Maybe (Either Coercion Coercion))
 
@@ -1114,6 +1143,9 @@ See 'GHC.Settings.Constants.hiVersion' for the interface gate.
 
 instance Outputable EqSpec where
   ppr (EqSpec tv ty) = ppr (tv, ty)
+
+instance Outputable ConTeleBndr where
+  ppr (ConTeleBndr after var) = ppr after <> colon <+> ppr var <+> dcolon <+> ppr (varType var)
 
 {- Note [Bangs on data constructor arguments]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1357,12 +1389,13 @@ mkDataConWithRetainedArgs :: [Maybe Id] -- ^ Retained binders, aligned with orig
           -> DataCon
   -- Can get the tag from the TyCon
 
-mkDataConWithRetainedArgs = mkDataConWithTelescope (LegacyConOrder 0)
+mkDataConWithRetainedArgs binders = mkDataConWithTelescope (LegacyConOrder 0) binders []
 
 -- | Build a constructor with an ordered source telescope.
 -- See Notes [Terminal constructor type arguments] and [Retained constructor field telescopes].
 mkDataConWithTelescope :: ConSourceOrder -- ^ Constructor argument order
           -> [Maybe Id]               -- ^ Retained binders, aligned with original fields
+          -> [ConTeleBndr]            -- ^ Worker binders after the fields
           -> Name
           -> Bool               -- ^ Is the constructor declared infix?
           -> TyConRepName       -- ^  TyConRepName for the promoted TyCon
@@ -1391,7 +1424,7 @@ mkDataConWithTelescope :: ConSourceOrder -- ^ Constructor argument order
           -> DataCon
   -- Can get the tag from the TyCon
 
-mkDataConWithTelescope source_order arg_binders name declared_infix prom_info
+mkDataConWithTelescope source_order arg_binders tele_bndrs name declared_infix prom_info
           arg_stricts  -- Must match orig_arg_tys 1-1
           impl_bangs   -- Must match orig_arg_tys 1-1
           str_marks    -- Must be empty or match dataConRepArgTys 1-1
@@ -1413,6 +1446,8 @@ mkDataConWithTelescope source_order arg_binders name declared_infix prom_info
     valid_retained_args
       = arg_binders `equalLength` orig_arg_tys
         && all isTyVar ex_tvs && validRetainedConTheta theta && null stupid_theta
+        && (null tele_bndrs || (null ex_tvs && null theta
+                                && validConTeleBndrs univ_tvs arg_binders tele_bndrs))
         && (case source_order of
               LegacyConOrder 0 -> null eq_spec || (null ex_tvs && null theta)
               _ -> False)
@@ -1438,7 +1473,9 @@ mkDataConWithTelescope source_order arg_binders name declared_infix prom_info
         && valid_universals
            -- Only a reordering wrapper is allowed.
            -- See Note [Retained constructor field telescopes].
-        && case rep of { NoDataConRep -> True; _ -> binderVars user_tvbs /= univ_tvs ++ ex_tvs }
+        && case rep of
+             NoDataConRep -> null tele_bndrs
+             _ -> binderVars user_tvbs /= univ_tvs ++ ex_tvs || not (null tele_bndrs)
       | Just (parent, args) <- splitTyConApp_maybe orig_res_ty
       = parent == rep_tycon
         && validRetainedResultEqSpec univ_tvs [b | Just b <- arg_binders] eq_spec
@@ -1513,7 +1550,7 @@ mkDataConWithTelescope source_order arg_binders name declared_infix prom_info
       = rhs /= eqSpecTyVar spec && rhs `elem` univs
       | otherwise = False
 
-    is_vanilla = null ex_tvs && null eq_spec && null theta
+    is_vanilla = null ex_tvs && null eq_spec && null theta && null tele_bndrs
     str_marks' | not $ any isMarkedStrict str_marks = []
                | otherwise = replicate (count isCoVar ex_tvs) NotMarkedStrict ++ str_marks
 
@@ -1528,6 +1565,7 @@ mkDataConWithTelescope source_order arg_binders name declared_infix prom_info
                   dcOtherTheta = theta,
                   dcStupidTheta = stupid_theta,
                   dcOrigArgBinders = arg_binders,
+                  dcTeleBndrs = tele_bndrs,
                   dcOrigArgTys = orig_arg_tys, dcOrigResTy = orig_res_ty,
                   dcRepTyCon = rep_tycon,
                   dcSrcBangs = arg_stricts, dcImplBangs = impl_bangs,
@@ -1548,10 +1586,12 @@ mkDataConWithTelescope source_order arg_binders name declared_infix prom_info
     rep_ty
       | not (null arg_binders), not valid_retained_args
       = pprPanic "mkDataConWithTelescope: invalid retained telescope" (ppr name)
-      | dataConHasRetainedResult con
+      | null arg_binders, not (null tele_bndrs)
+      = pprPanic "mkDataConWithTelescope: telescope binders without retained fields" (ppr name)
+      | dataConHasLateEvidence con
       = mkInfForAllTys [(unmatchableDataConTy, tv) | tv <- univ_tvs] $
         mkRetainedArgTys arg_binders orig_arg_tys $
-        mkScaledFunctionTysU (map unrestricted (eqSpecPreds eq_spec)) $
+        mkScaledFunctionTysU (map unrestricted (dataConLateEvidence con)) $
         mkTyConApp rep_tycon (mkTyVarTys univ_tvs)
       | NoDataConRep <- rep, not (name `hasKey` heqDataConKey)
       = dataConWrapperTypeUnchecked con
@@ -2148,6 +2188,7 @@ dataConWrapperTypeUnchecked con@(MkData { dcOtherTheta = theta, dcOrigArgTys = a
   = mkForAllTys [(unmatchableDataConTy, bndr) | bndr <- early] $
     mkInvisFunTys (stupid_theta ++ early_theta) $
     mkRetainedArgTys arg_binders arg_tys $
+    mkInvisFunTys (map (varType . ctb_var) (dcTeleBndrs con)) $
     mkForAllTys [(unmatchableDataConTy, bndr) | bndr <- late] $
     mkInvisFunTys late_theta res_ty
   where
@@ -2219,11 +2260,27 @@ its decoded arrays. See GHC.IfaceToCore.tcIfaceDataCons.
 dataConRepArgBinders :: DataCon -> [Maybe Id]
 dataConRepArgBinders = dcOrigArgBinders
 
+-- | The worker binders that follow the source fields.
+-- See Note [Constructor telescope after the fields].
+dataConTeleBndrs :: DataCon -> [ConTeleBndr]
+dataConTeleBndrs = dcTeleBndrs
+
 -- | A constructor whose result indices refer to its retained fields.
 -- See Note [Retained constructor result equality].
 dataConHasRetainedResult :: DataCon -> Bool
 dataConHasRetainedResult con
   = not (null (dcOrigArgBinders con)) && not (null (dcEqSpec con))
+
+-- | The coercions that the worker takes after the source fields, in order.
+-- See Note [Constructor telescope after the fields].
+dataConLateEvidence :: DataCon -> ThetaType
+dataConLateEvidence con
+  | null (dcOrigArgBinders con) = []
+  | otherwise = map (varType . ctb_var) (dcTeleBndrs con) ++ eqSpecPreds (dcEqSpec con)
+
+-- | Does the worker take coercions after the source fields?
+dataConHasLateEvidence :: DataCon -> Bool
+dataConHasLateEvidence = not . null . dataConLateEvidence
 
 -- | Find the retained fields in a supported result argument.
 -- See Note [Retained constructor result equality].
@@ -2428,6 +2485,46 @@ predicates separately from the constructor's source fields.
 
 Neither promotion nor EqSpec refinement uses this representation. Both
 would need a separate rule for the retained field telescope.
+-}
+
+{- Note [Constructor telescope after the fields]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A constructor with a retained field can have an equality context after its
+fields:
+
+  LTNat :: foreach (z :: Nat) -> (n ~ plus m (S z)) => Cmp m n
+
+The equality mentions the field z. Its coercion must come after z in the
+worker:
+
+  LTNat :: forall m n. foreach (z :: Nat) -> (n ~# plus m (S z)) => Cmp m n
+
+This is the order of a Pico telescope, where later binders can depend on
+earlier ones (Eisenberg, 2016, §5). In the core language of Weirich et al.
+(ICFP 2017), a coercion abstraction can occur under a relevant abstraction,
+and its proposition can mention the bound variable. The constructors
+Stepped and Value (Eisenberg, 2016, §3.1) have this form. GHC Proposal
+#378 does not discuss it. GHC Proposal #402 permits a free order of
+quantifiers.
+
+dcOtherTheta cannot hold this equality. Its scope contains only type
+variables, and the worker takes its evidence before the fields. A context
+after field-free fields changes only the source order; see Note [Trailing
+constructor evidence] in GHC.HsToCore.Match.Constructor.
+
+dcTeleBndrs holds the binders of the worker telescope that follow source
+fields. Each entry records the number of fields before it. The worker binds
+the universals, then the fields and these binders in that order, then the
+coercions of a retained result EqSpec. See Note [Retained constructor result
+equality]. An EqSpec coercion comes last because it is about the result.
+The wrapper supplies the EqSpec coercions. A dcTeleBndrs coercion is an
+argument of the wrapper.
+
+At present each entry is a coercion variable of a nominal equality after
+the last field. Its type can mention the universals and the retained fields.
+The constructor has no existentials and no dcOtherTheta. The coercions have
+no runtime representation. The representation and the interface format
+also allow type variables and earlier positions for a later extension.
 -}
 
 -- | Finds the instantiated types of the arguments required to construct a

@@ -405,6 +405,9 @@ data IfaceConDecl
         ifConArgBinders :: [Maybe IfLclName], -- [] for ordinary fields
           -- See Note [Retained constructor fields in interfaces].
         ifConRetainedFlags :: [DepFunTyFlag],
+        ifConTeleBndrs :: [(Int, IfaceBndr)],
+          -- Worker binders after the fields, with the number of fields before each.
+          -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
         ifConFields  :: [FieldLabel],  -- ...ditto... (field labels)
         ifConStricts :: [IfaceBang],
           -- Empty (meaning all lazy),
@@ -445,6 +448,11 @@ allocating the DataCon. Defer field domains and runtime scope to type demand.
 This keeps metadata available while checking recursive interface declarations.
 Local names add no global dependencies. The field types retain their global
 dependencies.
+
+The worker binders after the fields (ifConTeleBndrs) follow all field binders.
+The writer tidies them in the environment of all fields. The reader decodes
+them in the scope of the decoded fields. See Note [Constructor telescope after
+the fields] in GHC.Core.DataCon.
 
 Agda serializes a telescope as a domain and an abstraction over its tail using
 de Bruijn indices (Norell, 2007), whereas GHC resolves local interface names to
@@ -1743,7 +1751,7 @@ pprIfaceConDecl ss gadt_style tycon tc_binders parent
         (IfCon { ifConName = name, ifConInfix = is_infix,
                  ifConUnivTvs = univ_tvs, ifConUserTvBinders = user_tvbs,
                  ifConEqSpec = eq_spec, ifConCtxt = ctxt, ifConArgTys = arg_tys,
-                 ifConArgBinders = arg_binders,
+                 ifConArgBinders = arg_binders, ifConTeleBndrs = tele,
                  ifConStricts = stricts, ifConFields = fields,
                  ifConSourceOrder = source_order })
   | gadt_style || late_count /= 0 || isJust ordered = pp_prefix_con <+> dcolon <+> ppr_gadt_ty
@@ -1805,7 +1813,8 @@ pprIfaceConDecl ss gadt_style tycon tc_binders parent
            | otherwise
            = sep [pp_field_args, arrow <+> pp_gadt_res_ty]
 
-    pp_retained_args [] [] = pp_gadt_res_ty
+    pp_retained_args [] [] = pprIfaceContextArr [ty | (_, IfaceIdBndr (_, _, ty)) <- tele]
+                             <+> pp_gadt_res_ty
     pp_retained_args (binder : binders) ((w, ty) : tys)
       = sep [ case binder of
                 Nothing -> pprPrecIfaceType funPrec ty
@@ -2310,6 +2319,7 @@ freeNamesIfConDecl (IfCon { ifConUnivTvs = univ_tvs
                           , ifConArgTys  = arg_tys
                           , ifConFields  = flds
                           , ifConEqSpec  = eq_spec
+                          , ifConTeleBndrs = tele
                           , ifConStricts = bangs })
   = fnList freeNamesIfBndr univ_tvs &&&
     fnList freeNamesIfBndr ex_tvs &&&
@@ -2319,6 +2329,7 @@ freeNamesIfConDecl (IfCon { ifConUnivTvs = univ_tvs
     fnList freeNamesIfType (map snd arg_tys) &&&
     mkNameSet (map flSelector flds) &&&
     fnList freeNamesIfType (map snd eq_spec) &&& -- equality constraints
+    fnList freeNamesIfBndr (map snd tele) &&&
     fnList freeNamesIfBang bangs
 
 freeNamesIfBang :: IfaceBang -> NameSet
@@ -3019,7 +3030,7 @@ instance Binary ConSourceGroup where
         _ -> fail "Invalid constructor argument group tag"
 
 instance Binary IfaceConDecl where
-    put_ bh (IfCon a1 a2 a3 univ_bndrs a4 a5 a6 ctxt a8 arg_binders retained_flags a9 a10 a11 _) = do
+    put_ bh (IfCon a1 a2 a3 univ_bndrs a4 a5 a6 ctxt a8 arg_binders retained_flags tele a9 a10 a11 _) = do
         putIfaceTopBndr bh a1
         put_ bh a2
         put_ bh a3
@@ -3029,7 +3040,7 @@ instance Binary IfaceConDecl where
         put_ bh ctxt
         put_ bh a8
         put_ bh arg_binders
-        unless (null arg_binders) $ put_ bh retained_flags
+        unless (null arg_binders) $ do { put_ bh retained_flags; put_ bh tele }
         put_ bh (length a9)
         mapM_ (put_ bh) a9
         put_ bh a10
@@ -3045,13 +3056,13 @@ instance Binary IfaceConDecl where
         a7 <- get bh
         a8 <- get bh
         a13 <- get bh
-        a14 <- if null a13 then pure [] else get bh
+        (a14, a15) <- if null a13 then pure ([], []) else (,) <$> get bh <*> get bh
         n_fields <- get bh
         a9 <- replicateM n_fields (get bh)
         a10 <- get bh
         a11 <- get bh
         a12 <- get bh
-        return (IfCon a1 a2 a3 a12 a4 a5 a6 a7 a8 a13 a14 a9 a10 a11 (LegacyConOrder 0))
+        return (IfCon a1 a2 a3 a12 a4 a5 a6 a7 a8 a13 a14 a15 a9 a10 a11 (LegacyConOrder 0))
 
 instance Binary IfaceBang where
     put_ bh IfNoBang        = putByte bh 0
@@ -3698,9 +3709,9 @@ instance NFData IfaceConDecls where
     IfNewTyCon _ f1 -> rnf f1
 
 instance NFData IfaceConDecl where
-  rnf (IfCon f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f14 f11 f12 f13 _) =
+  rnf (IfCon f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f14 f15 f11 f12 f13 _) =
     rnf f1 `seq` rnf f2 `seq` rnf f3 `seq` rnf f4 `seq` rnf f5 `seq` rnf f6 `seq`
-    rnf f7 `seq` rnf f8 `seq` rnf f9 `seq` rnf f10 `seq` rnf f14 `seq`
+    rnf f7 `seq` rnf f8 `seq` rnf f9 `seq` rnf f10 `seq` rnf f14 `seq` rnf f15 `seq`
     rnf f11 `seq` rnf f12 `seq` rnf f13
 
 instance NFData IfaceSrcBang where

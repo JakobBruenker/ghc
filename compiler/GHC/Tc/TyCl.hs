@@ -5676,7 +5676,7 @@ tcConDecl _ dd_info rep_tycon tc_bndrs _ tag_map
        ; rep_nm <- newTyConRepName name
        ; fam_envs <- tcGetFamInstEnvs
        ; dflags <- getDynFlags
-       ; con <- buildDataConWithTelescope (LegacyConOrder 0) retained fam_envs
+       ; con <- buildDataConWithTelescope (LegacyConOrder 0) retained [] fam_envs
                    (SrcBangOpts (initBangOpts dflags)) name False rep_nm
                    (map (const unbanged) retained) field_lbls univs [] user_tvbs [] []
                    arg_tys res_ty rep_tycon tag_map
@@ -5839,7 +5839,7 @@ tcConDecl new_or_data dd_info rep_tycon tc_bndrs _ tag_map
        ; dflags <- getDynFlags
        ; let build_one (L loc con_name) = setSrcSpanA loc $
                do { rep_nm <- newTyConRepName con_name
-                  ; buildDataConWithTelescope (LegacyConOrder 0) retained fam_envs
+                  ; buildDataConWithTelescope (LegacyConOrder 0) retained [] fam_envs
                       (SrcBangOpts (initBangOpts dflags)) con_name False rep_nm
                       bangs
                       [] univ_tvs ex_tvs user_bndrs eq_preds ctxt' arg_tys' res_ty' rep_tycon tag_map }
@@ -5988,7 +5988,7 @@ tcConDecl new_or_data dd_info rep_tycon tc_bndrs _res_kind tag_map
                                (initial ++ prefix_group hs_args ++ encoded_suffix)
                          in OrderedConArgs (ConTypeArgs (sum [n | ConTypeArgs n <- leading_types]) : rest)
                      | otherwise = LegacyConOrder terminal_order
-             ; buildDataConWithTelescope order [] fam_envs bang_opts name is_infix
+             ; buildDataConWithTelescope order [] [] fam_envs bang_opts name is_infix
                             rep_nm stricts field_lbls
                             univ_tvs ex_tvs tvbndrs' eq_preds
                             ctxt' arg_tys' res_ty' rep_tycon tag_map

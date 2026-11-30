@@ -1265,6 +1265,7 @@ tcIfaceDataCons tycon_name tycon if_cons
                          ifConName = dc_name, ifConWrapper = has_wrapper,
                          ifConArgBinders = arg_binders,
                          ifConRetainedFlags = retained_flags,
+                         ifConTeleBndrs = tele_bndrs,
                          ifConCtxt = ctxt, ifConEqSpec = spec,
                          ifConArgTys = args, ifConFields = lbl_names,
                          ifConStricts = if_stricts,
@@ -1318,7 +1319,7 @@ tcIfaceDataCons tycon_name tycon if_cons
                 failIfM (text "Invalid terminal constructor foralls in interface:" <+> ppr dc_name)
           ; unless (null arg_binders) $
               check_retained_shape dc_name has_wrapper arg_binders args univ_bndrs user_bndrs
-                ex_bndrs spec ctxt lbl_names if_stricts if_src_stricts
+                ex_bndrs spec ctxt tele_bndrs lbl_names if_stricts if_src_stricts
           ; bindIfaceForAllBndrs user_bndrs $ \ if_user_tvs ->
        let user_tvs = [Bndr tv (ifaceForAllTyFlag vis) | Bndr tv vis <- if_user_tvs] in
        bindDataConBinders   univ_bndrs $ \ univ_tvs ->
@@ -1356,7 +1357,7 @@ tcIfaceDataCons tycon_name tycon if_cons
         --     the type itself, which is knot-tied
         -- (b) to avoid faulting in the component types unless
         --     they are really needed
-        ; ~(eq_spec, theta, retained_binders, arg_tys, stricts) <- forkM (mk_doc dc_name) $
+        ; ~(eq_spec, theta, retained_binders, tele, arg_tys, stricts) <- forkM (mk_doc dc_name) $
              do { theta <- tcIfaceCtxt ctxt
                 ; when (type_data && (terminal_order /= 0 || is_ordered source_order)) $
                     unless (all isEqClassPred theta) $
@@ -1396,6 +1397,10 @@ tcIfaceDataCons tycon_name tycon if_cons
                            failIfM (text "Invalid retained record fields in interface:" <+> ppr dc_name) }
                 ; let retained_fields = [field | Just field <- retained_binders]
                 ; eq_spec <- extendIfaceIdEnv retained_fields $ tcIfaceEqSpec spec
+                -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+                ; tele <- extendIfaceIdEnv retained_fields $ tc_tele_bndrs tele_bndrs
+                ; unless (null tele || validConTeleBndrs univ_tvs retained_binders tele) $
+                    failIfM (text "Invalid constructor telescope binders in interface:" <+> ppr dc_name)
                 ; when (not (null arg_binders) && not (null spec)) $
                     do { checkAcyclicIfaceTypes (ppr dc_name)
                            (map varType univ_tvs ++ map varType retained_fields ++ map eqSpecType eq_spec)
@@ -1409,7 +1414,7 @@ tcIfaceDataCons tycon_name tycon if_cons
                 ; stricts <- mapM tc_strict if_stricts
                         -- The IfBang field can mention
                         -- the type itself; hence inside forkM
-                ; return (eq_spec, theta, retained_binders, arg_tys, stricts) }
+                ; return (eq_spec, theta, retained_binders, tele, arg_tys, stricts) }
 
         -- Remember, tycon is the representation tycon
         ; let orig_res_ty = mkFamilyTyConApp tycon
@@ -1425,6 +1430,7 @@ tcIfaceDataCons tycon_name tycon if_cons
 
         ; con <- buildDataConWithTelescope source_order
                        (if null arg_binders then [] else retained_binders)
+                       (if null arg_binders then [] else tele)
                        (pprPanic "tcIfaceDataCons: FamInstEnvs" (ppr dc_name))
                        bang_opts
                        dc_name is_infix prom_rep_name
@@ -1459,9 +1465,14 @@ tcIfaceDataCons tycon_name tycon if_cons
           all isInvisibleForAllTyBinder here) &&
          valid_type_groups later rest
 
+    tc_tele_bndrs [] = return []
+    tc_tele_bndrs ((after, bndr) : rest)
+      = bindIfaceBndr bndr $ \var -> (ConTeleBndr after var :) <$> tc_tele_bndrs rest
+
     -- Check only interface syntax here. The parent TyCon is still knot-tied.
-    check_retained_shape name wrapper binders args univs users exs spec ctxt fields bangs src_bangs
+    check_retained_shape name wrapper binders args univs users exs spec ctxt tele fields bangs src_bangs
       = unless (binders `equalLength` args
+                && (null tele || (wrapper && null ctxt && null exs && all coercion_bndr tele))
                 && hasNoDups names
                 && all type_binder univs && all type_binder exs
                 && all (\(Bndr b _) -> type_binder b) users
@@ -1482,6 +1493,8 @@ tcIfaceDataCons tycon_name tycon if_cons
                    $$ text "User type binders must match the universal and existential binders outside the result equalities.")
       where
         names = [n | Just n <- binders]
+        coercion_bndr (after, IfaceIdBndr _) = after == length args
+        coercion_bndr _ = False
         univ_names = map ifaceBndrName univs
         ex_names = map ifaceBndrName exs
         user_names = [ifaceBndrName b | Bndr b _ <- users]
@@ -1505,7 +1518,7 @@ tcIfaceDataCons tycon_name tycon if_cons
           | otherwise
             -- Only a reordering wrapper is allowed.
             -- See Note [Retained constructor field telescopes] in GHC.Core.DataCon.
-          = (not wrapper || user_names /= univ_names ++ ex_names)
+          = (not wrapper || user_names /= univ_names ++ ex_names || not (null tele))
             && null spec && matching_users (univ_names ++ ex_names)
           where
             pairs = [(lhs, retained) | (lhs, rhs) <- spec

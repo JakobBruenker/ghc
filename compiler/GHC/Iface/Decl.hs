@@ -263,6 +263,7 @@ tyConToIfaceDecl env tycon
                     ifConArgTys  = if_arg_tys,
                     ifConArgBinders = if_arg_binders,
                     ifConRetainedFlags = if_retained_flags,
+                    ifConTeleBndrs = if_tele_bndrs,
                     ifConFields  = dataConFieldLabels data_con,
                     ifConStricts = map (toIfaceBang con_env1)
                                        (dataConImplBangs data_con),
@@ -296,6 +297,13 @@ tyConToIfaceDecl env tycon
                                                     , tidyToIfaceType con_env3 t)) arg_tys))
             | otherwise
             = fmap unzip $ mapAccumL tidy_arg con_env3 (zipEqual arg_binders arg_tys)
+
+          -- The telescope binders follow all fields, so their scope is con_env4.
+          -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+          (_, if_tele_bndrs) = mapAccumL tidy_tele con_env4 (dataConTeleBndrs data_con)
+          tidy_tele env (ConTeleBndr after var)
+            = (env', (after, toIfaceBndr var'))
+            where (env', var') = tidyVarBndr env var
 
           -- See Note [Retained constructor fields in interfaces].
           tidy_arg env (mb_binder, Scaled w ty)

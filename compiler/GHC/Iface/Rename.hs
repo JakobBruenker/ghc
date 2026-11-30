@@ -807,6 +807,7 @@ rnIfaceConDecl
           , ifConArgTys        = con_arg_tys0
           , ifConArgBinders    = con_arg_binders
           , ifConRetainedFlags = con_retained_flags
+          , ifConTeleBndrs     = con_tele0
           , ifConFields        = con_fields0
           , ifConStricts       = con_stricts0
           , ifConWrapper       = con_wrapper
@@ -825,6 +826,7 @@ rnIfaceConDecl
     con_eq_spec   <- mapM rnIfConEqSpec con_eq_spec0
     con_ctxt      <- mapM rnIfaceType con_ctxt0
     con_arg_tys   <- mapM rnIfaceScaledType con_arg_tys0
+    con_tele      <- mapM (\(after, bndr) -> (,) after <$> rnIfaceBndr bndr) con_tele0
     con_fields    <- mapM rnFieldLabel con_fields0
     con_stricts   <- mapM rnIfaceBang con_stricts0
     return $
@@ -838,6 +840,7 @@ rnIfaceConDecl
         , ifConArgTys        = con_arg_tys
         , ifConArgBinders    = con_arg_binders
         , ifConRetainedFlags = con_retained_flags
+        , ifConTeleBndrs     = con_tele
         , ifConFields        = con_fields
         , ifConStricts       = con_stricts
         , ifConWrapper       = con_wrapper

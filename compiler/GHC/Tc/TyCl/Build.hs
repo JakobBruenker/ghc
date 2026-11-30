@@ -196,12 +196,13 @@ buildDataConWithRetainedArgs :: [Maybe Id] -- ^ Retained field binders, or []
 --   a) makes the worker Id
 --   b) makes the wrapper Id if necessary, including
 --      allocating its unique (hence monadic)
-buildDataConWithRetainedArgs = buildDataConWithTelescope (LegacyConOrder 0)
+buildDataConWithRetainedArgs binders = buildDataConWithTelescope (LegacyConOrder 0) binders []
 
 -- | Build a constructor with an ordered source telescope.
 -- Retained fields use the direct lazy representation, without a wrapper.
 buildDataConWithTelescope :: ConSourceOrder -- ^ Constructor argument order
                             -> [Maybe Id] -- ^ Retained field binders, or []
+                            -> [ConTeleBndr] -- ^ Worker binders after the fields, or []
                             -> FamInstEnvs
             -> DataConBangOpts
             -> Name
@@ -225,7 +226,7 @@ buildDataConWithTelescope :: ConSourceOrder -- ^ Constructor argument order
 --   a) makes the worker Id
 --   b) makes the wrapper Id if necessary, including
 --      allocating its unique (hence monadic)
-buildDataConWithTelescope late_count retained_binders fam_envs dc_bang_opts src_name declared_infix prom_info src_bangs
+buildDataConWithTelescope late_count retained_binders tele_bndrs fam_envs dc_bang_opts src_name declared_infix prom_info src_bangs
              field_lbls univ_tvs ex_tvs user_tvbs eq_spec ctxt arg_tys res_ty
              rep_tycon tag_map
   = do  { wrap_name <- newImplicitBinder src_name mkDataConWrapperOcc
@@ -240,7 +241,7 @@ buildDataConWithTelescope late_count retained_binders fam_envs dc_bang_opts src_
         ; let stupid_ctxt = mkDataConStupidTheta rep_tycon (map scaledThing arg_tys) univ_tvs
               tag = lookupNameEnv_NF tag_map src_name
               -- See Note [Constructor tag allocation], fixes #14657
-              data_con = mkDataConWithTelescope late_count retained_binders src_name declared_infix prom_info
+              data_con = mkDataConWithTelescope late_count retained_binders tele_bndrs src_name declared_infix prom_info
                                    src_bangs impl_bangs str_marks field_lbls
                                    univ_tvs worker_exs
                                    noConcreteTyVars
@@ -257,7 +258,7 @@ buildDataConWithTelescope late_count retained_binders fam_envs dc_bang_opts src_
                 | otherwise
                 = (ex_tvs, us)
               (dc_rep, impl_bangs, str_marks)
-                | null retained_binders || dataConHasRetainedResult data_con
+                | null retained_binders || dataConHasLateEvidence data_con
                   || retained_reorder
                 = initUs_ worker_us (mkDataConRep platform dc_bang_opts fam_envs wrap_name data_con)
                 | otherwise
