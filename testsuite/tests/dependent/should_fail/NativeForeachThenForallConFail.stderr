@@ -1,12 +1,12 @@
 NativeForeachThenForallConFail.hs:14:32: error: [GHC-83605]
-    • In a constructor with a ‘foreach’ field, a ‘forall’ or a context after a field is not supported yet.
-      Put the ‘forall’ binders and the context before the first field.
+    • In a constructor with a ‘foreach’ field, a ‘forall’ after a field or a context between fields is not supported yet.
+      Put the ‘forall’ binders before the first field. Put a context before the first field, or put equalities after the last field.
     • In the definition of data constructor ‘MkT’
       In the data type declaration for ‘T’
 
 NativeForeachThenForallConFail.hs:17:39: error: [GHC-83605]
-    • In a constructor with a ‘foreach’ field, a ‘forall’ or a context after a field is not supported yet.
-      Put the ‘forall’ binders and the context before the first field.
+    • In a constructor with a ‘foreach’ field, a ‘forall’ after a field or a context between fields is not supported yet.
+      Put the ‘forall’ binders before the first field. Put a context before the first field, or put equalities after the last field.
     • In the definition of data constructor ‘MkU’
       In the data type declaration for ‘U’
 

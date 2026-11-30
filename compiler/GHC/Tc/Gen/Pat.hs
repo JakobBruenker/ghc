@@ -1489,7 +1489,8 @@ tcDataConPatWithIndex index (L con_span con_name) data_con pat_ty_scaled
               do { unless (all isTyVar ex_tvs && (null eq_spec || (null ex_tvs && null theta))
                            && rep_binders `equalLength` arg_tys
                            && not (pe_lazy penv) && not (inPatBind penv)) bad_pkg_pat
-                 ; unless (null ex_tvs && null eq_spec && null theta) $
+                 ; unless (null ex_tvs && null eq_spec && null theta
+                           && null (dataConTeleBndrs data_con)) $
                      checkGADT con_like ex_tvs all_arg_tys penv
                  ; (u_args, e_args, v_pats) <- split_rep_args rep_binders arg_pats
                  ; expected <- readExpType_maybe (scaledThing pat_ty_scaled)
@@ -1762,13 +1763,15 @@ tcDataConPatWithIndex index (L con_span con_name) data_con pat_ty_scaled
 
         prepend co b (rco, tys, rb) = (mkTransCo co rco, tys, b `unionBags` rb)
 
+    -- The Givens after the fields: the telescope coercions, then the EqSpec.
+    -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
     tc_rep_fields _ subst _ _ [] []
-      | (_, _, [], _, _, _) <- dataConFullSig data_con
+      | null (dataConLateEvidence data_con)
       = do { r <- thing_inside Nothing; pure ([], ([], emptyTcEvBinds, r)) }
-      | (_, _, eq_spec, _, _, _) <- dataConFullSig data_con
+      | otherwise
       = do { let mc = case pe_ctxt penv of { LamPat c -> c; LetPat {} -> PatBindRhs }
            ; skol <- mkSkolemInfo (PatSkol (RealDataCon data_con) mc)
-           ; givens <- newEvVars (substTheta subst (eqSpecPreds eq_spec))
+           ; givens <- newEvVars (substTheta subst (dataConLateEvidence data_con))
            ; (binds, r) <- checkConstraints (getSkolemInfo skol) [] givens (thing_inside Nothing)
            ; pure ([], (givens, binds, r)) }
     tc_rep_fields mc subst refs pos ((Nothing, arg_ty) : args) (pat : pats)

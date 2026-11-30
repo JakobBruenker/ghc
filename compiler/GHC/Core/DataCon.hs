@@ -1727,6 +1727,7 @@ dataConHasPromotedRetainedSiblings con =
 promotedRetainedFields :: DataCon -> Maybe [(Maybe Id, Type)]
 promotedRetainedFields con
   | binders@(Just witness : rest) <- dataConRepArgBinders con
+  , null (dcTeleBndrs con)
   , (univs, [], [], [], fields@(Scaled witness_mult witness_ty : payloads@(_ : _)), result)
       <- dataConFullSig con
   , all isNothing rest
@@ -2525,6 +2526,17 @@ the last field. Its type can mention the universals and the retained fields.
 The constructor has no existentials and no dcOtherTheta. The coercions have
 no runtime representation. The representation and the interface format
 also allow type variables and earlier positions for a later extension.
+
+The user type also binds the primitive equalities (n ~# plus m (S z)), so the
+wrapper passes them on to the worker without unboxing. GHC prints them as
+(~). The source checker accepts only (~) and (~~) in this context. The
+validity check of the constructor takes its user type with the boxed
+equalities of the source (GHC.Tc.TyCl.boxFieldEqualities), because a
+primitive equality is not a valid source constraint. A construction site gets a Wanted
+equality for each binder. A match gets a Given equality for each binder,
+after the field patterns. Promotion is not supported: GHC Proposal #547
+removed constraints in kinds. See Note [No constraints in kinds] in
+GHC.Tc.Validity.
 -}
 
 -- | Finds the instantiated types of the arguments required to construct a

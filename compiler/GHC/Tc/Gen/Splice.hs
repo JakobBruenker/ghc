@@ -2449,8 +2449,11 @@ reifyDataCon isGadtDataCon tys dc
                       pure (TH.RetainedGadtC [name] args body) }
               | not (null ordered_args) -> do
                   { (args, result) <- reifyRetainedGadtArgs ordered_args dcdBangs g_arg_tys g_res_ty
+                  -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+                  ; let tele_theta = [ substTy tvb_subst (varType (ctb_var b))
+                                     | b <- dataConTeleBndrs dc ]
                   ; result' <- case late_tvs of
-                      [] -> do { ctxt <- reifyCxt late_theta
+                      [] -> do { ctxt <- reifyCxt (late_theta ++ tele_theta)
                                ; pure (if null ctxt then result else TH.ForallT [] ctxt result) }
                       -- Keep the whole group in one forall node.
                       -- See Note [Terminal constructor foralls in TH] in GHC.ThToHs.

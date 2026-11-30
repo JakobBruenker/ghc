@@ -5432,6 +5432,12 @@ data RetainedQuantificationError
   | RetainedInvisibleField
   | RetainedInvisibleArgument Id
   | RetainedConQuantifierAfterField
+  | RetainedConContextPredicate PredType
+    -- ^ A context after the fields contains a constraint other than an equality.
+  | RetainedConContextPrefix
+    -- ^ A context after the fields has a context or an existential before them.
+  | RetainedPromotedFieldContext
+    -- ^ A promoted constructor with a context after its fields.
   | RetainedForEachImplicitVariable RdrName
     -- ^ See Note [Implicit quantification under an outermost foreach]
     -- in GHC.Hs.Utils.

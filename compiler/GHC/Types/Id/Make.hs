@@ -743,12 +743,15 @@ mkDataConRep platform dc_bang_opts fam_envs wrap_name data_con
 
   | otherwise
   = do { (wrap_args, wrap_body) <-
-           if retained_result
-             then do { args <- sequence
+           if late_evidence
+             then do { fields <- sequence
                         [maybe (newLocal (fsLit "conrep") ty) pure mb
-                        | (mb, ty) <- zipEqual (dataConRepArgBinders data_con) wrap_arg_tys]
+                        | (mb, ty) <- zipEqual (dataConRepArgBinders data_con) orig_arg_tys]
                      -- Reuse the retained Id in the result and in reflexivity.
                      -- See Note [Retained constructor result equality] in GHC.Core.DataCon.
+                     -- The wrapper passes its telescope coercions on to the worker.
+                     -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+                     ; let args = fields ++ tele_vars
                      ; return (args, mkCoApps (mkVarApps initial_wrap_app args) refls) }
              else if not (null (dataConRepArgBinders data_con))
                then do { let mb_binders = replicate (length (stupid_theta ++ theta)) Nothing
@@ -805,7 +808,7 @@ mkDataConRep platform dc_bang_opts fam_envs wrap_name data_con
                | Just n <- dataConContextFieldCount data_con
                , (prefix, suffix) <- splitAt n field_dmds
                = prefix ++ dict_dmds ++ suffix
-               | otherwise = dict_dmds ++ field_dmds
+               | otherwise = dict_dmds ++ field_dmds ++ map (const topDmd) tele_vars
                where
                  field_dmds = map mk_dmd arg_ibangs
                  dict_dmds = replicate (length stupid_theta + length theta) topDmd
@@ -872,9 +875,13 @@ mkDataConRep platform dc_bang_opts fam_envs wrap_name data_con
                      Just (_, index_preds) -> index_preds
                      Nothing -> eqSpecPreds eq_spec
     ev_tys       = eq_tys ++ theta
-    retained_result = dataConHasRetainedResult data_con
+    -- A constructor with late evidence has no theta.
+    -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+    tele_vars    = map ctb_var (dataConTeleBndrs data_con)
+    late_evidence = dataConHasLateEvidence data_con
     all_arg_tys
-      | retained_result = orig_arg_tys ++ map unrestricted ev_tys
+      | late_evidence = orig_arg_tys ++ map (unrestricted . varType) tele_vars
+                        ++ map unrestricted ev_tys
       | otherwise = map unrestricted ev_tys ++ orig_arg_tys
     ev_ibangs    = map (const HsLazy) ev_tys
     orig_bangs   = dataConSrcBangs data_con
@@ -886,6 +893,7 @@ mkDataConRep platform dc_bang_opts fam_envs wrap_name data_con
       = map unrestricted stupid_theta
       | otherwise
       = (map unrestricted $ stupid_theta ++ theta) ++ orig_arg_tys
+        ++ map (unrestricted . varType) tele_vars
     non_wrap_arg_ty
       | omit_newtype_arg
       , [arg_ty] <- map unrestricted theta ++ orig_arg_tys
@@ -924,7 +932,7 @@ mkDataConRep platform dc_bang_opts fam_envs wrap_name data_con
 
     (rep_tys_w_strs, wrappers)
       = unzip (zipWith (dataConArgRep platform) all_arg_tys all_ibangs)
-    all_ibangs | retained_result = arg_ibangs ++ ev_ibangs
+    all_ibangs | late_evidence = arg_ibangs ++ map (const HsLazy) tele_vars ++ ev_ibangs
                | otherwise = ev_ibangs ++ arg_ibangs
 
     (unboxers, boxers) = unzip wrappers
@@ -945,7 +953,7 @@ mkDataConRep platform dc_bang_opts fam_envs wrap_name data_con
       | isUnaryClassTyCon tycon   -- See (UCM8) in Note [Unary class magic]
       = False                     -- in GHC.Core.TyCon
 
-      | retained_result = True
+      | late_evidence = True
       | otherwise
       = (not new_tycon
                      -- (Most) newtypes have only a worker, with the exception

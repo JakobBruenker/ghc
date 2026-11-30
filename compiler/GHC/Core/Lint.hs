@@ -2170,10 +2170,10 @@ lintCoreAlt scrut_index case_bndr scrut_ty _scrut_mult alt_ty alt@(Alt (DataAlt 
       { in_scope <- getInScope
       ; let (ex_args, field_args) = splitAtList (dataConExTyCoVars con) args
             expected_binders
-              | dataConHasRetainedResult con
+              | dataConHasLateEvidence con
               = null ex_args
                 && map isCoVar field_args == (replicate (dataConSourceArity con) False
-                                              ++ map (const True) (dataConTheta con))
+                                              ++ map (const True) (dataConLateEvidence con))
               | otherwise = all isTyVar ex_args && all (not . isCoVar) field_args
       ; lintL (all (\v -> not (v `elemInScopeSet` in_scope)) args
                && all isLocalId field_args

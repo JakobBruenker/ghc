@@ -1,0 +1,6 @@
+RetainedFieldEqPromoteFail.hs:15:10: error: [GHC-83605]
+    • A constructor with an equality context after its fields cannot be promoted.
+      A kind cannot contain constraints.
+    • In the type ‘'LTNatB 'Z’
+      In the type synonym declaration for ‘X’
+

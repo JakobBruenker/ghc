@@ -1,0 +1,7 @@
+RetainedFieldEqClassFail.hs:8:32: error: [GHC-83605]
+    • In a constructor with a ‘foreach’ field, a context after the fields can contain only equality constraints.
+      The constraint ‘Show a’ is not an equality.
+      Put it in a context before the first field.
+    • In the definition of data constructor ‘MkT’
+      In the data type declaration for ‘T’
+

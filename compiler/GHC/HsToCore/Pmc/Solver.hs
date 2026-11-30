@@ -1877,6 +1877,7 @@ isDataConTriviallyInhabited dc
   | isTyConTriviallyInhabited (dataConTyCon dc) = True
 isDataConTriviallyInhabited dc =
   null (dataConTheta dc) &&                -- (1)
+  null (dataConTeleBndrs dc) &&            -- (1)
   null (dataConImplBangs dc) &&            -- (2)
   null (dataConMightBeUnliftedFieldTys dc) -- (3)
 
@@ -1957,7 +1958,7 @@ instCon fuel nabla@MkNabla{nabla_ty_st = ty_st} x con = {-# SCC "instCon" #-} Ma
               subst_rep = zipTvSubst (dataConUnivTyVars dc ++ ex_tvs)
                                      (inst_tys ++ mkTyVarTys ex_bndrs)
               gammas_rep = substTheta subst_rep (eqSpecPreds eq_spec ++ thetas)
-          if dataConHasRetainedResult dc
+          if dataConHasLateEvidence dc
             then let (values, evidence) = splitAt (dataConSourceArity dc) fields
                  in pure (ex_bndrs, map varType evidence, values)
             else pure (ex_bndrs, gammas_rep, drop (length thetas) fields)

@@ -1359,9 +1359,10 @@ definitional equality between distinct runtime indices.
 -- Return explicit metadata too: mkDepFunTy can erase a vacuous binder.
 tcCheckRetainedConType :: Bool
                       -> Bool -- ^ Permit retained fields to determine the result indices
+                      -> Bool -- ^ Permit an equality context after the last field
                       -> (HsModifiedFunArr GhcRn -> TcM Mult)
                       -> LHsType GhcRn -> TcM ([Maybe Id], TcType)
-tcCheckRetainedConType validate_domain allow_result tc_field_mult
+tcCheckRetainedConType validate_domain allow_result allow_context tc_field_mult
   = go allow_result typeLevelMode
   where
     valid_field_domain ty = not validate_domain || Core.isNativeRetainedGadtFieldType ty
@@ -1380,6 +1381,13 @@ tcCheckRetainedConType validate_domain allow_result tc_field_mult
            ; (binders, body_ty) <- go (allow && independent) mode res
            ; return (Nothing : binders, tcMkVisFunTy unmatchableDataConTy mult_ty arg_ty body_ty) }
     go _ _ (L loc HsForAllTy{}) = quantifier_after_field loc
+    -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+    go allow mode (L loc (HsQualTy _ ctxt body))
+      | allow_context, is_result body
+      = setSrcSpanA loc $
+        do { preds <- mapM (field_equality mode) (hsc_ctxt (unLoc ctxt))
+           ; (binders, res_ty) <- go allow mode body
+           ; return (binders, tcMkPhiTy preds res_ty) }
     go _ _ (L loc HsQualTy{})   = quantifier_after_field loc
     go allow mode body@(L loc _)
       = setSrcSpanA loc $
@@ -1392,6 +1400,22 @@ tcCheckRetainedConType validate_domain allow_result tc_field_mult
                   ; unless (allow && retained_result mode checked) $
                       failWithTc $ TcRnRetainedQuantificationError (RetainedConstructorResult checked) }
            ; return ([], res_ty) }
+
+    -- The result follows the context. More fields, binders or contexts do not.
+    is_result (L _ (HsParTy _ ty)) = is_result ty
+    is_result (L _ HsForEachTy{})  = False
+    is_result (L _ HsFunTy{})      = False
+    is_result (L _ HsForAllTy{})   = False
+    is_result (L _ HsQualTy{})     = False
+    is_result _                    = True
+
+    field_equality mode pred@(L loc _)
+      = do { pred_ty <- tc_lhs_pred mode pred
+           ; case getClassPredTys_maybe pred_ty of
+               Just (cls, _) | cls `hasKey` eqTyConKey || cls `hasKey` heqTyConKey
+                 -> return pred_ty
+               _ -> setSrcSpanA loc $ failWithTc $
+                      TcRnRetainedQuantificationError (RetainedConContextPredicate pred_ty) }
 
     retained_result mode ty
       | Just (_, args) <- tcSplitTyConApp_maybe ty
@@ -9620,7 +9644,10 @@ tcTyVar mode name      -- Could be a tyvar, a tycon, or a datacon
         then pure Nothing
         else lookupPendingSynthTyCon nm
     promote_real_data_con dc
-      = do { unless (null (dataConRepArgBinders dc) || dataConHasPromotedRetained dc) $
+      = do { -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+             unless (null (dataConTeleBndrs dc)) $
+               failWithTc $ TcRnRetainedQuantificationError RetainedPromotedFieldContext
+           ; unless (null (dataConRepArgBinders dc) || dataConHasPromotedRetained dc) $
                failWithTc $ TcRnRetainedQuantificationError RetainedPackagePromotion
            ; when (isDataFamInstTyCon (dataConTyCon dc)) $
                do { enabled <- xoptM LangExt.DependentTypes

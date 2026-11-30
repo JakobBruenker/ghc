@@ -613,6 +613,8 @@ irDataCon datacon
     irExTyVars ex_tvs $ \ ex_var_set ->
       do let result_scope = extendVarSetList ex_var_set [field | Just field <- field_binders]
          mapM_ (irType result_scope) (eqSpecPreds eq_spec)
+         -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+         mapM_ (irType result_scope) (map (varType . ctb_var) (dataConTeleBndrs datacon))
          mapM_ (irType ex_var_set) theta
          if null field_binders
          then do mapM_ (irType ex_var_set) (map scaledThing arg_tys)

@@ -1,0 +1,12 @@
+RetainedFieldEqPrefixFail.hs:9:3: error: [GHC-83605]
+    • In a constructor with a ‘foreach’ field, a context after the fields is not supported yet together with a context or an existential type variable before the fields.
+      Put all the equalities in the context after the fields, and use only the datatype parameters.
+    • In the definition of data constructor ‘MkT’
+      In the data type declaration for ‘T’
+
+RetainedFieldEqPrefixFail.hs:12:3: error: [GHC-83605]
+    • In a constructor with a ‘foreach’ field, a context after the fields is not supported yet together with a context or an existential type variable before the fields.
+      Put all the equalities in the context after the fields, and use only the datatype parameters.
+    • In the definition of data constructor ‘MkU’
+      In the data type declaration for ‘U’
+

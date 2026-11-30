@@ -68,6 +68,7 @@ import GHC.Builtin.WiredIn.Types ( oneDataConTy, unitTy, makeRecoveryTyCon
                                , boolTy, promotedTrueDataCon, promotedFalseDataCon
                                , consDataCon, nilDataCon, tupleDataCon
                                , manyDataConTy, matchableDataConTy, unmatchableDataConTy, matchabilityTy
+                               , eqTyCon, heqTyCon
                                , liftedTypeKindTyConName, listTyConName, tYPETyConName )
 
 import GHC.Rename.Env( lookupConstructorFields )
@@ -77,6 +78,7 @@ import GHC.Core.FamInstEnv ( mkBranchedCoAxiom, mkCoAxBranch, reduceTyFamApp_may
 import GHC.Core.Reduction ( Reduction(..) )
 import GHC.Core.Coercion
 import GHC.Core.Type
+import GHC.Core.Predicate ( getClassPredTys_maybe, getEqPredTys_maybe, mkNomEqPred )
 import GHC.Core.TyCo.Rep   -- for checkValidRoles
 import GHC.Core.TyCo.Subst (extendSubstInScopeSetFromSource)
 import GHC.Core.TyCo.Ppr( pprTyVars )
@@ -3078,7 +3080,7 @@ kcConDecl :: (LHsType GhcRn -> ContextKind -> TcM TcType)
           -> NewOrData -> TcKind -> ConDecl GhcRn -> TcM ()
 kcConDecl _ _ _ (ConDeclH98 { con_name = name, con_ext = Just sig })
   = addErrCtxt (DataConDefCtxt (NE.singleton name)) $
-    void (tcCheckRetainedConType False False (tcDataConMult IsNotPrefixConGADT) sig)
+    void (tcCheckRetainedConType False False False (tcDataConMult IsNotPrefixConGADT) sig)
 
 kcConDecl check_field new_or_data tc_res_kind
           (ConDeclH98 { con_name = name, con_telescope = teles
@@ -3108,7 +3110,7 @@ kcConDecl _ new_or_data _
            PrefixConGADT _ _ -> do
              { _ <- kcConGADTArgs (TheKind liftedTypeKind) args
              ; _ <- tcCheckRetainedConType False
-                      (retainedResultAllowed outer_bndrs inner_bndrs args)
+                      (retainedResultAllowed outer_bndrs inner_bndrs args) True
                       (tcDataConMult IsPrefixConGADT) res_ty
              ; return () }
            _ -> failWithTc $ TcRnRetainedQuantificationError RetainedPackageDeclaration }
@@ -5663,7 +5665,7 @@ tcConDecl _ dd_info rep_tycon tc_bndrs _ tag_map
        ; skol_info <- mkSkolemInfo (DataConSkol name)
        ; (tclvl, wanted, (retained, full_ty)) <-
            pushLevelAndSolveEqualitiesX "tcConDecl:retained record" $
-             tcCheckRetainedConType True False (tcDataConMult IsNotPrefixConGADT) sig
+             tcCheckRetainedConType True False False (tcDataConMult IsNotPrefixConGADT) sig
        ; reportUnsolvedEqualities skol_info (binderVars tc_bndrs) tclvl wanted
        ; (parameters, zonked) <- initZonkEnv NoFlexi $
            runZonkBndrT (zonkTyVarBindersX tc_bndrs) $ \parameters ->
@@ -5799,18 +5801,22 @@ tcConDecl new_or_data dd_info rep_tycon tc_bndrs _ tag_map
            _ -> failWithTc $ TcRnRetainedQuantificationError RetainedPackageDeclaration
        ; skol_info <- mkSkolemInfo (DataConSkol name)
        ; tcCheckRuntimeForAllMatchability (hsOuterMatchability outer_bndrs)
-       ; (tclvl, wanted, (tc_outer, (inner_tvbs, ctxt, (retained, bangs, full_ty)))) <-
+       ; (tclvl, wanted, (tc_outer, (inner_tvbs, ctxt, (retained, bangs, n_field_eqs, full_ty)))) <-
            pushLevelAndSolveEqualitiesX "tcConDecl:retained" $
            tcOuterTKBndrs skol_info outer_bndrs $
            tcConDeclTelescope skol_info inner_bndrs $
            do { prefix <- tcConGADTArgs (TheKind liftedTypeKind) args
               ; (retained, suffix_ty) <-
                   tcCheckRetainedConType True
-                    (retainedResultAllowed outer_bndrs inner_bndrs args)
+                    (retainedResultAllowed outer_bndrs inner_bndrs args) True
                     (tcDataConMult IsPrefixConGADT) hs_res_ty
               ; let suffix_bang = HsSrcBang NoSourceText NoSrcUnpack NoSrcStrict
+                    -- The result still mentions the TcTyCon here, so this split is safe.
+                    n_field_eqs = length (fst (tcSplitPhiTy
+                                    (snd (splitRetainedConFields retained suffix_ty))))
               ; return (replicate (length prefix) Nothing ++ retained,
                         map snd prefix ++ map (const suffix_bang) retained,
+                        n_field_eqs,
                         tcMkScaledFunTysU (map fst prefix) suffix_ty) }
        -- Sort outer binders after solving equalities (#28135).
        ; tc_outer <- scopedSortOuter tc_outer
@@ -5826,20 +5832,29 @@ tcConDecl new_or_data dd_info rep_tycon tc_bndrs _ tag_map
              do { ctxt <- zonkTcTypesToTypesX ctxt
                 ; full_ty <- zonkTcTypeToTypeX full_ty
                 ; return (inf_bndrs, tvbs, ctxt, full_ty) }
-       ; let (arg_tys, res_ty) = splitRetainedConFields retained full_ty
+       ; let (arg_tys, fields_res_ty) = splitRetainedConFields retained full_ty
+             -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+             (field_eqs, res_ty) = splitFieldEqs n_field_eqs fields_res_ty
              res_tmpl = mkDDHeaderTy dd_info rep_tycon tc_bndrs
              (univ_tvs, ex_tvs, user_bndrs, eq_preds, arg_subst)
                = rejigConRes tc_bndrs res_tmpl inf_bndrs tvbs res_ty
              ctxt' = substTys arg_subst ctxt
              arg_tys' = map (substScaledTy arg_subst) arg_tys
              res_ty' = substTy arg_subst res_ty
+       -- The zonked type mentions the knot-tied TyCon. Do not force anything
+       -- that comes from it here: count the binders on the unzonked type, and
+       -- take the spine of the list from the names.
+       ; co_names <- replicateM n_field_eqs (newSysName (mkVarOcc "co"))
+       ; let tele = [ ConTeleBndr (length retained)
+                        (mkCoVar co_name (fieldEqPrimPred (substTy arg_subst (field_eqs !! i))))
+                    | (co_name, i) <- zip co_names [0 :: Int ..] ]
              -- Keep the field list spine independent of the knot-tied rejig.
              -- See Note [Source retained constructor declarations].
        ; fam_envs <- tcGetFamInstEnvs
        ; dflags <- getDynFlags
        ; let build_one (L loc con_name) = setSrcSpanA loc $
                do { rep_nm <- newTyConRepName con_name
-                  ; buildDataConWithTelescope (LegacyConOrder 0) retained [] fam_envs
+                  ; buildDataConWithTelescope (LegacyConOrder 0) retained tele fam_envs
                       (SrcBangOpts (initBangOpts dflags)) con_name False rep_nm
                       bangs
                       [] univ_tvs ex_tvs user_bndrs eq_preds ctxt' arg_tys' res_ty' rep_tycon tag_map }
@@ -6062,6 +6077,46 @@ retainedResultAllowed :: HsOuterSigTyVarBndrs GhcRn
                       -> Bool
 retainedResultAllowed HsOuterImplicit{} [] PrefixConGADT{} = True
 retainedResultAllowed _ _ _ = False
+
+-- | The primitive equality of a boxed equality in a context after the fields.
+-- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+fieldEqPrimPred :: PredType -> PredType
+fieldEqPrimPred pred
+  | Just (_, tys) <- getClassPredTys_maybe pred
+  , [ty1, ty2] <- takeLast 2 tys
+  = mkNomEqPred ty1 ty2
+  | otherwise = pprPanic "fieldEqPrimPred" (ppr pred)
+  where takeLast n xs = drop (length xs - n) xs
+
+-- | The user type of a constructor, with the boxed equalities of the source
+-- in place of the primitive equalities after its fields. The validity check
+-- takes this type, so it sees the constraints that the user wrote.
+-- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+boxFieldEqualities :: [PredType] -> Type -> Type
+boxFieldEqualities [] ty = ty
+boxFieldEqualities preds ty = go ty
+  where
+    go (ForAllTy ma b body) = ForAllTy ma b (go body)
+    go (DepFunTy vis b body) = DepFunTy vis b (go body)
+    go fun@(FunTy { ft_af = af, ft_arg = arg, ft_res = res })
+      | isInvisibleFunArg af, any (eqType arg) preds = fun { ft_arg = box arg, ft_res = go res }
+      | otherwise = fun { ft_res = go res }
+    go other = other
+    box pred
+      | Just (_, ty1, ty2) <- getEqPredTys_maybe pred
+      , let k1 = typeKind ty1
+            k2 = typeKind ty2
+      = if k1 `eqType` k2 then mkTyConApp eqTyCon [k1, ty1, ty2]
+                          else mkTyConApp heqTyCon [k1, k2, ty1, ty2]
+      | otherwise = pred
+
+-- | Split the given number of predicates of a context after the fields.
+-- Do not look through synonyms: the result mentions the knot-tied TyCon.
+splitFieldEqs :: Int -> Type -> ([PredType], Type)
+splitFieldEqs 0 ty = ([], ty)
+splitFieldEqs n (FunTy { ft_af = af, ft_arg = arg, ft_res = res })
+  | isInvisibleFunArg af, (args, body) <- splitFieldEqs (n - 1) res = (arg : args, body)
+splitFieldEqs _ ty = pprPanic "splitFieldEqs" (ppr ty)
 
 -- | Split fields with their explicit metadata, including vacuous binders.
 splitRetainedConFields :: [Maybe Id] -> Type -> ([Scaled Type], Type)
@@ -7023,6 +7078,12 @@ checkValidDataCon dflags existential_ok tc con
                    retained_fields = [field | Just field <- dataConRepArgBinders con]
                    valid_eq_spec = null eq_spec ||
                      validRetainedResultEqSpec univ_tvs retained_fields eq_spec
+                   tele = dataConTeleBndrs con
+             -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+             ; unless (null tele || (null theta && null ex_tvs)) $
+                 failWithTc $ TcRnRetainedQuantificationError RetainedConContextPrefix
+             ; unless (null tele || validConTeleBndrs univ_tvs (dataConRepArgBinders con) tele) $
+                 failWithTc $ TcRnRetainedQuantificationError RetainedPackageDeclaration
              ; unless (isBoxedDataTyCon tc && isLiftedAlgTyCon tc
                        && isVanillaAlgTyCon tc && not (isTypeDataTyCon tc)
                        && all isTyVar ex_tvs
@@ -7123,7 +7184,8 @@ checkValidDataCon dflags existential_ok tc con
         ; when (isNewTyCon tc) (checkNewDataCon con)
 
           -- Check all argument types for validity
-        ; checkValidType ctxt (dataConWrapperType con)
+        ; checkValidType ctxt (boxFieldEqualities (map (varType . ctb_var) (dataConTeleBndrs con))
+                                                  (dataConWrapperType con))
 
           -- Check that existentials are allowed if they are used
         ; unless (existential_ok || isVanillaDataCon con) $

@@ -24,7 +24,7 @@ import GHC.Core.ConLike
 import GHC.Core.Coercion ( MCoercion(..), coercionLKind, mkUnbranchedAxInstCo )
 import GHC.Core.DataCon ( DataCon, dataConRepType, dataConTyCon, dataConTag
                        , dataConRepArgBinders, dataConRepArity, dataConContextFieldCount
-                       , dataConHasRetainedResult, dataConSourceArity
+                       , dataConHasLateEvidence, dataConSourceArity
                        , dataConUnivTyVars, dataConUserTyVarBinders )
 import GHC.Core.Type ( binderVar, coreFullView, isManyTy, isNativeIndexType
                      , piResultTys, splitInvisPiTys, substTyVar )
@@ -361,7 +361,7 @@ matchOneConLike scrut vars ty (eqn1 :| eqns)   -- All eqns for a single construc
                   case args1 of
                     PrefixCon _ pats ->
                       let rep_ty_args
-                            | dataConHasRetainedResult con = arg_tys
+                            | dataConHasLateEvidence con = arg_tys
                             | let subst = zipTvSubst (dataConUnivTyVars con ++ ex_tvs)
                                                      (arg_tys ++ mkTyVarTys tvs1)
                             = [substTyVar subst (binderVar b) | b <- dataConUserTyVarBinders con]
@@ -413,7 +413,7 @@ matchOneConLike scrut vars ty (eqn1 :| eqns)   -- All eqns for a single construc
                     row <- scope_contexts 0 fields ordered_binds
                     return (wrap . mkCoreLets early, row)
                 | RealDataCon con <- con1
-                , Just n <- if dataConHasRetainedResult con
+                , Just n <- if dataConHasLateEvidence con
                             then Just (dataConSourceArity con)
                             else dataConContextFieldCount con
                 , (before, after) <- splitAt n fields
@@ -469,7 +469,7 @@ matchOneConLike scrut vars ty (eqn1 :| eqns)   -- All eqns for a single construc
         ; return $ MkCaseAlt{ alt_pat = con1,
                               alt_bndrs = case con1 of
                                 RealDataCon con
-                                  | dataConHasRetainedResult con
+                                  | dataConHasLateEvidence con
                                   -> arg_vars ++ dicts1
                                   | null tvs1, [proof] <- dicts1, isCoVar proof
                                   , isNativeIndexType (mkTyConApp (dataConTyCon con) arg_tys)
