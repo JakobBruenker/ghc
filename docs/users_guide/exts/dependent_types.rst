@@ -694,7 +694,7 @@ importer are the same type. Inside ``Prev``, ``half`` reduces as usual.
   Lean 4 (``@[expose]``) also control bodies only where a function is
   defined. Instead, :ghc-flag:`-Wmissing-body-imports` warns when a module
   uses the body of a function that it imports without ``(..)``.
-  ``docs/dependent-haskell/AMBIGUITIES.md`` (entries B1 to B5) in the GHC
+  ``docs/dependent-haskell/IMPLEMENTATION-NOTES.md`` (entries B1 to B5) in the GHC
   source tree gives the reasons for these rules.
 - A function that the module does not export keeps its body. An exported
   body that calls it can reduce in importers.

@@ -1,9 +1,18 @@
-# Design Ambiguities and Their Resolutions
+# Notes on the Implementation
 
-This document records design questions where the sources for Dependent
-Haskell are silent, ambiguous, or in conflict with established practice.
-Each entry gives the sources, the resolution in GHC, the reason, and the
-status.
+This document records three kinds of notes about how GHC implements
+Dependent Haskell:
+
+- **Ambiguities and deviations** (section B): design questions where the
+  sources are silent, ambiguous, or in conflict with established practice.
+  Each entry gives the sources, the resolution in GHC, the reason, and the
+  status.
+- **Known limitations** (section L): programs that the sources allow but
+  that GHC does not accept yet, or accepts only in part. Each entry gives
+  the limit, the reason, the workaround, and the status.
+
+Each entry has a stable name, such as B2 or L1, so that other documents can
+refer to it.
 
 The sources have this order of precedence:
 
@@ -130,3 +139,41 @@ Proposal #378 does not discuss this topic.
   function without equations whose body is withheld with `WithheldBodyId`,
   and GHC refuses to run its compiled code in a closed call. See
   `Note [Exporting function bodies]` in `GHC.Tc.Gen.SourceTable`.
+
+## L. Known limitations
+
+### L1. Promotion of a constructor with an equality after a field
+
+- **Limit:** a constructor whose context after a retained field contains
+  an equality, such as
+  `LTNat :: foreach (z :: Nat) -> (n ~ plus m (S z)) => Cmp m n`,
+  cannot be used as a promoted constructor in a type.
+- **Reason:** the kind of the promoted constructor would contain the
+  equality. Accepted GHC Proposal #547 removed constraints from kinds, so
+  such a kind needs a coercion argument to a promoted constructor. GHC has
+  no design for this. We expect that erasing the coercion from the kind is
+  not sound together with the evaluation of functions in types, but this is
+  not shown yet.
+- **Workaround:** use an equality field (`:~:`) instead of the context when
+  the constructor must be promoted.
+- **Related limit:** GHC promotes no constructor that has exactly one
+  retained field. So a constructor with a computed result index, such as
+  `LTNatA :: foreach (z :: Nat) -> CmpA m (plus m (S z))`, cannot be promoted
+  either, although its kind needs no coercion.
+- **Status:** open. A solution needs its own design, with Proposal #547 as
+  a constraint.
+
+### L2. A call of a function without equations in one equation
+
+- **Limit:** if one equation of a function calls a function that has no
+  checked equations (for example a helper whose body is `undefined`), GHC
+  publishes no equations for the whole function. Calls of the function in
+  types then stay stuck, also for arguments that the other equations
+  cover.
+- **Reason:** certification rejects the whole function. GHC Proposal #378
+  (section "Term variables in types") makes a call that GHC cannot reduce
+  an opaque type that is equal only to itself, so only the equations that
+  make such a call need to give a stuck result.
+- **Workaround:** give the helper checked equations, or move the
+  uncovered case into a separate function.
+- **Status:** under investigation.
