@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
--- A type uses isRed, so GHC checks isRed in an early batch. The body of
--- isRed uses an instance of this module.
+-- A type uses isRed and isOn, so GHC checks them in an early batch. Their
+-- bodies use an explicit and a derived instance of this module.
 module NativeTableLocalInstanceType where
 
 import Data.Type.Equality ((:~:) (..))
@@ -20,3 +20,14 @@ type Answer = isRed 'Green
 
 redIsRed :: isRed 'Red :~: 'True
 redIsRed = Refl
+
+data Light = On | Off deriving Eq
+
+isOn :: Light -> Bool
+isOn On = True
+isOn l  = l == On
+
+type Lit = isOn 'Off
+
+onIsOn :: isOn 'On :~: 'True
+onIsOn = Refl

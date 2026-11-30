@@ -96,7 +96,7 @@ import GHC.Tc.Gen.SourceTable (hasExprHole, hasPendingTypedSplice, sourceTableTy
                                addSourceMethods, certifyLocalInstanceMethods,
                                sourceMapSelector, sourceTableDependencies)
 import GHC.Tc.Gen.Foreign
-import GHC.Tc.Deriv (DerivInfo)
+import GHC.Tc.Deriv (DerivInfo(..))
 import GHC.Tc.TyCl.Instance
 import GHC.Tc.TyCl.Utils ( addTyConsToGblEnv )
 import GHC.Tc.Utils.TcMType
@@ -1182,7 +1182,7 @@ tcRnHsBootDecls boot_or_sig decls
                 -- Typecheck type/class/instance decls
         ; traceTc "Tc2 (boot)" empty
         ; (tcg_env, inst_infos, _th_bndrs, _deriv_binds, _)
-             <- tcTyClsInstDecls (Just []) tycl_decls deriv_decls def_decls val_binds
+             <- tcTyClsInstDecls (DeriveAll []) tycl_decls deriv_decls def_decls val_binds
         ; setGblEnv tcg_env     $ do {
 
         -- Emit (signatures for) Typeable bindings
@@ -2134,7 +2134,7 @@ tcTopSrcDeclsThenWith prev_deriv requests group finish = do
                         (done_early, rem_current) = partition ((`elemNameSet` all_checked) . fst) merged_current
                         run_rem
                           | null rem_current = do
-                              (envs, _, _) <- tcTopSrcDeclGroupWithMethods Nothing (Just derivs) rest_grp
+                              (envs, _, _) <- tcTopSrcDeclGroupWithMethods Nothing (DeriveAll derivs) rest_grp
                               withDeferredMethods methods finish envs
                           | otherwise = tcIndependentFamilyProducersWith derivs rem_current rest_grp
                                           (withDeferredMethods methods finish)
@@ -2654,7 +2654,7 @@ tcTopSrcTablesWith prev_deriv =
   tcTopSrcTablesCont False prev_deriv [] $ \derivs methods extra_demands g ->
     if null extra_demands
       then do
-        (envs, _, _) <- tcTopSrcDeclGroupWithMethods Nothing (Just derivs) g
+        (envs, _, _) <- tcTopSrcDeclGroupWithMethods Nothing (DeriveAll derivs) g
         withDeferredMethods methods pure envs
       else do
         checkLocalOpenDeferrals extra_demands
@@ -2746,11 +2746,13 @@ tcTopSrcTablesCont has_open_demands prev_deriv prev_methods finish_cont group = 
           else do
             -- See Note [Deriving for early source tables] and
             -- Note [Instances in early source-table batches] in GHC.Rename.Module.
-            (early, rest) <- holdBackOverlappingInstances early0 rest0
-            let rest_names = mkNameSet (collectHsValBinders CollNoDictBinders (hs_valds rest)
-                                        ++ hsTyClForeignBinders (hs_tyclds rest) [])
+            (early, rest, held) <- holdBackOverlappingInstances early0 rest0
+            let rest_ty_names = mkNameSet (hsTyClForeignBinders (hs_tyclds rest) [])
+                rest_names = mkNameSet (collectHsValBinders CollNoDictBinders (hs_valds rest))
+                             `unionNameSet` rest_ty_names
+                blocked = held `unionNameSet` restInstanceClasses rest_ty_names rest
             ((envs@(early_env, _), early_methods, deriving_info), wanteds) <- captureTopConstraints $
-              tcTopSrcDeclGroupWithMethods (Just rest_names) Nothing early
+              tcTopSrcDeclGroupWithMethods (Just rest_names) (DeriveReady blocked prev_deriv) early
             let methods = prev_methods ++ [ m | Just m@(_, _, infos) <- [early_methods], not (null infos) ]
             restoreEnvs envs $ do
               evs <- withLaterHoleSigIds (hsGroupTopSigs rest) wanteds (simplifyTop wanteds)
@@ -2805,13 +2807,16 @@ tcTopSrcTablesCont has_open_demands prev_deriv prev_methods finish_cont group = 
                 tables_env <- installEarlyTables (tables, companions, helpers)
                 setGblEnv tables_env $
                   withLocalOpenDefinitions local_defs $
-                    tcTopSrcTablesCont has_open_demands (prev_deriv ++ deriving_info) methods finish_cont rest
+                    -- The early batch got prev_deriv, and deriving_info returns the rest of it.
+                    tcTopSrcTablesCont has_open_demands deriving_info methods finish_cont rest
 
 -- | Return the early instances of a class to the rest group when the class
 -- has an instance that stays in the rest group, and some instance of the
 -- class has an OVERLAPPABLE, OVERLAPPING or OVERLAPS mode.
+-- Also return the classes of the returned instances.
 -- See Note [Instances in early source-table batches] in GHC.Rename.Module.
-holdBackOverlappingInstances :: HsGroup GhcRn -> HsGroup GhcRn -> TcM (HsGroup GhcRn, HsGroup GhcRn)
+holdBackOverlappingInstances :: HsGroup GhcRn -> HsGroup GhcRn
+                             -> TcM (HsGroup GhcRn, HsGroup GhcRn, NameSet)
 holdBackOverlappingInstances early rest = do
     inst_envs <- tcGetInstEnvs
     flag_overlap <- xoptM LangExt.OverlappingInstances
@@ -2825,7 +2830,7 @@ holdBackOverlappingInstances early rest = do
     let back tg = null (group_tyclds tg)
                   && any (maybe False (`elemNameSet` held) . inst_class) (group_instds tg)
         (moved_back, early_tys) = partition back (hs_tyclds early)
-    pure (early { hs_tyclds = early_tys }, rest { hs_tyclds = hs_tyclds rest ++ moved_back })
+    pure (early { hs_tyclds = early_tys }, rest { hs_tyclds = hs_tyclds rest ++ moved_back }, held)
   where
     early_insts = [ inst | tg <- hs_tyclds early, null (group_tyclds tg), inst <- group_instds tg ]
     rest_insts  = [ inst | tg <- hs_tyclds rest, inst <- group_instds tg ]
@@ -2857,6 +2862,23 @@ holdBackOverlappingInstances early rest = do
     can_overlap Overlapping{}  = True
     can_overlap Overlaps{}     = True
     can_overlap _              = False
+
+-- | The classes of the instances of the rest group that a derived instance of
+-- the early batch can need: class instances and standalone deriving whose
+-- head names no type of the rest group. The first argument has the type
+-- binders of the rest group. See Note [Deriving for early source tables].
+restInstanceClasses :: NameSet -> HsGroup GhcRn -> NameSet
+restInstanceClasses rest_ty_names rest = mkNameSet
+  [ cls
+  | ty <- [ ty | tg <- hs_tyclds rest
+               , L _ ClsInstD{cid_inst = ClsInstDecl{cid_poly_ty = ty}} <- group_instds tg ]
+          ++ [ ty | L _ DerivDecl{deriv_type = HsWC{hswc_body = ty}} <- hs_derivds rest ]
+  , Just cls_occ <- [getLHsInstDeclClass_maybe ty]
+  , let cls = unLocWithUserRdr cls_occ
+  , not (any (\n -> n /= cls && n `elemNameSet` rest_ty_names) (names_in (getLHsInstDeclHead ty))) ]
+  where
+    names_in :: Data a => a -> [Name]
+    names_in node = maybeToList (cast node) ++ concat (gmapQ names_in node)
 
 closedSourceFamilyUsesIn :: HsGroup GhcRn -> Name -> Bool
 closedSourceFamilyUsesIn grp fam = check_closed_uses grp
@@ -3140,7 +3162,7 @@ tcMutualLargeElimStageCont has_open_demands prev_deriv prev_methods finish_cont 
           pure (e, emptyNameEnv, [], emptyBag)
         else do
           ((e_pre, _, th_p, _, d_pre), wanteds_pre) <-
-            captureTopConstraints (tcTyClsInstDecls Nothing pre_tycls [] [] [])
+            captureTopConstraints (tcTyClsInstDecls DeferDeriving pre_tycls [] [] [])
           evs_p <- setGblEnv e_pre (simplifyTop wanteds_pre)
           failIfErrsM
           pure (e_pre, th_p, d_pre, evs_p)
@@ -3169,7 +3191,7 @@ tcMutualLargeElimStageCont has_open_demands prev_deriv prev_methods finish_cont 
             (phaseA_env, wanteds_A) <-
               setGblEnv (with_abstract env_pre) $
               captureTopConstraints $ do
-                (ty_env_A, _, th_A, _, _) <- tcTyClsInstDecls Nothing mutual_tycls [] [] []
+                (ty_env_A, _, th_A, _, _) <- tcTyClsInstDecls DeferDeriving mutual_tycls [] [] []
                 updLclCtxt (\lcl -> lcl { tcl_th_bndrs = th_A `plusNameEnv` tcl_th_bndrs lcl }) $
                   setGblEnv ty_env_A $
                   fst <$> tcTopBinds mutual_binds mutual_sigs
@@ -3207,7 +3229,7 @@ tcMutualLargeElimStageCont has_open_demands prev_deriv prev_methods finish_cont 
               (checked_ty_env, _, th_bndrs_B, _, derivs_B) <-
                 setGblEnv start_env $
                 tcExtendKindEnvList [(fam_name, ATcTyCon tc_fam)] $
-                tcTyClsInstDecls Nothing mutual_tycls [] [] []
+                tcTyClsInstDecls DeferDeriving mutual_tycls [] [] []
               pure (checked_ty_env, th_bndrs_B, derivs_B, fam_B)
 
           updLclCtxt (\lcl -> lcl { tcl_th_bndrs = th_B `plusNameEnv` tcl_th_bndrs lcl }) $
@@ -3256,15 +3278,42 @@ eligibility.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A checked source worker can use a local datatype before the rest of its
 declaration group. Check the datatype and worker first, then install the
-worker's equations. Keep the datatype's DerivInfo for the regular instance
-pass. The ordinary deriving code needs the explicit instances, defaults
-and other deriving declarations in the same group. Run it once with all
-the DerivInfo.
+worker's equations. The worker can use a derived instance of the datatype:
 
-For example, deriving Show for a datatype with an imported field can use
-a local Show instance for the field type. The source certificate checks
-the early worker without this instance environment. It accepts only
-checked matches and constructor equations without dictionary evidence.
+  data Colour = Red | Green deriving Show
+  name :: Colour -> String
+  name Red = "red"
+  name c   = show c
+
+So the early batch of tcTopSrcTablesCont derives the attached clauses of
+its datatypes with DeriveReady. The ordinary deriving code can need the
+explicit instances, defaults and other deriving declarations of the same
+group. For example, deriving Show for a datatype with an imported field can
+use a local Show instance for the field type. The early batch has the
+instance heads of Note [Instances in early source-table batches] in
+GHC.Rename.Module, but not the other instances of the group. So
+readyDeriving derives a clause early only when:
+
+* each local declaration that the clause names is checked, and
+* no class of the clause is blocked.
+
+A class is blocked when holdBackOverlappingInstances keeps its instances in
+the rest group, or when the rest group has an instance or a standalone
+deriving declaration of the class whose head names no type of the rest
+group (restInstanceClasses). Such an instance can be the one that the
+derived instance needs. A clause that is not ready also blocks its classes,
+for the same reason, and readyDeriving repeats until no new class is
+blocked. The batch returns the other clauses as DerivInfo, and the last
+batch derives them with DeriveAll.
+
+The early batch does not stage instance methods or derived bindings: the
+methods of its instances, derived or explicit, go to the last batch, and it
+checks the derived auxiliary bindings after its own values. Only a batch
+with DeriveAll stages them.
+
+The source certificate checks the early worker without the instance
+environment of the rest group. It accepts only checked matches and
+constructor equations without dictionary evidence.
 -}
 
 {- Note [Source tables under GHCi module scope]
@@ -3452,7 +3501,7 @@ tcLocalOpenGroupWith prev_deriv demands group@HsGroup
             | not (null instances) || not (null prev_deriv) = Just rest_val_names
             | otherwise                                     = Nothing
       ((envs@(early_env, _), methods, _), wanted) <- captureTopConstraints $
-        tcTopSrcDeclGroupWithMethods deferred_vals (Just prev_deriv) early
+        tcTopSrcDeclGroupWithMethods deferred_vals (DeriveAll prev_deriv) early
       restoreEnvs envs $ do
         evs <- withLaterHoleSigIds (hsGroupTopSigs rest) wanted (checkNoErrs (simplifyTop wanted))
         let checked_demands = reverse ready
@@ -4014,13 +4063,13 @@ tcSourceValueBinds group = do
 
 tcTopSrcDeclGroup :: HsGroup GhcRn -> TcM (TcGblEnv, TcLclEnv)
 tcTopSrcDeclGroup group = do
-    (envs, _, _) <- tcTopSrcDeclGroupWithMethods Nothing (Just []) group
+    (envs, _, _) <- tcTopSrcDeclGroupWithMethods Nothing (DeriveAll []) group
     pure envs
 
 -- | Check a source batch. If deriving info is absent, save the attached
 -- deriving clauses for a later batch. When @deferred_val_names@ is 'Just',
 -- defer only class and instance methods that reference those later value bindings.
-tcTopSrcDeclGroupWithMethods :: Maybe NameSet -> Maybe [DerivInfo] -> HsGroup GhcRn
+tcTopSrcDeclGroupWithMethods :: Maybe NameSet -> BatchDeriving -> HsGroup GhcRn
   -> TcM ((TcGblEnv, TcLclEnv), Maybe ([Id], [LTyClDecl GhcRn], [InstInfo GhcRn]), [DerivInfo])
 tcTopSrcDeclGroupWithMethods deferred_val_names previous_deriving group@(HsGroup { hs_tyclds = tycl_decls,
                          hs_derivds = deriv_decls,
@@ -4038,7 +4087,10 @@ tcTopSrcDeclGroupWithMethods deferred_val_names previous_deriving group@(HsGroup
                 -- and import the supporting declarations
         traceTc "Tc3" empty ;
         dep_types <- xoptM LangExt.DependentTypes ;
-        let { is_syn_only_group tg =
+        let { -- Stage methods and derived bindings only in a batch that derives
+              -- all its clauses. See Note [Deriving for early source tables].
+              stages = case previous_deriving of { DeriveAll{} -> True; _ -> False }
+            ; is_syn_only_group tg =
                 null (group_instds tg) && null (group_roles tg)
                 && all (isSynDecl . unLoc) (group_tyclds tg)
             ; tg_defs tg = mkNameSet (map (tcdName . unLoc) (group_tyclds tg))
@@ -4065,7 +4117,7 @@ tcTopSrcDeclGroupWithMethods deferred_val_names previous_deriving group@(HsGroup
                 | otherwise = deferred
             ; wanted_trailing_syns = close_trailing emptyNameSet
             ; (trailing_syn_decls, main_tycl_decls) =
-                if dep_types && isJust previous_deriving && not (isEmptyNameSet wanted_trailing_syns)
+                if dep_types && stages && not (isEmptyNameSet wanted_trailing_syns)
                   then partition (\tg -> is_syn_only_group tg
                                       && not (isEmptyNameSet (tg_defs tg `intersectNameSet` wanted_trailing_syns))
                                       && isEmptyNameSet (tg_defs tg `intersectNameSet` needed_early_syns))
@@ -4083,17 +4135,17 @@ tcTopSrcDeclGroupWithMethods deferred_val_names previous_deriving group@(HsGroup
         setGblEnv tcg_env0 $ do {
         let { all_method_classes = tyClGroupTyClDecls main_tycl_decls
             ; (early_deriv_binds, early_deriv_sigs, late_deriv_binds, late_deriv_sigs)
-                | dep_types, isJust previous_deriving
+                | dep_types, stages
                 , null (localUses unready_val_names (deriv_binds, deriv_sigs))
                 = (deriv_binds, deriv_sigs, [], [])
                 | otherwise = ([], [], deriv_binds, deriv_sigs)
             ; (early_classes, late_classes)
-                | dep_types, isJust previous_deriving
+                | dep_types, stages
                 = partition (null . localUses unready_val_names) all_method_classes
                 | otherwise = ([], all_method_classes)
             ; late_class_names = mkNameSet (map (tcdName . unLoc) late_classes)
             ; (early_insts, late_insts)
-                | dep_types, isJust previous_deriving
+                | dep_types, stages
                 = partition (\info ->
                     null (localUses unready_val_names (ib_binds (iBinds info)))
                     && null (localUses late_class_names (idType (instanceDFunId (iSpec info)))))
@@ -4265,7 +4317,7 @@ installForgetMTyCons env = do
       pure (env2 `addTypecheckedBinds` [synth_binds])
 
 ---------------------------
-tcTyClsInstDecls :: Maybe [DerivInfo]  -- Nothing defers attached deriving
+tcTyClsInstDecls :: BatchDeriving
                  -> [TyClGroup GhcRn]
                  -> [LDerivDecl GhcRn]
                  -> [LDefaultDecl GhcRn]
@@ -4298,15 +4350,60 @@ tcTyClsInstDecls previous_deriving tycl_decls deriv_decls default_decls binds
           -- Careful to quit now in case there were instance errors, so that
           -- the deriving errors don't pile up as well.
           ; failIfErrsM
+          ; let derive now later = do
+                  (tcg_env', inst_info', val_binds) <- tcInstDeclsDeriv now deriv_decls
+                  setGblEnv tcg_env' $ do
+                    failIfErrsM
+                    pure (tcg_env', inst_info' ++ inst_info, th_bndrs, val_binds, later)
           ; case previous_deriving of
-              Nothing -> pure (tcg_env, inst_info, th_bndrs, emptyValBindsRn, deriv_info)
-              Just earlier -> do
-                (tcg_env', inst_info', val_binds)
-                    <- tcInstDeclsDeriv (deriv_info ++ earlier) deriv_decls
-                setGblEnv tcg_env' $ do
-                  failIfErrsM
-                  pure (tcg_env', inst_info' ++ inst_info, th_bndrs, val_binds, [])
+              DeferDeriving -> pure (tcg_env, inst_info, th_bndrs, emptyValBindsRn, deriv_info)
+              DeriveAll earlier -> derive (deriv_info ++ earlier) []
+              DeriveReady blocked earlier ->
+                uncurry derive (readyDeriving tcg_env blocked (deriv_info ++ earlier))
       }}}
+
+-- | How a source batch handles the attached deriving clauses of its types.
+-- See Note [Deriving for early source tables].
+data BatchDeriving
+  = DeferDeriving
+    -- ^ Return all attached deriving clauses for a later batch.
+  | DeriveAll [DerivInfo]
+    -- ^ Derive these clauses of earlier batches and all clauses of this batch.
+  | DeriveReady NameSet [DerivInfo]
+    -- ^ Derive the clauses that 'readyDeriving' selects, and return the
+    -- others for a later batch. The set names the blocked classes.
+
+-- | Split deriving clauses into the clauses that an early batch derives and
+-- the clauses that it returns for a later batch. A clause is ready when
+-- each local name in it is checked, and none of its classes is blocked. A
+-- clause that is not ready blocks its classes, because a ready clause can
+-- need its instance. See Note [Deriving for early source tables].
+readyDeriving :: TcGblEnv -> NameSet -> [DerivInfo] -> ([DerivInfo], [DerivInfo])
+readyDeriving env blocked0 infos = go blocked0
+  where
+    clauses = [ (idx, clause) | (idx, info) <- zip [0 :: Int ..] infos, clause <- di_clauses info ]
+    go blocked
+      | isEmptyNameSet (later_classes `minusNameSet` blocked) = (regroup now, regroup later)
+      | otherwise = go (blocked `unionNameSet` later_classes)
+      where
+        (now, later) = partition (ready blocked . snd) clauses
+        later_classes = mkNameSet (concatMap (clause_classes . snd) later)
+    ready blocked clause =
+      all checked (names_in clause) && not (any (`elemNameSet` blocked) (clause_classes clause))
+    checked n = not (isExternalName n) || not (nameIsLocalOrFrom (tcg_semantic_mod env) n)
+                || isJust (lookupTypeEnv (tcg_type_env env) n)
+    clause_classes :: LHsDerivingClause GhcRn -> [Name]
+    clause_classes (L _ HsDerivingClause{deriv_clause_tys = L _ dct}) =
+      [ unLocWithUserRdr cls
+      | ty <- case dct of { DctSingle _ t -> [t]; DctMulti _ ts -> ts }
+      , Just cls <- [getLHsInstDeclClass_maybe ty] ]
+    names_in :: Data a => a -> [Name]
+    names_in node = maybeToList (cast node) ++ concat (gmapQ names_in node)
+    regroup pairs =
+      [ info { di_clauses = cs }
+      | (idx, info) <- zip [0 ..] infos
+      , let cs = [ c | (i, c) <- pairs, i == idx ]
+      , not (null cs) ]
 
 {- *********************************************************************
 *                                                                      *

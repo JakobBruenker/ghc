@@ -327,10 +327,10 @@ has type Tree k a. These fields have no outside dependencies. A dependency on
 another type in this group appears in group_ext. A private source-table
 name does not, so exclude it explicitly. The early group gets only the
 instances of Note [Instances in early source-table batches]. Keep the other
-explicit instances in the regular pass. Save each early datatype's attached
-deriving clauses as DerivInfo for that pass. Deriving can use other instances from the
-same declaration group. See Note [Deriving for early source tables] in
-GHC.Tc.Module. A SPECIALISE pragma can mention arbitrary local types and
+explicit instances in the regular pass. The early group derives the ready
+deriving clauses of its datatypes and saves the other clauses as DerivInfo
+for that pass. Deriving can use other instances from the same declaration
+group. See Note [Deriving for early source tables] in GHC.Tc.Module. A SPECIALISE pragma can mention arbitrary local types and
 values. Keep such bindings in the regular pass.
 
 An independent retained package can also be checked in the early group.
@@ -722,15 +722,16 @@ body needs Functor (Vec n), so B0 must contain the head of that instance.
   instance stays in B1 when the declaration group has a FromNatural
   equation.
 
-* GHC derives the attached deriving clauses of B0 types in a later batch.
-  See Note [Deriving for early source tables] in GHC.Tc.Module.
+* B0 derives the attached deriving clauses of its types when the clauses
+  are ready. See Note [Deriving for early source tables] in GHC.Tc.Module.
 
 The split occurs only with DependentTypes. Other modules keep the stock order
 of instance checking.
 
-Tests: NativeTableLocalInstanceVec, NativeTableLocalInstanceType,
-NativeTableLocalInstanceOverlap, NativeTableLocalInstanceIncoherent,
-NativeTableLocalInstanceFail and NativeTableLocalInstanceNoDT.
+Tests: NativeTableLocalInstance, NativeTableLocalInstanceVec,
+NativeTableLocalInstanceType, NativeTableLocalInstanceOverlap,
+NativeTableLocalInstanceIncoherent, NativeTableLocalInstanceFail and
+NativeTableLocalInstanceNoDT.
 -}
 
 -- | Return the dependencies of a class instance whose head an early
