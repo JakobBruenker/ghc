@@ -748,6 +748,29 @@ importer are the same type. Inside ``Prev``, ``half`` reduces as usual.
     Use ``-Werror=missing-body-imports`` to get the import rule of Eisenberg's
     thesis.
 
+.. ghc-flag:: -Wimplicit-function-quantification
+    :shortdesc: warn when a signature implicitly quantifies a variable whose kind is a function to a value kind
+    :type: dynamic
+    :reverse: -Wno-implicit-function-quantification
+    :category: warnings
+
+    :default: on
+    :since: 10.2
+
+    In a module that enables :extension:`DependentTypes`, warn when a
+    signature without an explicit ``forall`` implicitly quantifies a type
+    variable whose kind is a function kind with a value result kind, such as
+    ``N -> N`` or ``Nat -> Nat -> Nat``, and applies it. Such a variable
+    usually stands for a function that the module does not import::
+
+        claim :: P (double Z) -> P (double Z)   -- 'double' is not imported
+
+    Here ``double`` is a type variable, and the signature says nothing about
+    the function ``double``. Import the function, or quantify the variable
+    with an explicit ``forall``. The warning does not fire for variables whose
+    result kind is ``Type``, ``Constraint`` or a kind variable, such as ``m``
+    in ``m a``.
+
 Type-level ``let``, ``case``, lambdas, and the ``data`` herald
 --------------------------------------------------------------
 

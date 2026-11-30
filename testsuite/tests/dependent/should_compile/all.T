@@ -282,3 +282,7 @@ test('NativePartialRetainedStuck', normal, compile, ['-Werror=overlapping-patter
 # See Note [Nested contexts in constructor signatures without DependentTypes]
 # in GHC.Rename.Module.
 test('GadtNestedContextStockOk', normal, compile, [''])
+# See Note [Implicitly quantified functions] in GHC.Tc.Gen.HsType.
+test('NativeImplicitFunctionTrap', normal, compile, [''])
+test('NativeImplicitFunctionNone', normal, compile, [''])
+test('NativeImplicitFunctionH2010', normal, compile, [''])

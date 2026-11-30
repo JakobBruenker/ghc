@@ -87,6 +87,7 @@ as ``-Wno-...`` for every individual warning in the group.
         * :ghc-flag:`-Wredundant-canonical-methods`
         * :ghc-flag:`-Wexported-body-uses-withheld`
         * :ghc-flag:`-Wmissing-body-imports`
+        * :ghc-flag:`-Wimplicit-function-quantification`
 
 .. ghc-flag:: -W
     :shortdesc: enable normal warnings

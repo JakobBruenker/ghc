@@ -590,6 +590,9 @@ tc_lhs_sig_type retained_sig skol_info full_hs_ty@(L loc (HsSig { sig_bndrs = hs
        ; let outer_tv_bndrs = map (fromMaybe unmatchableDataConTy outer_ma,) (outerTyVarBndrs outer_bndrs)
              ty1 = mkInvisForAllTys outer_tv_bndrs ty
        ; kvs <- kindGeneralizeSome skol_info wanted ty1
+       ; case hs_outer_bndrs of
+           HsOuterImplicit{} -> warnImplicitFunctionQuantification (outerTyVars outer_bndrs) ty
+           HsOuterExplicit{} -> pure ()
 
        -- Build an implication for any as-yet-unsolved kind equalities
        -- See Note [Skolem escape in type signatures]
@@ -600,6 +603,75 @@ tc_lhs_sig_type retained_sig skol_info full_hs_ty@(L loc (HsSig { sig_bndrs = hs
     err_ctx exp_kind tidy_env
       = do { (tidy_env2, exp_kind) <- zonkTidyTcType tidy_env exp_kind
            ; return (tidy_env2, UninfTyCtx_Sig exp_kind full_hs_ty) }
+
+{- Note [Implicitly quantified functions]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A signature without an explicit forall quantifies each lower-case name that
+is not in scope. In a module with -XDependentTypes, a type can call a term
+function, so a missing import changes the meaning without an error:
+
+  claim :: P (double Z) -> P (double Z)     -- 'double' is not imported
+
+quantifies a type variable `double :: N -> N`, and the signature says
+nothing about the function `double`. -Wimplicit-function-quantification
+warns about an implicitly quantified variable whose kind is a function
+kind with a value result kind: the final result of the kind is a data type
+other than Type and Constraint, such as `N` or `Nat`. That is the kind of a
+term function used in a type. The trigger uses the kind after kind
+inference, so it does not fire for the usual higher-kinded variables: `m`
+in `m a` has the result kind Type, a motive `p :: Nat -> Type` has the
+result kind Type, and `f` in `f x :~: f y` has a kind variable as its
+result kind. The variable must also be applied in the signature as written
+(`appliedTyVars`, without expanding type synonyms): a variable that only
+stands for a function, such as a renaming `r :: Fin m -> Fin n` that the
+signature passes to `EnvRen e1 e2 r`, gives no warning. A variable that is
+applied to a term-level argument is not a good trigger on its own: a
+motive `p n` is applied to a term variable too. An explicit forall
+quantifies the variable on purpose and gives no warning. A module without
+-XDependentTypes never gets the warning (the Opt-In Principle).
+-}
+
+-- | -Wimplicit-function-quantification, for the implicitly quantified
+-- variables of a signature and its body.
+-- See Note [Implicitly quantified functions].
+warnImplicitFunctionQuantification :: [TcTyVar] -> TcType -> TcM ()
+warnImplicitFunctionQuantification tvs body = do
+  dependent <- xoptM LangExt.DependentTypes
+  when dependent $ do
+    applied <- appliedTyVars <$> liftZonkM (zonkTcType body)
+    forM_ tvs $ \tv -> when (tv `elemVarSet` applied) $ do
+      kind <- liftZonkM (zonkTcType (tyVarKind tv))
+      let (_, bndrs, res) = splitPiTys kind
+      when (not (null bndrs) && value_kind res) $
+        addDiagnosticAt (getSrcSpan tv) (TcRnImplicitFunctionQuantification (tyVarName tv) kind)
+  where
+    value_kind k = case tcSplitTyConApp_maybe k of
+      Just (tc, _) -> isAlgTyCon tc && not (isClassTyCon tc) && not (tcIsLiftedTypeKind k)
+                      && not (isConstraintKind k)
+      Nothing -> False
+
+-- | The type variables that a type applies to arguments, as written: the
+-- function does not expand type synonyms.
+-- See Note [Implicitly quantified functions].
+appliedTyVars :: Type -> VarSet
+appliedTyVars = go
+  where
+    go ty@(AppTy _ _) = case splitAppTys ty of
+      (TyVarTy v, args) -> extendVarSet (unionVarSets (map go args)) v
+      (fun, args)       -> unionVarSets (go fun : map go args)
+    go (TyVarTy _)            = emptyVarSet
+    go (TermVarTy _)          = emptyVarSet
+    go (TermAppTy _ a)        = go a
+    go (TyConApp _ args)      = unionVarSets (map go args)
+    go (ForAllTy ma (Bndr b _) r) = unionVarSets [go ma, go (varType b), go r]
+    go (FunTy _ ma mult a r)  = unionVarSets [go ma, go mult, go a, go r]
+    go (LitTy _)              = emptyVarSet
+    go (CastTy t _)           = go t
+    go (CoercionTy _)         = emptyVarSet
+    go (DepFunTy _ b r)       = go (varType b) `unionVarSet` go r
+    go (ExistsTy _ b r)       = go (tyVarKind b) `unionVarSet` go r
+    go (DepDictTy b r)        = go (varType b) `unionVarSet` go r
+    go (ClassAppTy _ a d x k) = unionVarSets [go a, go d, go x, go k]
 
 {- Note [Skipping no-op within-TC zonks]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

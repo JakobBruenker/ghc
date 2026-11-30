@@ -980,6 +980,14 @@ instance Diagnostic TcRnMessage where
       -> mkSimpleDecorated $ hang
            (text "Cannot evaluate" <+> quotes (ppr name) <+> text "in a type.")
            2 (vcat (map text (lines reason)))
+    TcRnImplicitFunctionQuantification name kind
+      -> mkSimpleDecorated $ vcat
+           [ text "The signature quantifies" <+> quotes (ppr name)
+               <+> text "as a type variable, because no function of this name is in scope."
+           , hang (text "Its kind is") 2 (quotes (ppr kind) <> dot)
+           , text "A variable of this kind usually stands for a function that this module does not import."
+           , text "Import the function, or quantify" <+> quotes (ppr name)
+               <+> text "with an explicit" <+> quotes (text "forall") <> dot ]
     TcRnMissingBodyImport f call
       -> mkSimpleDecorated $ vcat
            [ quotes (ppr f) <+> text "is imported without" <+> quotes (text "(..)") <> comma
@@ -2544,6 +2552,8 @@ instance Diagnostic TcRnMessage where
       -> WarningWithFlag Opt_WarnExportedBodyUsesWithheld
     TcRnMissingBodyImport {}
       -> WarningWithFlag Opt_WarnMissingBodyImports
+    TcRnImplicitFunctionQuantification {}
+      -> WarningWithFlag Opt_WarnImplicitFunctionQuantification
     TcRnOpenTypeEval {}
       -> ErrorWithoutFlag
     TcRnUntickedPromotedThing {}
@@ -3273,6 +3283,8 @@ instance Diagnostic TcRnMessage where
     TcRnExportedBodyUsesWithheld {}
       -> noHints
     TcRnMissingBodyImport {}
+      -> noHints
+    TcRnImplicitFunctionQuantification {}
       -> noHints
     TcRnOpenTypeEval {}
       -> noHints

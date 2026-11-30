@@ -1134,6 +1134,7 @@ data WarningFlag =
    | Opt_WarnNonTotalBindings                       -- ^ @since 10.2
    | Opt_WarnExportedBodyUsesWithheld               -- ^ @since 10.2
    | Opt_WarnMissingBodyImports                     -- ^ @since 10.2
+   | Opt_WarnImplicitFunctionQuantification         -- ^ @since 10.2
    deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Return the names of a WarningFlag
@@ -1267,6 +1268,7 @@ warnFlagNames wflag = case wflag of
   Opt_WarnNonTotalBindings                        -> "non-total-bindings" :| []
   Opt_WarnExportedBodyUsesWithheld                -> "exported-body-uses-withheld" :| []
   Opt_WarnMissingBodyImports                      -> "missing-body-imports" :| []
+  Opt_WarnImplicitFunctionQuantification          -> "implicit-function-quantification" :| []
 
 -- -----------------------------------------------------------------------------
 -- Standard sets of warning options
@@ -1420,7 +1422,8 @@ standardWarnings -- see Note [Documenting warning flags]
         Opt_WarnUnrecognisedModifiers,
         Opt_WarnSemaphoreOpenFailure,
         Opt_WarnExportedBodyUsesWithheld,
-        Opt_WarnMissingBodyImports
+        Opt_WarnMissingBodyImports,
+        Opt_WarnImplicitFunctionQuantification
       ]
 
 -- | Things you get with @-W@.

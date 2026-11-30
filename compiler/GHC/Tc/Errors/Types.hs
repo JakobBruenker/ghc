@@ -2101,6 +2101,12 @@ data TcRnMessage where
   -- 'Nothing' for a closed call that runs the code of the function.
   -- See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.
   TcRnMissingBodyImport :: !Name -> !(Maybe Type) -> TcRnMessage
+  -- | A signature without an explicit forall implicitly quantifies a type
+  -- variable whose kind is a function to a value kind. In a module with
+  -- DependentTypes, such a variable usually stands for a function that the
+  -- module does not import.
+  -- See Note [Implicitly quantified functions] in GHC.Tc.Gen.HsType.
+  TcRnImplicitFunctionQuantification :: !Name -> !Kind -> TcRnMessage
   -- | The second name identifies a definition demanded by an open call.
   TcRnOpenTypeEval :: !Name -> !(Maybe Name) -> !String -> TcRnMessage
 
