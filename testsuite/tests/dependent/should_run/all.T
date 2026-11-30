@@ -428,3 +428,5 @@ test('NativeBodyExportClosed',
 # A port of the Hasochism programs by Jakob Bruenker. See the test header.
 test('HasochismDependent', normal, compile_and_run, ['-dcore-lint'])
 test('NativeInvisRetainedRequiredArg', normal, compile_and_run, ['-dcore-lint'])
+test('NativeTableLocalInstanceVec', normal, compile_and_run, ['-dcore-lint'])
+test('NativeTableLocalInstanceIncoherent', normal, compile_and_run, [''])

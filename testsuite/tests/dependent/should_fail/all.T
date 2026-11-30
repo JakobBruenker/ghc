@@ -344,3 +344,6 @@ test('NativeCallSpineGivenFail', normal, compile_fail, [''])
 # See Note [Nested contexts in constructor signatures without DependentTypes]
 # in GHC.Rename.Module.
 test('GadtNestedContextStock', normal, compile_fail, [''])
+test('NativeTableLocalInstanceFail', normal, compile_fail, [''])
+test('NativeTableLocalInstanceOverlap', normal, compile_fail, [''])
+test('NativeTableLocalInstanceNoDT', normal, compile_fail, [''])

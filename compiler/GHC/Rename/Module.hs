@@ -50,6 +50,7 @@ import GHC.Unit
 import GHC.Unit.Module.Warnings
 import GHC.Builtin( mkUnboundName )
 import GHC.Builtin.KnownKeys
+import GHC.Builtin.Modules ( gHC_INTERNAL_TYPENATS )
 import GHC.Iface.Env ( lookupOrig )
 
 import GHC.Types.FieldLabel
@@ -324,9 +325,10 @@ datatype may use an ordinary lifted parameter or the datatype applied to
 all its parameters in declaration order. For Tree k a, a recursive field
 has type Tree k a. These fields have no outside dependencies. A dependency on
 another type in this group appears in group_ext. A private source-table
-name does not, so exclude it explicitly. Keep explicit instances in the
-regular pass. Save each early datatype's attached deriving clauses as
-DerivInfo for that pass. Deriving can use other instances from the
+name does not, so exclude it explicitly. The early group gets only the
+instances of Note [Instances in early source-table batches]. Keep the other
+explicit instances in the regular pass. Save each early datatype's attached
+deriving clauses as DerivInfo for that pass. Deriving can use other instances from the
 same declaration group. See Note [Deriving for early source tables] in
 GHC.Tc.Module. A SPECIALISE pragma can mention arbitrary local types and
 values. Keep such bindings in the regular pass.
@@ -666,6 +668,109 @@ data SourceTableUse
   = TableInType (Name -> Bool)
   | TableInTerm
 
+{- Note [Instances in early source-table batches]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The TableInType split of splitLocalSourceTables makes an early group B0. GHC
+checks B0 before the rest group B1. B0 contains source-table candidates,
+their signatures and the type declarations that they need. A candidate can
+use a class instance of the same declaration group:
+
+  instance Functor (Vec n) where ...
+  vtail :: Vec (S n) x -> Vec n x
+  vtail (_ :> xs) = xs
+  diagonal :: Vec n (Vec n x) -> Vec n x
+  diagonal V0                = V0
+  diagonal ((x :> _) :> xss) = x :> diagonal (vtail <$> xss)
+
+If main or an instance method calls diagonal, diagonal goes into B0. Its
+body needs Functor (Vec n), so B0 must contain the head of that instance.
+
+* earlyBatchInstance puts a class instance into B0 when each name in its
+  head, context and modifiers is a binder of a B0 type declaration or a name
+  from outside the declaration group. A local class, a B1 type, a value or a
+  pending source table keeps the instance in B1. An instance with associated
+  family instances also stays in B1. Each B0 instance gets its own TyClGroup.
+  Its group_ext lists the B0 binders that its head uses.
+
+* B0 checks the instance heads, so the values of B0 see the dfuns. B0 does
+  not check the methods, because a method can use a value or a type of B1.
+  tcTopSrcTablesCont gives the methods to the continuation of the last
+  batch. The continuation checks them with withDeferredMethods after the
+  values of the last batch. Without a split, GHC checks them at this point
+  too.
+
+* B0 does not see the instances of B1, as an earlier module does not see
+  the instances of a later module. So B0 can select its instance for a
+  constraint where the whole group reports overlapping instances. Without
+  overlap modes, each use of the B1 instance at such a type also reports
+  overlapping instances, so the program cannot use two instances at one
+  type. An OVERLAPPABLE, OVERLAPPING or OVERLAPS mode removes this
+  guarantee: B1 can then use its more specific instance at a type where B0
+  used the general one. So holdBackOverlappingInstances returns the B0 instances of a class
+  to B1 when the class has an instance in B1 and some instance of the class
+  has one of these modes. The instance can be local or imported. The
+  OverlappingInstances extension counts as such a mode. A derived instance
+  that GHC makes in a later batch counts as an instance in B1. An INCOHERENT
+  instance does not count: the whole group also ignores it when it does not
+  match, and selects it without a check of the other instances when it
+  matches.
+
+* GHC synthesizes a FromNatural equation for some Num instances, unless the
+  declaration group already has a FromNatural equation for the type. See
+  Note [Automatic FromNatural synthesis for certified Num instances] in
+  GHC.Tc.TyCl.Instance. B0 does not see the equations of B1. So a Num
+  instance stays in B1 when the declaration group has a FromNatural
+  equation.
+
+* GHC derives the attached deriving clauses of B0 types in a later batch.
+  See Note [Deriving for early source tables] in GHC.Tc.Module.
+
+The split occurs only with DependentTypes. Other modules keep the stock order
+of instance checking.
+
+Tests: NativeTableLocalInstanceVec, NativeTableLocalInstanceType,
+NativeTableLocalInstanceOverlap, NativeTableLocalInstanceIncoherent,
+NativeTableLocalInstanceFail and NativeTableLocalInstanceNoDT.
+-}
+
+-- | Return the dependencies of a class instance whose head an early
+-- source-table batch can check, or 'Nothing' if the instance stays in the
+-- rest group. The arguments are the binders of the whole group, the pending
+-- source tables of the group, and the binders of the early type groups.
+-- See Note [Instances in early source-table batches].
+earlyBatchInstance :: NameSet -> (Name -> Bool) -> NameSet -> LInstDecl GhcRn -> Maybe NameSet
+earlyBatchInstance group_bndrs pending early_bndrs
+  (L _ ClsInstD{cid_inst = ClsInstDecl{ cid_poly_ty = head_ty, cid_modifiers = mods
+                                      , cid_ext = (_, HsNestedGroup{ ng_tyfam_insts = []
+                                                                   , ng_datafam_insts = [] }) }})
+  | all ready names = Just (mkNameSet (filter (`elemNameSet` early_bndrs) names))
+  where
+    names = names_in (head_ty, mods)
+    ready n = n `elemNameSet` early_bndrs || not (n `elemNameSet` group_bndrs || pending n)
+    names_in :: Data a => a -> [Name]
+    names_in node = maybeToList (cast node) ++ concat (gmapQ names_in node)
+earlyBatchInstance _ _ _ _ = Nothing
+
+-- | Is this an instance of the class Num?
+-- See Note [Instances in early source-table batches].
+isNumInstance :: LInstDecl GhcRn -> Bool
+isNumInstance (L _ ClsInstD{cid_inst = ClsInstDecl{cid_poly_ty = head_ty}})
+  | Just cls <- getLHsInstDeclClass_maybe head_ty = unLocWithUserRdr cls `hasKey` numClassKey
+isNumInstance _ = False
+
+-- | Does this instance declaration give a FromNatural equation, standalone or
+-- associated? See Note [Instances in early source-table batches].
+isFromNaturalInstance :: LInstDecl GhcRn -> Bool
+isFromNaturalInstance (L _ inst) = any from_natural (equations inst)
+  where
+    equations TyFamInstD{tfid_inst = TyFamInstDecl{tfid_eqn = eqn}} = [eqn]
+    equations ClsInstD{cid_inst = ClsInstDecl{cid_ext = (_, HsNestedGroup{ng_tyfam_insts = eqns})}} =
+      [ eqn | L _ TyFamInstDecl{tfid_eqn = eqn} <- eqns ]
+    equations _ = []
+    from_natural FamEqn{feqn_tycon = L _ family} =
+      nameOccName family == mkTcOcc "FromNatural"
+      && nameModule_maybe family == Just gHC_INTERNAL_TYPENATS
+
 -- | Schedule independent local source functions ahead of dependent consumers
 -- using renamed 'FreeNames' and 'TyClGroup' dependencies.
 -- See Note [Ordering local source tables].
@@ -771,14 +876,28 @@ splitLocalSourceTables use dus group@HsGroup{hs_valds = vals@(XValBindsLR (HsVBG
           | otherwise = (f_acc, sig : r_acc)
         (first_sigs, rest_sigs) = foldr split_sig ([], []) sigs
         early_ty tg = any ((`elemNameSet` early_types) . tcdName . unLoc) (group_tyclds tg)
+        early_type_groups = [tg { group_instds = [] } | tg <- tycls, early_ty tg]
+        -- See Note [Instances in early source-table batches].
+        early_inst inst
+          | has_from_natural, isNumInstance inst = Nothing
+          | otherwise = earlyBatchInstance local_binders is_pending_local_table
+                          (mkNameSet (hsTyClForeignBinders early_type_groups [])) inst
+        has_from_natural = any isFromNaturalInstance [ inst | tg <- tycls, inst <- group_instds tg ]
+        early_instance_groups =
+          [ TyClGroup { group_ext = deps, group_tyclds = [], group_kisigs = []
+                      , group_roles = [], group_instds = [inst] }
+          | tg <- tycls, inst <- group_instds tg, Just deps <- [early_inst inst] ]
         (first_tys, rest_tys) = case use of
           TableInTerm -> partition early_ty tycls
-          TableInType{} ->
-            ([tg { group_instds = [] } | tg <- tycls, early_ty tg], mapMaybe rest_ty tycls)
+          TableInType{} -> (early_type_groups ++ early_instance_groups, mapMaybe rest_ty tycls)
+        late_instds tg = filter (isNothing . early_inst) (group_instds tg)
         rest_ty tg
-          | not (early_ty tg) = Just tg
-          | null (group_instds tg) = Nothing
-          | otherwise = Just tg { group_tyclds = [], group_kisigs = [], group_roles = [] }
+          | not (early_ty tg) = if null (group_tyclds tg) && null (late_instds tg)
+                                  then Nothing
+                                  else Just tg { group_instds = late_instds tg }
+          | null (late_instds tg) = Nothing
+          | otherwise = Just tg { group_tyclds = [], group_kisigs = [], group_roles = []
+                                , group_instds = late_instds tg }
         first_grp = emptyRnGroup { hs_valds = XValBindsLR (HsVBG first_binds first_sigs), hs_tyclds = first_tys }
         rest_grp  = group { hs_valds = XValBindsLR (HsVBG rest_binds rest_sigs), hs_tyclds = rest_tys }
     in case use of

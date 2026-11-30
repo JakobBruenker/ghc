@@ -2712,8 +2712,8 @@ tcTopSrcTablesCont has_open_demands prev_deriv prev_methods finish_cont group = 
                    _                     -> [] ]
     case if enabled then splitLocalSourceTables use (tcg_dus env) group else Nothing of
       Nothing -> finish group
-      Just (needed, early, rest) -> do
-        let early_names = mkNameSet (collectHsValBinders CollNoDictBinders (hs_valds early))
+      Just (needed, early0, rest0) -> do
+        let early_names = mkNameSet (collectHsValBinders CollNoDictBinders (hs_valds early0))
         if isEmptyNameSet early_names
           then case splitMutualLargeElim env needed group of
                  Just stage -> tcMutualLargeElimStageCont has_open_demands prev_deriv prev_methods finish_cont stage
@@ -2744,9 +2744,14 @@ tcTopSrcTablesCont has_open_demands prev_deriv prev_methods finish_cont group = 
                            failIfErrsM
                            finish group
           else do
-            -- See Note [Deriving for early source tables].
-            ((envs@(early_env, _), _, deriving_info), wanteds) <- captureTopConstraints $
-              tcTopSrcDeclGroupWithMethods Nothing Nothing early
+            -- See Note [Deriving for early source tables] and
+            -- Note [Instances in early source-table batches] in GHC.Rename.Module.
+            (early, rest) <- holdBackOverlappingInstances early0 rest0
+            let rest_names = mkNameSet (collectHsValBinders CollNoDictBinders (hs_valds rest)
+                                        ++ hsTyClForeignBinders (hs_tyclds rest) [])
+            ((envs@(early_env, _), early_methods, deriving_info), wanteds) <- captureTopConstraints $
+              tcTopSrcDeclGroupWithMethods (Just rest_names) Nothing early
+            let methods = prev_methods ++ [ m | Just m@(_, _, infos) <- [early_methods], not (null infos) ]
             restoreEnvs envs $ do
               evs <- withLaterHoleSigIds (hsGroupTopSigs rest) wanteds (simplifyTop wanteds)
               (ordinary, companions, helpers) <- sourceTablesWithMappers True early_names evs early_env
@@ -2800,7 +2805,58 @@ tcTopSrcTablesCont has_open_demands prev_deriv prev_methods finish_cont group = 
                 tables_env <- installEarlyTables (tables, companions, helpers)
                 setGblEnv tables_env $
                   withLocalOpenDefinitions local_defs $
-                    tcTopSrcTablesCont has_open_demands (prev_deriv ++ deriving_info) prev_methods finish_cont rest
+                    tcTopSrcTablesCont has_open_demands (prev_deriv ++ deriving_info) methods finish_cont rest
+
+-- | Return the early instances of a class to the rest group when the class
+-- has an instance that stays in the rest group, and some instance of the
+-- class has an OVERLAPPABLE, OVERLAPPING or OVERLAPS mode.
+-- See Note [Instances in early source-table batches] in GHC.Rename.Module.
+holdBackOverlappingInstances :: HsGroup GhcRn -> HsGroup GhcRn -> TcM (HsGroup GhcRn, HsGroup GhcRn)
+holdBackOverlappingInstances early rest = do
+    inst_envs <- tcGetInstEnvs
+    flag_overlap <- xoptM LangExt.OverlappingInstances
+    let imported_overlap name = do
+          cls <- tcLookupClass name
+          pure (any (can_overlap . overlapMode . is_flag) (classInstances inst_envs cls))
+        risky name
+          | flag_overlap || any (local_overlap name) (early_insts ++ rest_insts) = pure True
+          | otherwise = imported_overlap name
+    held <- mkNameSet <$> filterM risky (nameSetElemsStable shared)
+    let back tg = null (group_tyclds tg)
+                  && any (maybe False (`elemNameSet` held) . inst_class) (group_instds tg)
+        (moved_back, early_tys) = partition back (hs_tyclds early)
+    pure (early { hs_tyclds = early_tys }, rest { hs_tyclds = hs_tyclds rest ++ moved_back })
+  where
+    early_insts = [ inst | tg <- hs_tyclds early, null (group_tyclds tg), inst <- group_instds tg ]
+    rest_insts  = [ inst | tg <- hs_tyclds rest, inst <- group_instds tg ]
+    -- The attached deriving clauses of the early group are derived in a later batch.
+    later_classes = mkNameSet (mapMaybe inst_class rest_insts ++ deriv_classes rest ++ deriv_classes early)
+    shared = mkNameSet (mapMaybe inst_class early_insts) `intersectNameSet` later_classes
+
+    inst_class :: LInstDecl GhcRn -> Maybe Name
+    inst_class (L _ ClsInstD{cid_inst = ClsInstDecl{cid_poly_ty = ty}}) =
+      unLocWithUserRdr <$> getLHsInstDeclClass_maybe ty
+    inst_class _ = Nothing
+
+    local_overlap name inst@(L _ ClsInstD{cid_inst = ClsInstDecl{cid_overlap_mode = Just (L _ mode)}}) =
+      can_overlap mode && inst_class inst == Just name
+    local_overlap _ _ = False
+
+    deriv_classes grp =
+      [ cls | tg <- hs_tyclds grp
+            , L _ DataDecl{tcdDataDefn = HsDataDefn{dd_derivs = clauses}} <- group_tyclds tg
+            , L _ HsDerivingClause{deriv_clause_tys = L _ dct} <- clauses
+            , ty <- case dct of { DctSingle _ t -> [t]; DctMulti _ ts -> ts }
+            , Just cls <- [unLocWithUserRdr <$> getLHsInstDeclClass_maybe ty] ]
+      ++ [ cls | L _ DerivDecl{deriv_type = HsWC{hswc_body = ty}} <- hs_derivds grp
+               , Just cls <- [unLocWithUserRdr <$> getLHsInstDeclClass_maybe ty] ]
+
+    -- An INCOHERENT or NONCANONICAL instance does not count. See the Note.
+    can_overlap :: OverlapMode p -> Bool
+    can_overlap Overlappable{} = True
+    can_overlap Overlapping{}  = True
+    can_overlap Overlaps{}     = True
+    can_overlap _              = False
 
 closedSourceFamilyUsesIn :: HsGroup GhcRn -> Name -> Bool
 closedSourceFamilyUsesIn grp fam = check_closed_uses grp
