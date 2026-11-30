@@ -771,6 +771,60 @@ importer are the same type. Inside ``Prev``, ``half`` reduces as usual.
     result kind is ``Type``, ``Constraint`` or a kind variable, such as ``m``
     in ``m a``.
 
+Termination of functions in types
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. pragma:: TERMINATING ⟨name⟩
+
+    :where: top-level
+
+    Assert that the top-level function ⟨name⟩ terminates, so that GHC uses
+    its equations in types although it cannot prove termination.
+
+GHC uses the equations of a function in types only when it can prove that the
+recursion terminates. The proof is size-change termination: each recursive call
+must make an argument structurally smaller. A function without a proof keeps
+its runtime meaning, but a call of it in a type does not reduce. It is equal
+only to itself, as a ``partial def`` in Lean 4.
+
+The pragma ``{-# TERMINATING f #-}`` asserts that ``f`` terminates, as the
+pragma of the same name does in Agda. GHC then uses the equations of ``f``
+in types without the termination check::
+
+    {-# LANGUAGE DependentTypes #-}
+    module Log where
+
+    data Nat = Zero | Succ Nat
+
+    half :: Nat -> Nat
+    half Zero            = Zero
+    half (Succ Zero)     = Zero
+    half (Succ (Succ n)) = Succ (half n)
+
+    {-# TERMINATING log2 #-}
+    log2 :: Nat -> Nat
+    log2 Zero     = Zero
+    log2 (Succ n) = Succ (log2 (half n))
+
+The argument ``half n`` is not a subterm of ``Succ n``, so without the pragma
+``log2 (Succ (Succ (Succ (Succ Zero))))`` does not reduce in a type. With the
+pragma, it reduces to ``Succ (Succ Zero)``.
+
+- If the assertion is false, reduction in a type stops at the reduction-depth
+  limit (``-freduction-depth``) with an error. GHC does not hang.
+- The pragma changes only the termination check. A function outside the
+  fragment that GHC can compile to equations still does not reduce.
+- For mutually recursive functions, each function needs the pragma.
+- The pragma does not change :ghc-flag:`-Wtotality`. An asserted function is
+  not proved total, so the report still names it.
+- The pragma is allowed under :extension:`Safe`. Its equations do not overlap,
+  so a false assertion can make type checking fail, but it cannot make it
+  unsound.
+- At present the pragma does not apply to functions over scope-indexed data
+  types, such as the evaluator of a typed lambda calculus.
+- Without :extension:`DependentTypes`, GHC does not know the pragma. It warns
+  under :ghc-flag:`-Wunrecognised-pragmas` and ignores it.
+
 Type-level ``let``, ``case``, lambdas, and the ``data`` herald
 --------------------------------------------------------------
 
