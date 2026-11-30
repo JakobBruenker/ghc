@@ -724,13 +724,15 @@ tc_iface_decl :: Maybe Class  -- ^ For associated type/data family declarations
               -> IfL TyThing
 tc_iface_decl _ ignore_prags (IfaceId {ifName = name, ifType = iface_type,
                                        ifIdDetails = raw_details, ifIdInfo = info,
-                                       ifIdSourceProofRules = deps })
+                                       ifIdSourceProofRules = deps,
+                                       ifIdTotality = tot })
   = do  { ty <- tcIfaceType iface_type
         ; details <- tcIdDetails name ty raw_details
         ; info <- tcIdInfo ignore_prags TopLevel name ty info
         ; rules <- tcIfaceSourceProofRules deps
         ; let checked_info = if null rules then info else setSourceProofRuleInfo info rules
-        ; return (AnId (mkGlobalId details name ty checked_info)) }
+              total_info   = setTotalityInfo checked_info tot
+        ; return (AnId (mkGlobalId details name ty total_info)) }
 
 tc_iface_decl _ _
   (IfaceData {ifName = tc_name,

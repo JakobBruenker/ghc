@@ -33,6 +33,7 @@ import GHC.Types.FieldLabel
 import GHC.Types.Var
 import GHC.Types.Basic
 import GHC.Types.Name
+import GHC.Types.Totality (TotalityInfo (..), TotalityVerdict (..))
 import GHC.Types.Name.Shape
 import GHC.Types.Unique.Supply
 
@@ -552,6 +553,7 @@ rnIfaceDecl = \case
     , ifIdDetails = details0
     , ifIdInfo    = info0
     , ifIdSourceProofRules = deps0
+    , ifIdTotality = tot0
     } -> do
     name <-
       case details0 of
@@ -567,6 +569,7 @@ rnIfaceDecl = \case
     details <- rnIfaceIdDetails details0
     info    <- rnIfaceIdInfo info0
     deps    <- traverse rnSourceProofRule deps0
+    tot     <- rnTotalityInfo tot0
     return $
       IfaceId  -- See Note [Prefer explicit record construction]
         { ifName      = name
@@ -574,6 +577,7 @@ rnIfaceDecl = \case
         , ifIdDetails = details
         , ifIdInfo    = info
         , ifIdSourceProofRules = deps
+        , ifIdTotality = tot
         }
   IfaceData
     { ifName       = name0
@@ -1044,6 +1048,17 @@ rnIfaceIdDetails (IfSourceDFunId methods literal) =
                  <*> traverse (\(sel, z, s) -> (,,) <$> rnIfaceGlobal sel <*> rnIfaceGlobal z <*> rnIfaceGlobal s) literal
 rnIfaceIdDetails details
   = pure details
+
+-- | Rename the functions and TyCons that the reasons of a verdict name.
+rnTotalityInfo :: Rename TotalityInfo
+rnTotalityInfo = \case
+  TotalityUnchecked       -> pure TotalityUnchecked
+  TotalityFun v           -> TotalityFun <$> rnVerdict v
+  TotalityDFun vs         -> TotalityDFun <$> traverse rnVerdict vs
+  TotalityDefault v sel   -> (\v' -> TotalityDefault v' sel) <$> rnVerdict v
+  where
+    rnVerdict VerdictTotal = pure VerdictTotal
+    rnVerdict (VerdictNotTotal k culprit) = VerdictNotTotal k <$> traverse rnIfaceGlobal culprit
 
 rnSourceProofRule :: Rename IfaceSourceProofRule
 rnSourceProofRule ((owner, first, mapper), args) = do

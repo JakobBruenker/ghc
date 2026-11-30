@@ -617,7 +617,8 @@ trimId :: Bool -> Id -> Id
 trimId do_trim id
   | do_trim, not (isImplicitId id)
   , not (hasNativeDepFunType (idType id) && isStableUserUnfolding (idUnfolding id))
-  = id `setIdInfo`      (vanillaIdInfo `setSourceProofRuleInfo` sourceProofRuleInfo (idInfo id))
+  = id `setIdInfo`      (vanillaIdInfo `setSourceProofRuleInfo` sourceProofRuleInfo (idInfo id)
+                                        `setTotalityInfo` totalityInfo (idInfo id))
        `setIdUnfolding` idUnfolding id
        -- We respect the final unfolding chosen by tidyTopIdInfo.
        -- We have already trimmed it if we don't want it for -O0;
@@ -1692,6 +1693,7 @@ tidyTopIdInfo rhs_tidy_env name rhs_ty orig_rhs tidy_rhs idinfo show_unfold
 
   | otherwise           -- Externally-visible Ids get the whole lot
   = vanillaIdInfo `setSourceProofRuleInfo` sourceProofRuleInfo idinfo
+        `setTotalityInfo`    totalityInfo idinfo
         `setArityInfo`       arity
         `setDmdSigInfo`      final_sig
         `setCprSigInfo`      final_cpr

@@ -26,6 +26,7 @@ module GHC.Types.Id.Info (
         IdInfo,         -- Abstract
         vanillaIdInfo, noCafIdInfo,
         sourceProofRuleInfo, setSourceProofRuleInfo,
+        totalityInfo, setTotalityInfo,
         inferredRetainedIdInfo, setInferredRetainedIdInfo,
         invisibleRetainedIdInfo, setInvisibleRetainedIdInfo,
 
@@ -94,6 +95,7 @@ import GHC.Core
 import GHC.Core.Class
 import {-# SOURCE #-} GHC.Builtin.PrimOps (PrimOp)
 import GHC.Types.Name
+import GHC.Types.Totality (TotalityInfo (..))
 import GHC.Types.Var.Set
 import GHC.Types.Basic
 import GHC.Core.DataCon
@@ -558,7 +560,11 @@ data IdInfo
         tagSig          :: !(Maybe TagSig),
         -- Checked methods used in source proofs. Keep these dependencies
         -- when discarding optimization information.
-        sourceProofRuleInfo :: [SourceProofRule]
+        sourceProofRuleInfo :: [SourceProofRule],
+        -- The recorded totality verdict. Keep it when discarding
+        -- optimization information.
+        -- See Note [Totality verdicts in interfaces] in GHC.Tc.Gen.Totality.
+        totalityInfo :: TotalityInfo
     }
 
 -- | Encodes arities, OneShotInfo, CafInfo.
@@ -729,6 +735,10 @@ setCprSigInfo info cpr = cpr `seq` info { cprSigInfo = cpr }
 setSourceProofRuleInfo :: IdInfo -> [SourceProofRule] -> IdInfo
 setSourceProofRuleInfo info deps = info { sourceProofRuleInfo = deps }
 
+-- | Record the totality verdict of this binding.
+setTotalityInfo :: IdInfo -> TotalityInfo -> IdInfo
+setTotalityInfo info tot = info { totalityInfo = tot }
+
 -- | Test whether an invisible retained 'DepFunTy' binder has 'InferredSpec'.
 inferredRetainedIdInfo :: IdInfo -> Bool
 inferredRetainedIdInfo = bitfieldGetInferredRetained . bitfield
@@ -765,7 +775,8 @@ vanillaIdInfo
                              emptyBitField,
             lfInfo         = Nothing,
             tagSig         = Nothing,
-            sourceProofRuleInfo = []
+            sourceProofRuleInfo = [],
+            totalityInfo   = TotalityUnchecked
            }
 
 -- | More informative 'IdInfo' we can use when we know the 'Id' has no CAF references

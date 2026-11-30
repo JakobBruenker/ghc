@@ -66,6 +66,7 @@ import GHC.Types.Unique ( hasKey )
 import GHC.Types.Demand
 import GHC.Types.Cpr
 import GHC.Types.Name
+import GHC.Types.Totality (TotalityInfo (..), TotalityVerdict (..))
 import GHC.Types.Name.Set
 import GHC.Types.Name.Reader
 import GHC.Types.CostCentre
@@ -202,7 +203,10 @@ data IfaceDecl
               ifType      :: IfaceType,
               ifIdDetails :: IfaceIdDetails,
               ifIdInfo    :: IfaceIdInfo,
-              ifIdSourceProofRules :: [IfaceSourceProofRule]
+              ifIdSourceProofRules :: [IfaceSourceProofRule],
+              ifIdTotality :: TotalityInfo
+                -- ^ See Note [Totality verdicts in interfaces]
+                -- in GHC.Tc.Gen.Totality
               }
 
   | IfaceData { ifName       :: IfaceTopBndr,   -- Type constructor
@@ -1637,12 +1641,13 @@ pprIfaceDecl _ (IfacePatSyn { ifName = name,
 
 pprIfaceDecl ss (IfaceId { ifName = var, ifType = ty,
                               ifIdDetails = details, ifIdInfo = info
-                            , ifIdSourceProofRules = deps })
+                            , ifIdSourceProofRules = deps, ifIdTotality = tot })
   = vcat [ hang (pprPrefixIfDeclBndr (ss_how_much ss) (occName var) <+> dcolon)
               2 (pprIfaceSigmaType (ss_forall ss) ty)
          , ppShowIface ss (ppr details)
          , ppShowIface ss (ppr info)
-         , ppShowIface ss (ppUnless (null deps) (text "SourceProof" <+> ppr deps)) ]
+         , ppShowIface ss (ppUnless (null deps) (text "SourceProof" <+> ppr deps))
+         , ppShowIface ss (ppUnless (tot == TotalityUnchecked) (text "Totality:" <+> ppr tot)) ]
 
 pprIfaceDecl ss (IfaceAxiom { ifName = name, ifTyCon = tycon
                             , ifAxBranches = branches, ifAxSourceProofRules = deps })
@@ -2182,10 +2187,11 @@ fingerprinting the instance, so DFuns are not dependencies.
 -}
 
 freeNamesIfDecl :: IfaceDecl -> NameSet
-freeNamesIfDecl (IfaceId { ifType = t, ifIdDetails = d, ifIdInfo = i})
+freeNamesIfDecl (IfaceId { ifType = t, ifIdDetails = d, ifIdInfo = i, ifIdTotality = tot})
   = freeNamesIfType t &&&
     freeNamesIfIdInfo i &&&
-    freeNamesIfIdDetails d
+    freeNamesIfIdDetails d &&&
+    freeNamesTotality tot
 
 freeNamesIfDecl (IfaceData { ifKind = kind, ifBinders = bndrs, ifResKind = res_k
                            , ifParent = p, ifCtxt = ctxt, ifCons = cons })
@@ -2255,6 +2261,18 @@ freeNamesIfAxBranch (IfaceAxBranch { ifaxbTyVars   = tyvars
     fnList freeNamesIfIdBndr covars &&&
     freeNamesIfAppArgs lhs &&&
     freeNamesIfType rhs
+
+-- | The names that the reasons of a totality verdict name. The fingerprint
+-- of the declaration depends on them.
+-- See Note [Totality verdicts in interfaces] in GHC.Tc.Gen.Totality.
+freeNamesTotality :: TotalityInfo -> NameSet
+freeNamesTotality tot = mkNameSet [ n | VerdictNotTotal _ (Just n) <- verdicts ]
+  where
+    verdicts = case tot of
+      TotalityUnchecked     -> []
+      TotalityFun v         -> [v]
+      TotalityDFun vs       -> vs
+      TotalityDefault v _   -> [v]
 
 freeNamesIfIdDetails :: IfaceIdDetails -> NameSet
 freeNamesIfIdDetails (IfRecSelId tc first_con _ fl table) =
@@ -2585,11 +2603,19 @@ details.
 -}
 
 instance Binary IfaceDecl where
-    put_ bh (IfaceId name ty details idinfo deps) = do
-        putSourceProofTag bh deps 0 11 12
+    put_ bh (IfaceId name ty details idinfo deps tot) = do
+        -- An Id without a verdict keeps the encoding of a compiler without
+        -- verdicts. See Note [Totality verdicts in interfaces] in
+        -- GHC.Tc.Gen.Totality.
+        case tot of
+          TotalityUnchecked -> putSourceProofTag bh deps 0 11 12
+          _                 -> putSourceProofTag bh deps 16 17 18
         putIfaceTopBndr bh name
         lazyPut bh (ty, details, idinfo)
         putSourceProofRules bh deps
+        case tot of
+          TotalityUnchecked -> pure ()
+          _                 -> put_ bh tot
         -- See Note [Lazy deserialization of IfaceId]
 
     put_ bh (IfaceData a1 a10 a2 a11 a3 a4 a5 a6 a7 a8 a9) = do
@@ -2701,9 +2727,12 @@ instance Binary IfaceDecl where
     get bh = do
         h <- getByte bh
         case h of
-            0 -> get_id (pure [])
-            11 -> get_id (getLegacySourceProofRules bh)
-            12 -> get_id (get bh)
+            0 -> get_id (pure []) (pure TotalityUnchecked)
+            11 -> get_id (getLegacySourceProofRules bh) (pure TotalityUnchecked)
+            12 -> get_id (get bh) (pure TotalityUnchecked)
+            16 -> get_id (pure []) (get bh)
+            17 -> get_id (getLegacySourceProofRules bh) (get bh)
+            18 -> get_id (get bh) (get bh)
             1 -> error "Binary.get(TyClDecl): ForeignType"
             2 -> do a1  <- getIfaceTopBndr bh
                     a2  <- get bh
@@ -2782,12 +2811,13 @@ instance Binary IfaceDecl where
                         ifBody = IfAbstractClass })
             _ -> panic (unwords ["Unknown IfaceDecl tag:", show h])
       where
-        get_id get_rules = do
+        get_id get_rules get_tot = do
           name <- get bh
           ~(ty, details, idinfo) <- lazyGet bh
           -- See Note [Lazy deserialization of IfaceId]
           deps <- get_rules
-          return (IfaceId name ty details idinfo deps)
+          tot <- get_tot
+          return (IfaceId name ty details idinfo deps tot)
         legacy_axiom_rules rules = [(0, rules)]
         get_axiom get_rules = do
           a1 <- getIfaceTopBndr bh
@@ -3648,8 +3678,8 @@ instance NFData ImpIfaceList where
 
 instance NFData IfaceDecl where
   rnf = \case
-    IfaceId f1 f2 f3 f4 deps ->
-      rnf f1 `seq` rnf f2 `seq` rnf f3 `seq` rnf f4 `seq` rnf deps
+    IfaceId f1 f2 f3 f4 deps tot ->
+      rnf f1 `seq` rnf f2 `seq` rnf f3 `seq` rnf f4 `seq` rnf deps `seq` rnf tot
 
     IfaceData f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 ->
       rnf f1 `seq` rnf f2 `seq` rnf f3 `seq` rnf f4 `seq` rnf f5 `seq`

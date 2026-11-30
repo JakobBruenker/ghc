@@ -127,9 +127,16 @@ fingerprintDynFlags hsc_env this_mod nameio =
                 | otherwise = computeFingerprint nameio (f, "ordinary-pair-equations-v1" :: String)
 
         -- See Note [Fingerprinting UnsaturatedTypeFamilies].
-        fp | xopt LangExt.UnsaturatedTypeFamilies dflags =
-               computeFingerprint nameio (base_fp, "unsaturated-type-families-v1" :: String)
-           | otherwise = base_fp
+        unsat_fp | xopt LangExt.UnsaturatedTypeFamilies dflags =
+                     computeFingerprint nameio (base_fp, "unsaturated-type-families-v1" :: String)
+                 | otherwise = base_fp
+
+        -- The flag changes the interface, so it changes the hash. The hash
+        -- without it stays the same.
+        -- See Note [Totality verdicts in interfaces] in GHC.Tc.Gen.Totality.
+        fp | gopt Opt_WriteTotality dflags =
+               computeFingerprint nameio (unsat_fp, "write-totality-v1" :: String)
+           | otherwise = unsat_fp
     in (fp, f)
 
 {- Note [Fingerprinting UnsaturatedTypeFamilies]

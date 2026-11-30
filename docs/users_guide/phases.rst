@@ -743,8 +743,14 @@ Options affecting code generation
 
     Write the verdict of the totality check
     (see :ghc-flag:`-Wnon-total-bindings`) for each binding to the module
-    interface, so that importing modules can use it. This flag is not
-    implemented yet: GHC reports an error when it is on.
+    interface, so that importing modules can use it. GHC runs the check for
+    this flag also when no totality warning is enabled. A verdict holds
+    only the kind of the reason and the name of the function or type that
+    it names, so moving code does not change the interface.
+
+    The flag is off by default, also for modules that use
+    :extension:`DependentTypes`. A module without the flag gets the same
+    interface as before.
 
 .. ghc-flag:: -fwrite-if-self-recomp
     :shortdesc: Write information for self-recompilation checking in an interface file

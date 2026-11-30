@@ -46,7 +46,7 @@ import GHC.Tc.Utils.Monad
   , getGblEnv, setEnvs
   )
 import GHC.Tc.Module ( runTcInteractive )
-import GHC.Tc.Gen.Totality ( checkModuleTotality )
+import GHC.Tc.Gen.Totality ( checkModuleTotality, setTotalityVerdicts )
 
 import GHC.Core.Type
 import GHC.Core.TyCo.Compare( eqType )
@@ -100,6 +100,7 @@ import GHC.Types.SourceFile
 import GHC.Types.TypeEnv
 import GHC.Types.Name
 import GHC.Types.Name.Set
+import GHC.Types.Name.Env (emptyNameEnv)
 import GHC.Types.Name.Ppr
 import GHC.Types.HpcInfo
 import GHC.Types.Unique.FM
@@ -230,13 +231,14 @@ deSugar hsc_env
 
         ; endPassHscEnvIO hsc_env name_ppr_ctx CoreDesugar ds_binds ds_rules_for_imps
 
-        ; totality_msgs <-
+        ; (totality_msgs, verdicts) <-
             if not (isHsBootOrSig hsc_src)
                && (logHasDumpFlag logger Opt_D_dump_totality
                    || wopt Opt_WarnNonPositiveDatatypes dflags
-                   || wopt Opt_WarnNonTotalBindings dflags)
+                   || wopt Opt_WarnNonTotalBindings dflags
+                   || gopt Opt_WriteTotality dflags)
               then checkModuleTotality hsc_env tcg_env
-              else return emptyMessages
+              else return (emptyMessages, emptyNameEnv)
 
         ; let pluginModules = map lpModule (loadedPlugins (hsc_plugins hsc_env))
               home_unit     = hsc_home_unit hsc_env
@@ -279,7 +281,7 @@ deSugar hsc_env
                 mg_boot_exports = bootExports self_boot,
                 mg_patsyns      = patsyns,
                 mg_rules        = ds_rules_for_imps,
-                mg_binds        = ds_binds,
+                mg_binds        = setTotalityVerdicts verdicts ds_binds,
                 mg_foreign      = ds_fords,
                 mg_foreign_files = foreign_files,
                 mg_hpc_info     = ds_hpc_info,

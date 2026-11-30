@@ -972,6 +972,7 @@ Library
         GHC.Types.SrcLoc
         GHC.Types.Target
         GHC.Types.Tickish
+        GHC.Types.Totality
         GHC.Types.TypeEnv
         GHC.Types.TyThing
         GHC.Types.Unique

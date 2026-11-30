@@ -184,6 +184,7 @@ import GHC.Types.Var.Env       ( emptyVarEnv, extendVarEnv, lookupVarEnv, mkEmpt
 import GHC.Types.Var.Set
 
 import GHC.Utils.Fingerprint ( Fingerprint )
+import GHC.Tc.Gen.Totality (copyTotalityVerdicts)
 import GHC.Tc.Gen.SourceClosure
   ( earlyIndexedLookups, finalizeEarlyClosureTypes, publishCheckedSourceClosures
   , validateEarlyIndexedLookups )
@@ -1028,7 +1029,8 @@ hscDesugarAndSimplify summary (FrontendTypecheck tc_result) tc_warnings mb_old_h
             (mg_rules desugared_guts ++ mg_rules simplified_guts)
             (mg_binds desugared_guts) (Just (mg_binds simplified_guts)) (Just (cg_binds cg_guts))
           let tc_result_final = tc_result
-                { tcg_type_env = finalizeEarlyClosureTypes (Just (cg_binds cg_guts)) exported_names
+                { tcg_type_env = copyTotalityVerdicts (mg_binds desugared_guts) $
+                                 finalizeEarlyClosureTypes (Just (cg_binds cg_guts)) exported_names
                                    (tcg_type_env tc_result) }
 
           (iface, _details) <- liftIO $
@@ -1101,8 +1103,10 @@ hscDesugarAndSimplify summary (FrontendTypecheck tc_result) tc_warnings mb_old_h
             checkSimplifiedSourceInvariants hsc_env hsc_src logger print_config diag_opts tc_result
               False local_eval_terms emptyNameSet [] [] Nothing Nothing
             pure tc_result
+        -- See Note [Totality verdicts in interfaces] in GHC.Tc.Gen.Totality.
         let final_tc = checked_tc
-              { tcg_type_env = finalizeEarlyClosureTypes Nothing
+              { tcg_type_env = maybe id (copyTotalityVerdicts . mg_binds) mb_desugar $
+                               finalizeEarlyClosureTypes Nothing
                                  (availsToNameSet (tcg_exports checked_tc))
                                  (tcg_type_env checked_tc) }
         (iface, _details) <- liftIO $

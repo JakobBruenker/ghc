@@ -72,6 +72,41 @@ DepIfaceSerialization:
 	grep -Fq 'CheckedClosureSourceTable T:replace' nocode_eqns.iface
 	$(dep_iface_hc) -i -inocode_eqns -outputdir nocode_eqns -fno-code -c DepIfaceSerializationClient.hs
 
+totality_iface_hc = '$(TEST_HC)' $(TEST_HC_OPTS) -v0 -fforce-recomp
+
+# See Note [Totality verdicts in interfaces] in GHC.Tc.Gen.Totality.
+NativeTotalityIface:
+	mkdir -p dt nodt nocode rev plain plainf
+	$(totality_iface_hc) -fwrite-totality -outputdir dt -c NativeTotalityIface.hs
+	'$(TEST_HC)' $(TEST_HC_OPTS) --show-iface dt/NativeTotalityIface.hi > dt.iface
+	grep -Fq 'Totality: total' dt.iface
+	grep -Fq 'Totality: unknown (no-decrease' dt.iface
+	grep -Fq 'Totality: unknown (missing-cases)' dt.iface
+	$(totality_iface_hc) -i -idt -outputdir dt -c NativeTotalityIfaceClient.hs
+	$(totality_iface_hc) -outputdir nodt -c NativeTotalityIface.hs
+	'$(TEST_HC)' $(TEST_HC_OPTS) --show-iface nodt/NativeTotalityIface.hi > nodt.iface
+	! grep -Fq 'Totality:' nodt.iface
+	$(totality_iface_hc) -fwrite-totality -fno-write-totality -outputdir nodt -c NativeTotalityIface.hs
+	'$(TEST_HC)' $(TEST_HC_OPTS) --show-iface nodt/NativeTotalityIface.hi > nodt2.iface
+	! grep -Fq 'Totality:' nodt2.iface
+	$(totality_iface_hc) -fwrite-totality -fno-code -fwrite-interface -outputdir nocode -c NativeTotalityIface.hs
+	'$(TEST_HC)' $(TEST_HC_OPTS) --show-iface nocode/NativeTotalityIface.hi > nocode.iface
+	grep -Fq 'Totality: unknown (missing-cases)' nocode.iface
+	$(totality_iface_hc) -fwrite-totality -dinitial-unique=16777215 -dunique-increment=-1 -outputdir rev -c NativeTotalityIface.hs
+	'$(TEST_HC)' $(TEST_HC_OPTS) --show-iface rev/NativeTotalityIface.hi > rev.iface
+	grep -F 'Totality:' dt.iface > dt.totality
+	grep -F 'Totality:' rev.iface > rev.totality
+	cmp dt.totality rev.totality
+	$(totality_iface_hc) -outputdir plain -c NativeTotalityIfacePlain.hs
+	cp plain/NativeTotalityIfacePlain.hi plain.hi
+	$(totality_iface_hc) -Wtotality -outputdir plain -c NativeTotalityIfacePlain.hs 2>/dev/null
+	cmp plain.hi plain/NativeTotalityIfacePlain.hi
+	'$(TEST_HC)' $(TEST_HC_OPTS) --show-iface plain/NativeTotalityIfacePlain.hi > plain.iface
+	! grep -Fq 'Totality:' plain.iface
+	$(totality_iface_hc) -fwrite-totality -outputdir plainf -c NativeTotalityIfacePlain.hs
+	'$(TEST_HC)' $(TEST_HC_OPTS) --show-iface plainf/NativeTotalityIfacePlain.hi > plainf.iface
+	grep -Fq 'Totality: total' plainf.iface
+
 body_recomp_hc = '$(TEST_HC)' $(TEST_HC_OPTS) -v0 -fno-force-recomp --make -i -irecomp -outputdir recomp
 
 # See Note [Exporting function bodies] in GHC.Tc.Gen.SourceTable.

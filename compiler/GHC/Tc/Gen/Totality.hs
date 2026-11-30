@@ -5,6 +5,8 @@ module GHC.Tc.Gen.Totality
   ( TotalityStatus (..)
   , TotalityReason (..)
   , checkModuleTotality
+  , setTotalityVerdicts
+  , copyTotalityVerdicts
   ) where
 
 import GHC.Prelude
@@ -16,7 +18,7 @@ import GHC.Builtin.KnownKeys
   , unsafeCoercePrimIdKey, unsafeEqualityProofIdKey, withDictClassKey
   , cONSTRAINTTyConKey, tYPETyConKey )
 import GHC.Builtin.PrimOps (primOpOkForSpeculation)
-import GHC.Core (Alt (..), AltCon (..), Bind (..), CoreExpr, Expr (..), collectArgs, isValArg)
+import GHC.Core (Alt (..), AltCon (..), Bind (..), CoreExpr, CoreProgram, Expr (..), bindersOfBinds, collectArgs, isValArg)
 import GHC.Core.Class (classKey)
 import GHC.Core.Coercion (coercionLKind, coercionRKind)
 import GHC.Core.Coercion.Axiom (CoAxBranch, coAxBranchRHS, coAxiomBranches, fromBranches)
@@ -44,7 +46,7 @@ import GHC.Core.TyCon
   , tyConResKind
   , tyConTyVars
   )
-import GHC.Core.Type (coreFullView, expandTypeSynonyms, getTyVar_maybe, mkTyVarTys, splitAppTys, substTyWithUnchecked, tcIsLiftedTypeKind)
+import GHC.Core.Type (coreFullView, expandTypeSynonyms, getTyVar_maybe, mkTyVarTys, splitAppTys, substTyWithUnchecked, tcIsLiftedTypeKind, tyConAppTyCon_maybe)
 import GHC.Data.Bag (bagToList)
 import GHC.Data.Graph.Directed
   ( Node (..)
@@ -58,8 +60,9 @@ import GHC.Driver.Config.Diagnostic (initDiagOpts)
 import GHC.Driver.DynFlags
   ( DumpFlag (Opt_D_dump_totality)
   , DynFlags
-  , GeneralFlag (Opt_Hpc)
+  , GeneralFlag (Opt_Hpc, Opt_WriteTotality)
   , WarningFlag (..)
+  , gopt
   , gopt_unset
   , initPromotionTickContext
   , wopt
@@ -88,18 +91,19 @@ import GHC.Types.Error
   , getWarningMessages
   )
 import GHC.Types.Id
-  ( Id, idMult, idName, idType, isClassOpId_maybe, isDFunId, isDataConWorkId_maybe
+  ( Id, idInfo, idMult, idName, idType, modifyIdInfo, isClassOpId_maybe, isDFunId, isDataConWorkId_maybe
   , isDataConWrapId_maybe, isDeadEndId, isFCallId, isJoinId, isPrimOpId_maybe )
 import GHC.Types.Name
   ( Name
   , getOccName
+  , isDefaultMethodOcc
   , isDerivedOccName
   , isExternalName
   , nameModule_maybe
   , nameSrcSpan
   , stableNameCmp
   )
-import GHC.Types.Name.Env (NameEnv, emptyNameEnv, extendNameEnvList, lookupNameEnv, mkNameEnv)
+import GHC.Types.Name.Env (NameEnv, emptyNameEnv, extendNameEnvList, isEmptyNameEnv, lookupNameEnv, mkNameEnv, nonDetNameEnvElts)
 import GHC.Types.Name.Ppr (mkNamePprCtx)
 import GHC.Types.Name.Set (NameSet, elemNameSet, emptyNameSet, extendNameSet, extendNameSetList, mkNameSet, unitNameSet)
 import GHC.Types.SrcLoc
@@ -111,6 +115,9 @@ import GHC.Types.SrcLoc
   , srcSpanStartLine
   , unLoc
   )
+import GHC.Types.Totality (ReasonKind (..), TotalityInfo (..), TotalityVerdict (..))
+import GHC.Types.TyThing (TyThing (..))
+import GHC.Types.TypeEnv (TypeEnv, extendTypeEnv, lookupTypeEnv)
 import GHC.Types.Unique (hasKey)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
 import GHC.Types.Var (Var, binderType, binderVar, isId, isInvisibleFunArg, tyVarKind, varType)
@@ -130,9 +137,14 @@ import GHC.Unit.External (ExternalPackageState (..))
 import GHC.Unit.Module (Module, moduleUnit, moduleUnitId)
 import GHC.Utils.Error (mkMsgEnvelope)
 import GHC.Utils.Logger (DumpFormat (FormatText), logHasDumpFlag, putDumpFileMaybe')
+import GHC.Types.Id.Info (setTotalityInfo, totalityInfo)
 import GHC.Utils.Misc (equalLength)
+import GHC.Utils.Panic (GhcException)
 import GHC.Utils.Outputable
 
+import Control.DeepSeq (rnf)
+import Control.Exception (catch, evaluate)
+import Control.Monad (mfilter)
 import Data.Data (Data, cast, gmapQ)
 import Data.List (sortBy)
 import qualified Data.List as List
@@ -163,6 +175,8 @@ These opt-in controls drive checkModuleTotality (none enabled by -Wall or
      -Wnon-total-bindings, so -Werror=totality rejects both as compile errors.
 
 None of these flags alter Core conversion, simplifier rules, or .hi files.
+-fwrite-totality records the verdicts in the interface; see
+Note [Totality verdicts in interfaces].
 
 A binding is total when, for all finite total arguments, its evaluation to
 weak head normal form terminates without an exception and gives a total
@@ -432,10 +446,12 @@ data BindingCore = BindingCore
   }
 
 -- | Analyze local datatypes and zonked top-level bindings, dumping totality
--- output when @-ddump-totality@ is set and returning any requested
--- @-Wnon-positive-datatypes@ or @-Wnon-total-bindings@ warnings.
--- See Note [Advisory totality report].
-checkModuleTotality :: HscEnv -> TcGblEnv -> IO (Messages DsMessage)
+-- output when @-ddump-totality@ is set, and return any requested
+-- @-Wnon-positive-datatypes@ or @-Wnon-total-bindings@ warnings and, under
+-- @-fwrite-totality@, the verdicts to record.
+-- See Note [Advisory totality report] and
+-- Note [Totality verdicts in interfaces].
+checkModuleTotality :: HscEnv -> TcGblEnv -> IO (Messages DsMessage, NameEnv TotalityInfo)
 checkModuleTotality hsc_env tcg_env = do
   let dflags         = hsc_dflags hsc_env
       logger         = hsc_logger hsc_env
@@ -446,14 +462,15 @@ checkModuleTotality hsc_env tcg_env = do
       want_dump      = logHasDumpFlag logger Opt_D_dump_totality
       want_non_pos   = wopt Opt_WarnNonPositiveDatatypes dflags
       want_non_total = wopt Opt_WarnNonTotalBindings dflags
+      want_record    = gopt Opt_WriteTotality dflags
 
   eps <- hscEPS hsc_env
   let fam_envs      = (eps_fam_inst_env eps, tcg_fam_inst_env tcg_env)
       local_non_pos = findNonPositiveDatatypes fam_envs this_mod (tcg_tcs tcg_env)
       non_pos_tcs   = filter isUserTyCon local_non_pos
 
-  binding_results <-
-    if want_non_total || want_dump
+  all_results <-
+    if want_non_total || want_dump || want_record
       then do
         let tops        = sortBy compareTopBinding (collectTopBindings this_mod (tcg_binds tcg_env))
             pmc_hsc_env = hscUpdateFlags enablePmcFlags hsc_env
@@ -475,9 +492,20 @@ checkModuleTotality hsc_env tcg_env = do
         return
           [ (tb, fromMaybe (NotTotal UnsupportedBinding) (lookupNameEnv status_env (tbName tb)))
           | tb <- tops
-          , tbUser tb
           ]
       else return []
+
+  let binding_results = filter (tbUser . fst) all_results
+
+  -- An internal failure must not stop the compilation: the module then
+  -- records no verdicts. See Note [Totality verdicts in interfaces].
+  verdicts <-
+    if want_record
+      then evaluate (forceVerdicts (mkNameEnv
+             [ (tbName tb, totalityInfoOf status)
+             | (tb, status) <- all_results, recordsVerdict (tbPolyId tb) ]))
+           `catch` \(_ :: GhcException) -> pure emptyNameEnv
+      else pure emptyNameEnv
 
   let locate tb r = case reasonCulprit r >>= \n -> occurrenceSpan n (tbOuterBind tb) of
         Just (RealSrcSpan sp _) ->
@@ -527,11 +555,122 @@ checkModuleTotality hsc_env tcg_env = do
               binding_results
         | otherwise = non_pos_msgs
 
-  return all_msgs
+  return (all_msgs, verdicts)
   where
     isUserTyCon tc =
       let nm = tyConName tc
       in not (isDerivedOccName (getOccName nm)) && not (isGeneratedSrcSpan (nameSrcSpan nm))
+
+{- Note [Totality verdicts in interfaces]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Under -fwrite-totality, a module records the verdict of each of its
+top-level bindings in the interface, so that an importing module can use
+it. The flag is off by default, also under -XDependentTypes: the check
+desugars each binding a second time, which costs too much for every
+module. It can become the default under -XDependentTypes when the check
+shares the desugaring of the module. hs-boot and hsig files record
+nothing.
+
+The verdict is the 'TotalityInfo' field of the IdInfo of the binder
+('totalityInfoOf'). The desugarer sets it on the top-level binders, and
+'trimId' and 'tidyTopIdInfo' in GHC.Iface.Tidy keep it, also at -O0. A
+typecheck-only module copies it into its type environment
+('copyTotalityVerdicts'). The interface stores it in the field
+'ifIdTotality' of 'IfaceId'. The dictionary functions and the default
+methods record no verdict yet.
+
+Stability:
+  * A verdict contains a reason kind and at most one external Name: the
+    function or TyCon that the reason names. It contains no source span,
+    no pattern and no Unique, so the interface is deterministic and a
+    change of layout does not change it.
+  * An 'IfaceId' with 'TotalityUnchecked' has the same bytes as before the
+    field existed: the field changes the tag of the declaration only when
+    it is present. So a module without -XDependentTypes and without
+    -fwrite-totality keeps the same interface.
+  * The field is part of the declaration, so its ABI hash includes it: a
+    client of `f` recompiles when the verdict of `f` changes. The names in
+    a verdict are free names of the declaration ('freeNamesIfDecl'), so the
+    fingerprint of a function that its own verdict names, such as a
+    recursion that does not decrease, is computed in a recursive group.
+    The flag changes the flag hash (GHC.Iface.Recomp.Flags), because it
+    changes the interface.
+
+An internal failure of the check must not stop a compilation that did not
+ask for the check: the module then records no verdicts.
+-}
+
+-- | The verdict to record for a classified binding.
+-- See Note [Totality verdicts in interfaces].
+totalityInfoOf :: TotalityStatus -> TotalityInfo
+totalityInfoOf Total        = TotalityFun VerdictTotal
+totalityInfoOf (NotTotal r) =
+  TotalityFun (VerdictNotTotal (reasonKind r) (mfilter isExternalName (recordedCulprit r)))
+
+-- | Does a binding record a verdict? The dictionary functions and default
+-- methods need their own kind of verdict, which they do not record yet.
+recordsVerdict :: Id -> Bool
+recordsVerdict v = not (isDFunId v) && not (isDefaultMethodOcc (getOccName v))
+
+-- | Force the verdicts, so that a failure happens inside the check.
+forceVerdicts :: NameEnv TotalityInfo -> NameEnv TotalityInfo
+forceVerdicts env = rnf (nonDetNameEnvElts env) `seq` env
+
+-- | The kind of a reason, for the interface.
+reasonKind :: TotalityReason -> ReasonKind
+reasonKind r = case r of
+  MissingCases {}        -> ReasonMissingCases
+  PartialSelector {}     -> ReasonPartialSelector
+  CallsBottom {}         -> ReasonCallsBottom
+  DeferredTypeError      -> ReasonDeferredTypeError
+  MissingRecordField     -> ReasonMissingRecordField
+  NonPositiveType {}     -> ReasonNonPositiveType
+  EscapingRecursion {}   -> ReasonEscapingRecursion
+  NoDecrease {}          -> ReasonNoDecrease
+  TooManyGraphs          -> ReasonTooManyGraphs
+  RuleHead               -> ReasonRuleHead
+  CallsNotTotal {}       -> ReasonCallsNotTotal
+  CallsUnclassified {}   -> ReasonCallsNotTotal
+  CallsUnchecked {}      -> ReasonCallsUnchecked
+  CallsInstanceMethod {} -> ReasonInstance
+  UsesInstance {}        -> ReasonInstance
+  ForeignCall {}         -> ReasonForeignCall
+  UnsafePrimOp {}        -> ReasonUnsafe
+  UnsafeId {}            -> ReasonUnsafe
+  UncheckedLargeElim     -> ReasonLargeElim
+  UnsupportedBinding     -> ReasonUnsupported
+
+-- | The name that a recorded reason keeps.
+recordedCulprit :: TotalityReason -> Maybe Name
+recordedCulprit r = case r of
+  NonPositiveType n -> Just n
+  UsesInstance ty   -> tyConName <$> tyConAppTyCon_maybe ty
+  _                 -> reasonCulprit r
+
+-- | Record the totality verdicts on the top-level binders of a program.
+-- See Note [Totality verdicts in interfaces].
+setTotalityVerdicts :: NameEnv TotalityInfo -> CoreProgram -> CoreProgram
+setTotalityVerdicts verdicts binds
+  | isEmptyNameEnv verdicts = binds
+  | otherwise = map setBind binds
+  where
+    setBind (NonRec b e) = NonRec (set b) e
+    setBind (Rec prs)    = Rec [ (set b, e) | (b, e) <- prs ]
+    set b = case lookupNameEnv verdicts (idName b) of
+      Just tot -> modifyIdInfo (`setTotalityInfo` tot) b
+      Nothing  -> b
+
+-- | Copy the totality verdicts of the desugared binders into the type
+-- environment of a typecheck-only interface.
+-- See Note [Totality verdicts in interfaces].
+copyTotalityVerdicts :: CoreProgram -> TypeEnv -> TypeEnv
+copyTotalityVerdicts binds env0 = foldl' add env0 (bindersOfBinds binds)
+  where
+    add env b = case totalityInfo (idInfo b) of
+      TotalityUnchecked -> env
+      tot -> case lookupTypeEnv env (idName b) of
+        Just (AnId v) -> extendTypeEnv env (AnId (modifyIdInfo (`setTotalityInfo` tot) v))
+        _             -> env
 
 -- | Order top-level bindings deterministically by source span and name.
 compareTopBinding :: TopBinding -> TopBinding -> Ordering
