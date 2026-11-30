@@ -17,7 +17,7 @@ module GHC.Iface.Type (
         IfaceAxiomRule(..),IfaceMCoercion(..),
         IfaceMult, IfaceMatchability,
         IfaceTyCon(..),
-        IfaceTyConInfo(..), mkIfaceTyConInfo,
+        IfaceTyConInfo(..), mkIfaceTyConInfo, ifaceLocalNames,
         IfaceTyConSort(..),
         IfaceTyLit(..), IfaceAppArgs(..),
         IfaceContext, IfaceBndr(..), IfaceOneShot(..), IfaceLamBndr,

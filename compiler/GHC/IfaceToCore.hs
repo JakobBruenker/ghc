@@ -100,6 +100,7 @@ import GHC.Utils.Logger
 
 import GHC.Data.Bag
 import GHC.Data.List.SetOps (hasNoDups)
+import qualified Data.Set as Set
 import GHC.Data.Maybe
 import GHC.Data.FastString
 
@@ -1530,6 +1531,11 @@ tcIfaceDataCons tycon_name tycon if_cons
           | ifaceTyConIsPromoted (ifaceTyConInfo tc) == IsPromoted
           , Just fields <- concat <$> traverse field_arg (appArgsIfaceTypesForAllTyFlags args)
           , not (null fields)
+          = Just fields
+        -- A computed result, such as plus m (S z).
+        -- See Note [Retained constructor result equality] in GHC.Core.DataCon.
+        fields_in_result ty
+          | fields@(_ : _) <- filter (`elem` names) (Set.toList (ifaceLocalNames ty))
           = Just fields
         fields_in_result _ = Nothing
         field_arg (IfaceTermVar field, Required) = Just [field]

@@ -65,6 +65,10 @@ cmp (S m) (S n) = case cmp m n of
   EQNat   -> EQNat
   GTNat z -> GTNat z
 
+-- A result index computed from the retained field.
+data CmpA (m :: Nat) (n :: Nat) where
+  LTNatA :: foreach (z :: Nat) -> CmpA m (plus m (S z))
+
 procrustes :: a -> foreach (m :: Nat) -> foreach (n :: Nat) -> Vec m a -> Vec n a
 procrustes p m n xs = case cmp m n of
   LTNat z -> vappend xs (vcopies (S z) p)

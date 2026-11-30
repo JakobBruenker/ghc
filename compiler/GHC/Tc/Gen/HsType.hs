@@ -1431,6 +1431,14 @@ tcCheckRetainedConType validate_domain allow_result allow_context tc_field_mult
       , not validate_domain ||
           (all (valid_result_field_domain . varType) fields && validRetainedResultKind ty)
       = Just fields
+      -- A computed result, such as plus m (S z).
+      -- See Note [Retained constructor result equality] in GHC.Core.DataCon.
+      | not validate_domain
+      , fields@(_ : _) <- filter (\v -> isId v && isLocalId v) (tyCoVarsOfTypeList ty)
+      = Just fields
+      | Just fields <- computedResultFields_maybe ty
+      , all (valid_result_field_domain . varType) fields
+      = Just fields
       | otherwise = Nothing
       where
         valid_result_field_domain fty

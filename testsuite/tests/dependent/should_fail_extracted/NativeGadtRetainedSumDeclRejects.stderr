@@ -1,24 +1,20 @@
 NativeGadtRetainedSumDeclRejects.hs:8:49: error: [GHC-83605]
-    • Each retained field must appear directly or under one promoted constructor in a result argument.
-      Visible arguments must be retained fields. Invisible arguments must be closed types.
-      The fields and result must have closed structural index types.
+    • Each retained field must appear in a result argument.
+      The fields and the result arguments that mention them must have closed structural index types.
       Other result arguments must be unchanged erased parameters.
       The result type is ‘RepeatedMatrix a rows rows’.
       For other results, use an ordinary datatype parameter in the result type.
-      Relate it to the retained field with a propositional equality field using
-      ‘:~:’ from ‘Data.Type.Equality’.
+      Relate it to the retained fields with an equality context after the fields, for example ‘(n ~ plus m z) =>’.
     • In the definition of data constructor ‘RepeatedMatrix’
       In the data type declaration for ‘RepeatedMatrix’
 
 NativeGadtRetainedSumDeclRejects.hs:12:50: error: [GHC-83605]
-    • Each retained field must appear directly or under one promoted constructor in a result argument.
-      Visible arguments must be retained fields. Invisible arguments must be closed types.
-      The fields and result must have closed structural index types.
+    • Each retained field must appear in a result argument.
+      The fields and the result arguments that mention them must have closed structural index types.
       Other result arguments must be unchanged erased parameters.
       The result type is ‘RepeatedBlock a (Block width mark width)’.
       For other results, use an ordinary datatype parameter in the result type.
-      Relate it to the retained field with a propositional equality field using
-      ‘:~:’ from ‘Data.Type.Equality’.
+      Relate it to the retained fields with an equality context after the fields, for example ‘(n ~ plus m z) =>’.
     • In the definition of data constructor ‘RepeatedBlock’
       In the data type declaration for ‘RepeatedBlock’
 

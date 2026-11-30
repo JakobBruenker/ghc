@@ -4019,14 +4019,13 @@ pprRetainedQuantificationError reason = case reason of
          , text "Its erased quantifiers must name exactly the datatype parameters."
          , text "A context may contain only homogeneous (~) constraints and requires datatype parameter order." ]
   RetainedConstructorResult ty ->
-    vcat [ text "Each retained field must appear directly or under one promoted constructor in a result argument."
-         , text "Visible arguments must be retained fields. Invisible arguments must be closed types."
-         , text "The fields and result must have closed structural index types."
+    vcat [ text "Each retained field must appear in a result argument."
+         , text "The fields and the result arguments that mention them must have closed structural index types."
          , text "Other result arguments must be unchanged erased parameters."
          , text "The result type is" <+> quotes (ppr ty) <> dot
          , text "For other results, use an ordinary datatype parameter in the result type."
-         , fsep [ text "Relate it to the retained field with a propositional equality field using"
-                , quotes (text ":~:") <+> text "from" <+> quotes (text "Data.Type.Equality") <> dot ] ]
+         , text "Relate it to the retained fields with an equality context after the fields,"
+           <+> text "for example" <+> quotes (text "(n ~ plus m z) =>") <> dot ]
   RetainedPackagePromotion ->
     vcat [ text "This retained constructor has no supported promoted field telescope."
          , text "Promotion requires the first field to be the only retained field."

@@ -39,7 +39,7 @@ module GHC.Core.DataCon (
         orderedConArgsHaveScope,
         dataConTheta, dataConHasRetainedResult, validRetainedResultEqSpec,
         dataConLateEvidence, dataConHasLateEvidence,
-        retainedResultFields_maybe, validRetainedResultKind,
+        retainedResultFields_maybe, validRetainedResultKind, computedResultFields_maybe,
         dataConStupidTheta,
         dataConOtherTheta, validRetainedConTheta,
         dataConInstArgTys, dataConOrigArgTys, dataConOrigResTy,
@@ -2299,6 +2299,17 @@ retainedResultFields_maybe (TyConApp tc args)
       | otherwise = Nothing
 retainedResultFields_maybe _ = Nothing
 
+-- | Find the retained fields in a computed result argument, such as
+-- plus m (S z). The argument has a closed structural kind, and it mentions
+-- at least one local runtime Id. See Note [Retained constructor result equality].
+computedResultFields_maybe :: Type -> Maybe [Id]
+computedResultFields_maybe ty
+  | fields@(_ : _) <- filter (\v -> isId v && isLocalId v) (nonDetEltsUniqSet (tyCoVarsOfType ty))
+  , isNativeClosedIndexType kind || isNativeIndexedFieldDomain kind
+  = Just fields
+  | otherwise = Nothing
+  where kind = typeKind ty
+
 -- | Check each argument against the instantiated promoted telescope.
 -- See Note [Retained constructor result equality].
 validRetainedResultKind :: Type -> Bool
@@ -2333,9 +2344,13 @@ validRetainedResultEqSpec univs fields eq_spec
     && result_fields `subVarSet` mkVarSet fields
   where
     pairs = [(tv, retained) | EqSpec tv result <- eq_spec
-                            , Just retained <- [retainedResultFields_maybe result]
-                            , validRetainedResultKind result
+                            , Just retained <- [fields_of result]
                             , varType tv `eqType` typeKind result]
+    fields_of result
+      | Just retained <- retainedResultFields_maybe result
+      , validRetainedResultKind result
+      = Just retained
+      | otherwise = computedResultFields_maybe result
     result_tvs = map fst pairs
     result_fields = mkVarSet (concatMap snd pairs)
     universal_set = mkVarSet univs
@@ -2365,7 +2380,8 @@ interface decodes the proof's type in the scope of the decoded field.
 
 Each retained field has a closed structural index type. It occurs as a
 result argument or as a direct visible argument of one promoted
-constructor. The application may carry closed erased types for the
+constructor, or anywhere in a computed result argument (see below). The
+application of a promoted constructor may carry closed erased types for the
 invisible type binders. For example, 'Just @Bool flag determines Bool
 before checking the stored flag against the instantiated field kind.
 The saturated application must have a closed structural result kind.
@@ -2381,6 +2397,17 @@ GHC.Tc.Solver.Equality. The other arguments are unchanged universal
 variables. There are no contexts or existentials. The wrapper binds the
 unchanged variables. An ordinary field type can refer to earlier retained
 fields. Its multiplicity must be independent of the retained fields.
+
+A computed result argument is any other type with a closed structural kind:
+
+  LTNat :: foreach (z :: Nat) -> CmpA m (plus m (S z))
+
+Its EqSpec is n ~# plus m (S z), as for an ordinary GADT result
+(rejigConRes). This gives parity with an ordinary GADT that takes a
+singleton field. A match gives the equality, but no injectivity: it does
+not determine z from n. Code that inspects the shape of a result argument
+(for example addSharedRetainedResultEqs in GHC.HsToCore.Pmc.Solver) matches
+only the structural forms.
 
 The EqSpecs follow the result argument order. The fields follow the
 constructor telescope. For example, the telescope can bind columns before
