@@ -6,8 +6,8 @@
 -- https://gist.github.com/JakobBruenker/b2e43ac3e932cdb600cbab2c3571cbb2
 --
 -- Changes to the original: the module is Main, and Sigma comes from
--- GHC.Sigma, not from a library. The comments in the program describe the
--- compiler at the time of the port; some limits that they name are fixed.
+-- GHC.Sigma, not from a library. Later changes remove the workarounds for
+-- compiler limits that are now fixed.
 module Main where
 
 import Data.Kind (Type)
@@ -77,9 +77,10 @@ varity x V0        = x
 varity f (x :> xs) = varity (f x) xs
 
 ------------------------------------------------------------------------------
--- 3. Implicit Pi. An invisible retained quantifier exists (foreach m.), but
---    the fork won't infer it from the result type, so instances still need a
---    class. Its method returns the Nat paired with a proof, not a singleton.
+-- 3. Implicit Pi. An invisible retained quantifier exists (foreach m.), and
+--    GHC infers it from the expected result type. An instance head binds an
+--    erased n, so an instance still needs a class to get the Nat at run time.
+--    Its method returns the Nat paired with a proof, not a singleton.
 
 vtrunc :: forall x. foreach (m :: Nat). forall (n :: Nat) -> Vec (plus m n) x -> Vec m x
 vtrunc n xs = vtake m n xs
@@ -127,10 +128,9 @@ xpose = Mat . sequenceA . unMat
 vtail :: Vec (S n) x -> Vec n x
 vtail (_ :> xs) = xs
 
--- (vmap, not <$>: the fork can't find Functor (Vec n1) under these GADT givens)
 diagonal :: Matrix x n n -> Vec n x
 diagonal (Mat V0)                = V0
-diagonal (Mat ((x :> _) :> xss)) = x :> diagonal (Mat (vmap vtail xss))
+diagonal (Mat ((x :> _) :> xss)) = x :> diagonal (Mat (vtail <$> xss))
 
 instance NATTY n => Monad (Vec n) where
   xs >>= f = diagonal (Mat (f <$> xs))
@@ -192,153 +192,150 @@ sort [n] = OCons n LeBot (ONil LeTop)
 sort xs  = merge (sort ys) (sort zs) where (ys, zs) = deal xs
 
 ------------------------------------------------------------------------------
--- 5. Evidence. A constructor with a retained field can't have plus in its
---    result index and can't carry (~) contexts either, so every equation
---    becomes an explicit :~: field (written m-before-n: see the Lint bug).
+-- 5. Evidence. The equations are a (~) context after the retained field,
+--    as in the paper.
 
 data Cmp (m :: Nat) (n :: Nat) where
-  LTNat :: foreach (z :: Nat) -> plus m (S z) :~: n -> maxN m n :~: n -> minus m n :~: Z -> Cmp m n
-  EQNat :: m :~: n -> maxN m n :~: m -> minus m n :~: Z -> Cmp m n
-  GTNat :: foreach (z :: Nat) -> m :~: plus n (S z) -> maxN m n :~: m -> minus m n :~: S z -> Cmp m n
+  LTNat :: foreach (z :: Nat) -> (n ~ plus m (S z), maxN m n ~ n, minus m n ~ Z) => Cmp m n
+  EQNat :: (n ~ m, maxN m n ~ m, minus m n ~ Z) => Cmp m n
+  GTNat :: foreach (z :: Nat) -> (m ~ plus n (S z), maxN m n ~ m, minus m n ~ S z) => Cmp m n
 
 cmp :: foreach (m :: Nat) -> foreach (n :: Nat) -> Cmp m n
-cmp Z     Z     = EQNat Refl Refl Refl
-cmp Z     (S n) = LTNat n Refl Refl Refl
-cmp (S m) Z     = GTNat m Refl Refl Refl
+cmp Z     Z     = EQNat
+cmp Z     (S n) = LTNat n
+cmp (S m) Z     = GTNat m
 cmp (S m) (S n) = case cmp m n of
-  LTNat z Refl Refl Refl -> LTNat z Refl Refl Refl
-  EQNat   Refl Refl Refl -> EQNat Refl Refl Refl
-  GTNat z Refl Refl Refl -> GTNat z Refl Refl Refl
+  LTNat z -> LTNat z
+  EQNat   -> EQNat
+  GTNat z -> GTNat z
 
 procrustes :: a -> foreach (m :: Nat) -> foreach (n :: Nat) -> Vec m a -> Vec n a
 procrustes p m n xs = case cmp m n of
-  LTNat z Refl Refl Refl -> vappend xs (vcopies (S z) p)
-  EQNat Refl Refl Refl -> xs
-  GTNat z Refl Refl Refl -> vtake n (S z) xs
+  LTNat z -> vappend xs (vcopies (S z) p)
+  EQNat   -> xs
+  GTNat z -> vtake n (S z) xs
 
 ------------------------------------------------------------------------------
 -- 6. Boxes. Sizes are plain Nat arguments; no :**: of singletons.
 
--- Equations are packed into one MkDim/MkCuts equality that mentions the
--- datatype's indices in declaration order, and Box takes its content type
--- last: both sidestep the fork's Core Lint bug (see the issue repro). That
--- also means Box p isn't a Cut instance any more; its cuts are functions.
-data Dim = MkDim Nat Nat
-
-data Box (w :: Nat) (h :: Nat) (p :: Nat -> Nat -> Type) where
-  Stuff :: p w h -> Box w h p
-  Clear :: Box w h p
-  Hor   :: foreach (w1 :: Nat) -> foreach (w2 :: Nat) -> MkDim w h :~: MkDim (plus w1 w2) h
-        -> Box w1 h p -> Box w2 h p -> Box w h p
-  Ver   :: foreach (h1 :: Nat) -> foreach (h2 :: Nat) -> MkDim w h :~: MkDim w (plus h1 h2)
-        -> Box w h1 p -> Box w h2 p -> Box w h p
+-- The size equation is a (~) context after the fields. Box takes its content
+-- type first, so Box p is a Cut instance.
+data Box (p :: Nat -> Nat -> Type) (w :: Nat) (h :: Nat) where
+  Stuff :: p w h -> Box p w h
+  Clear :: Box p w h
+  Hor   :: foreach (w1 :: Nat) -> foreach (w2 :: Nat)
+        -> Box p w1 h -> Box p w2 h -> (w ~ plus w1 w2) => Box p w h
+  Ver   :: foreach (h1 :: Nat) -> foreach (h2 :: Nat)
+        -> Box p w h1 -> Box p w h2 -> (h ~ plus h1 h2) => Box p w h
 
 juxH :: foreach (w1 :: Nat) (h1 :: Nat) (w2 :: Nat) (h2 :: Nat)
-     -> Box w1 h1 p -> Box w2 h2 p -> Box (plus w1 w2) (maxN h1 h2) p
+     -> Box p w1 h1 -> Box p w2 h2 -> Box p (plus w1 w2) (maxN h1 h2)
 juxH w1 h1 w2 h2 b1 b2 = case cmp h1 h2 of
-  LTNat z Refl Refl Refl -> Hor w1 w2 Refl (Ver h1 (S z) Refl b1 Clear) b2
-  EQNat Refl Refl Refl -> Hor w1 w2 Refl b1 b2
-  GTNat z Refl Refl Refl -> Hor w1 w2 Refl b1 (Ver h2 (S z) Refl b2 Clear)
+  LTNat z -> Hor w1 w2 (Ver h1 (S z) b1 Clear) b2
+  EQNat -> Hor w1 w2 b1 b2
+  GTNat z -> Hor w1 w2 b1 (Ver h2 (S z) b2 Clear)
 
 juxV :: foreach (w1 :: Nat) (h1 :: Nat) (w2 :: Nat) (h2 :: Nat)
-     -> Box w1 h1 p -> Box w2 h2 p -> Box (maxN w1 w2) (plus h1 h2) p
+     -> Box p w1 h1 -> Box p w2 h2 -> Box p (maxN w1 w2) (plus h1 h2)
 juxV w1 h1 w2 h2 b1 b2 = case cmp w1 w2 of
-  LTNat z Refl Refl Refl -> Ver h1 h2 Refl (Hor w1 (S z) Refl b1 Clear) b2
-  EQNat Refl Refl Refl -> Ver h1 h2 Refl b1 b2
-  GTNat z Refl Refl Refl -> Ver h1 h2 Refl b1 (Hor w2 (S z) Refl b2 Clear)
+  LTNat z -> Ver h1 h2 (Hor w1 (S z) b1 Clear) b2
+  EQNat -> Ver h1 h2 b1 b2
+  GTNat z -> Ver h1 h2 b1 (Hor w2 (S z) b2 Clear)
 
 class Cut (p :: Nat -> Nat -> Type) where
   horCut :: foreach (m :: Nat) -> foreach (n :: Nat) -> p (plus m n) h -> (p m h, p n h)
   verCut :: foreach (m :: Nat) -> foreach (n :: Nat) -> p w (plus m n) -> (p w m, p w n)
 
-data Cuts = MkCuts Nat Nat Nat Nat
-
 data CmpCuts (a :: Nat) (b :: Nat) (c :: Nat) (d :: Nat) where
-  LTCuts :: foreach (z :: Nat) -> MkCuts a b c d :~: MkCuts a (plus (S z) d) (plus a (S z)) d -> CmpCuts a b c d
-  EQCuts :: MkCuts a b c d :~: MkCuts a b a b -> CmpCuts a b c d
-  GTCuts :: foreach (z :: Nat) -> MkCuts a b c d :~: MkCuts (plus c (S z)) b c (plus (S z) b) -> CmpCuts a b c d
+  LTCuts :: foreach (z :: Nat) -> (b ~ plus (S z) d, c ~ plus a (S z)) => CmpCuts a b c d
+  EQCuts :: (c ~ a, d ~ b) => CmpCuts a b c d
+  GTCuts :: foreach (z :: Nat) -> (a ~ plus c (S z), d ~ plus (S z) b) => CmpCuts a b c d
 
 cmpCuts :: foreach (a :: Nat) (b :: Nat) (c :: Nat) (d :: Nat)
         -> plus a b ~ plus c d => CmpCuts a b c d
-cmpCuts Z     _ Z     _ = EQCuts Refl
-cmpCuts Z     _ (S c) _ = LTCuts c Refl
-cmpCuts (S a) _ Z     _ = GTCuts a Refl
+cmpCuts Z     _ Z     _ = EQCuts
+cmpCuts Z     _ (S c) _ = LTCuts c
+cmpCuts (S a) _ Z     _ = GTCuts a
 cmpCuts (S a) b (S c) d = case cmpCuts a b c d of
-  LTCuts z Refl -> LTCuts z Refl
-  EQCuts   Refl -> EQCuts Refl
-  GTCuts z Refl -> GTCuts z Refl
+  LTCuts z -> LTCuts z
+  EQCuts   -> EQCuts
+  GTCuts z -> GTCuts z
 
 boxHorCut :: Cut p => foreach (m :: Nat) -> foreach (n :: Nat)
-          -> Box (plus m n) h p -> (Box m h p, Box n h p)
+          -> Box p (plus m n) h -> (Box p m h, Box p n h)
 boxHorCut m n (Stuff p) = case horCut m n p of (p1, p2) -> (Stuff p1, Stuff p2)
 boxHorCut _ _ Clear     = (Clear, Clear)
-boxHorCut m n (Hor w1 w2 Refl b1 b2) = case cmpCuts m n w1 w2 of
-  LTCuts z Refl -> case boxHorCut m (S z) b1 of (b11, b12) -> (b11, Hor (S z) w2 Refl b12 b2)
-  EQCuts Refl   -> (b1, b2)
-  GTCuts z Refl -> case boxHorCut (S z) n b2 of (b21, b22) -> (Hor w1 (S z) Refl b1 b21, b22)
-boxHorCut m n (Ver h1 h2 Refl b1 b2) = case (boxHorCut m n b1, boxHorCut m n b2) of
-  ((b11, b12), (b21, b22)) -> (Ver h1 h2 Refl b11 b21, Ver h1 h2 Refl b12 b22)
+boxHorCut m n (Hor w1 w2 b1 b2) = case cmpCuts m n w1 w2 of
+  LTCuts z -> case boxHorCut m (S z) b1 of (b11, b12) -> (b11, Hor (S z) w2 b12 b2)
+  EQCuts   -> (b1, b2)
+  GTCuts z -> case boxHorCut (S z) n b2 of (b21, b22) -> (Hor w1 (S z) b1 b21, b22)
+boxHorCut m n (Ver h1 h2 b1 b2) = case (boxHorCut m n b1, boxHorCut m n b2) of
+  ((b11, b12), (b21, b22)) -> (Ver h1 h2 b11 b21, Ver h1 h2 b12 b22)
 
 boxVerCut :: Cut p => foreach (m :: Nat) -> foreach (n :: Nat)
-          -> Box w (plus m n) p -> (Box w m p, Box w n p)
+          -> Box p w (plus m n) -> (Box p w m, Box p w n)
 boxVerCut m n (Stuff p) = case verCut m n p of (p1, p2) -> (Stuff p1, Stuff p2)
 boxVerCut _ _ Clear     = (Clear, Clear)
-boxVerCut m n (Ver h1 h2 Refl b1 b2) = case cmpCuts m n h1 h2 of
-  LTCuts z Refl -> case boxVerCut m (S z) b1 of (b11, b12) -> (b11, Ver (S z) h2 Refl b12 b2)
-  EQCuts Refl   -> (b1, b2)
-  GTCuts z Refl -> case boxVerCut (S z) n b2 of (b21, b22) -> (Ver h1 (S z) Refl b1 b21, b22)
-boxVerCut m n (Hor w1 w2 Refl b1 b2) = case (boxVerCut m n b1, boxVerCut m n b2) of
-  ((b11, b12), (b21, b22)) -> (Hor w1 w2 Refl b11 b21, Hor w1 w2 Refl b12 b22)
+boxVerCut m n (Ver h1 h2 b1 b2) = case cmpCuts m n h1 h2 of
+  LTCuts z -> case boxVerCut m (S z) b1 of (b11, b12) -> (b11, Ver (S z) h2 b12 b2)
+  EQCuts   -> (b1, b2)
+  GTCuts z -> case boxVerCut (S z) n b2 of (b21, b22) -> (Ver h1 (S z) b1 b21, b22)
+boxVerCut m n (Hor w1 w2 b1 b2) = case (boxVerCut m n b1, boxVerCut m n b2) of
+  ((b11, b12), (b21, b22)) -> (Hor w1 w2 b11 b21, Hor w1 w2 b12 b22)
 
-instance Cut p => Semigroup (Box w h p) where
+instance Cut p => Semigroup (Box p w h) where
   b <> Clear            = b
   Clear <> b'           = b'
   b@(Stuff _) <> _      = b
-  Hor w1 w2 Refl b1 b2 <> b' = case boxHorCut w1 w2 b' of
-    (b1', b2') -> Hor w1 w2 Refl (b1 <> b1') (b2 <> b2')
-  Ver h1 h2 Refl b1 b2 <> b' = case boxVerCut h1 h2 b' of
-    (b1', b2') -> Ver h1 h2 Refl (b1 <> b1') (b2 <> b2')
+  Hor w1 w2 b1 b2 <> b' = case boxHorCut w1 w2 b' of
+    (b1', b2') -> Hor w1 w2 (b1 <> b1') (b2 <> b2')
+  Ver h1 h2 b1 b2 <> b' = case boxVerCut h1 h2 b' of
+    (b1', b2') -> Ver h1 h2 (b1 <> b1') (b2 <> b2')
 
-instance Cut p => Monoid (Box w h p) where
+instance Cut p => Monoid (Box p w h) where
   mempty = Clear
+
+instance Cut p => Cut (Box p) where
+  horCut = boxHorCut
+  verCut = boxVerCut
 
 ------------------------------------------------------------------------------
 -- 7. Clipping, fitting, cropping. /-/ is just minus.
 
-clipH :: Cut p => foreach (w :: Nat) (x :: Nat) -> Box w h p -> Box (minus w x) h p
+clipH :: Cut p => foreach (w :: Nat) (x :: Nat) -> Box p w h -> Box p (minus w x) h
 clipH w x b = case cmp w x of
-  GTNat d Refl Refl Refl -> snd (boxHorCut x (S d) b)
-  LTNat _ _ _ _ -> Clear
-  EQNat Refl Refl Refl -> Clear
+  GTNat d -> snd (boxHorCut x (S d) b)
+  LTNat _ -> Clear
+  EQNat -> Clear
 
-clipV :: Cut p => foreach (h :: Nat) (y :: Nat) -> Box w h p -> Box w (minus h y) p
+clipV :: Cut p => foreach (h :: Nat) (y :: Nat) -> Box p w h -> Box p w (minus h y)
 clipV h y b = case cmp h y of
-  GTNat d Refl Refl Refl -> snd (boxVerCut y (S d) b)
-  LTNat _ _ _ _ -> Clear
-  EQNat Refl Refl Refl -> Clear
+  GTNat d -> snd (boxVerCut y (S d) b)
+  LTNat _ -> Clear
+  EQNat -> Clear
 
 clip :: Cut p => foreach (w :: Nat) (h :: Nat) (x :: Nat) (y :: Nat)
-     -> Box w h p -> Box (minus w x) (minus h y) p
+     -> Box p w h -> Box p (minus w x) (minus h y)
 clip w h x y b = clipV h y (clipH w x b)
 
-fitH :: Cut p => foreach (w1 :: Nat) (w2 :: Nat) -> Box w1 h p -> Box w2 h p
+fitH :: Cut p => foreach (w1 :: Nat) (w2 :: Nat) -> Box p w1 h -> Box p w2 h
 fitH w1 w2 b = case cmp w1 w2 of
-  LTNat d Refl Refl Refl -> Hor w1 (S d) Refl b Clear
-  EQNat Refl Refl Refl -> b
-  GTNat d Refl Refl Refl -> fst (boxHorCut w2 (S d) b)
+  LTNat d -> Hor w1 (S d) b Clear
+  EQNat -> b
+  GTNat d -> fst (boxHorCut w2 (S d) b)
 
-fitV :: Cut p => foreach (h1 :: Nat) (h2 :: Nat) -> Box w h1 p -> Box w h2 p
+fitV :: Cut p => foreach (h1 :: Nat) (h2 :: Nat) -> Box p w h1 -> Box p w h2
 fitV h1 h2 b = case cmp h1 h2 of
-  LTNat d Refl Refl Refl -> Ver h1 (S d) Refl b Clear
-  EQNat Refl Refl Refl -> b
-  GTNat d Refl Refl Refl -> fst (boxVerCut h2 (S d) b)
+  LTNat d -> Ver h1 (S d) b Clear
+  EQNat -> b
+  GTNat d -> fst (boxVerCut h2 (S d) b)
 
 fit :: Cut p => foreach (w1 :: Nat) (h1 :: Nat) (w2 :: Nat) (h2 :: Nat)
-    -> Box w1 h1 p -> Box w2 h2 p
+    -> Box p w1 h1 -> Box p w2 h2
 fit w1 h1 w2 h2 b = fitV h1 h2 (fitH w1 w2 b)
 
 crop :: Cut p => foreach (x :: Nat) (y :: Nat) (w :: Nat) (h :: Nat) (s :: Nat) (t :: Nat)
-     -> Box s t p -> Box w h p
+     -> Box p s t -> Box p w h
 crop x y w h s t b = fit (minus s x) (minus t y) w h (clip s t x y b)
 
 ------------------------------------------------------------------------------
@@ -346,7 +343,7 @@ crop x y w h s t b = fit (minus s x) (minus t y) w h (clip s t x y b)
 --     needs no existentials at all: the size is a function of the input.
 
 type CharMatrix = Matrix Char
-type CharBox w h = Box w h CharMatrix
+type CharBox w h = Box CharMatrix w h
 
 instance Cut (Matrix e) where
   horCut m n (Mat ess) = let ps = vmap (vchop m n) ess
@@ -356,19 +353,14 @@ instance Cut (Matrix e) where
 renderCharBox :: foreach (w :: Nat) (h :: Nat) -> CharBox w h -> CharMatrix w h
 renderCharBox _ _ (Stuff css) = css
 renderCharBox w h Clear       = Mat (vcopies h (vcopies w ' '))
-renderCharBox w _ (Ver h1 h2 Refl b1 b2) =
+renderCharBox w _ (Ver h1 h2 b1 b2) =
   Mat (unMat (renderCharBox w h1 b1) `vappend` unMat (renderCharBox w h2 b2))
-renderCharBox _ h (Hor w1 w2 Refl b1 b2) =
+renderCharBox _ h (Hor w1 w2 b1 b2) =
   Mat (vcopies h vappend `vapp` unMat (renderCharBox w1 h b1)
                          `vapp` unMat (renderCharBox w2 h b2))
 
 stringsOfCharMatrix :: CharMatrix w h -> [String]
-stringsOfCharMatrix (Mat vs) = vtoList (vmap vtoList vs)
-
--- (Foldable (Vec w) isn't found for these signature-bound w/h either)
-vtoList :: Vec n a -> [a]
-vtoList V0        = []
-vtoList (x :> xs) = x : vtoList xs
+stringsOfCharMatrix (Mat vs) = toList (toList <$> vs)
 
 len :: [a] -> Nat
 len []       = Z
@@ -417,7 +409,7 @@ main = do
   let boxed = map (\l -> "|" ++ l ++ "|")
   putStrLn "-- vtake / vtrunc / varity"
   print (vtake (S (S Z)) (S (S (S Z))) v5)
-  print (vtrunc @_ @(S (S Z)) (S (S Z)) (1 :> 2 :> 3 :> 4 :> V0 :: Vec (S (S (S (S Z)))) Int))
+  print (vtrunc (S (S Z)) (1 :> 2 :> 3 :> 4 :> V0 :: Vec (S (S (S (S Z)))) Int) :: Vec (S (S Z)) Int)
   print (varity (+) (3 :> 4 :> V0 :: Vec (S (S Z)) Int))
 
   putStrLn "-- applicative, matrices, monad"
