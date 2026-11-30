@@ -1383,7 +1383,7 @@ tcCheckRetainedConType validate_domain allow_result allow_context tc_field_mult
     go _ _ (L loc HsForAllTy{}) = quantifier_after_field loc
     -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
     go allow mode (L loc (HsQualTy _ ctxt body))
-      | allow_context, is_result body
+      | allow_context
       = setSrcSpanA loc $
         do { preds <- mapM (field_equality mode) (hsc_ctxt (unLoc ctxt))
            ; (binders, res_ty) <- go allow mode body
@@ -1400,14 +1400,6 @@ tcCheckRetainedConType validate_domain allow_result allow_context tc_field_mult
                   ; unless (allow && retained_result mode checked) $
                       failWithTc $ TcRnRetainedQuantificationError (RetainedConstructorResult checked) }
            ; return ([], res_ty) }
-
-    -- The result follows the context. More fields, binders or contexts do not.
-    is_result (L _ (HsParTy _ ty)) = is_result ty
-    is_result (L _ HsForEachTy{})  = False
-    is_result (L _ HsFunTy{})      = False
-    is_result (L _ HsForAllTy{})   = False
-    is_result (L _ HsQualTy{})     = False
-    is_result _                    = True
 
     field_equality mode pred@(L loc _)
       = do { pred_ty <- tc_lhs_pred mode pred

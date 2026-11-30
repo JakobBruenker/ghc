@@ -65,6 +65,10 @@ cmp (S m) (S n) = case cmp m n of
   EQNat   -> EQNat
   GTNat z -> GTNat z
 
+-- An equality between the fields. The vector pattern can use it.
+data Framed (n :: Nat) where
+  Framed :: foreach (k :: Nat) -> (n ~ S k) => Vec n Char -> Framed n
+
 -- A result index computed from the retained field.
 data CmpA (m :: Nat) (n :: Nat) where
   LTNatA :: foreach (z :: Nat) -> CmpA m (plus m (S z))

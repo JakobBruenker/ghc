@@ -3821,9 +3821,8 @@ pprRetainedQuantificationError reason = case reason of
            <+> ppr (varType binder) <> dot ]
   RetainedConQuantifierAfterField ->
     vcat [ text "In a constructor with a" <+> quotes (text "foreach") <+> text "field,"
-           <+> text "a" <+> quotes (text "forall") <+> text "after a field or a context between fields is not supported yet."
-         , text "Put the" <+> quotes (text "forall") <+> text "binders before the first field."
-           <+> text "Put a context before the first field, or put equalities after the last field." ]
+           <+> text "a" <+> quotes (text "forall") <+> text "after a field is not supported yet."
+         , text "Put the" <+> quotes (text "forall") <+> text "binders before the first field." ]
   RetainedConContextPredicate pred ->
     vcat [ text "In a constructor with a" <+> quotes (text "foreach") <+> text "field,"
            <+> text "a context after the fields can contain only equality constraints."

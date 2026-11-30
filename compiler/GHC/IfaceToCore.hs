@@ -1496,7 +1496,7 @@ tcIfaceDataCons tycon_name tycon if_cons
                    $$ text "User type binders must match the universal and existential binders outside the result equalities.")
       where
         names = [n | Just n <- binders]
-        coercion_bndr (after, IfaceIdBndr _) = after == length args
+        coercion_bndr (after, IfaceIdBndr _) = after >= 0 && after <= length args
         coercion_bndr _ = False
         univ_names = map ifaceBndrName univs
         ex_names = map ifaceBndrName exs

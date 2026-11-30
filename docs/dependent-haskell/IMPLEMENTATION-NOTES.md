@@ -158,15 +158,16 @@ Proposal #378 does not discuss this topic.
   language of the ICFP 2017 paper, a coercion abstraction can occur under a
   relevant abstraction. Proposal #378 does not discuss this case. Proposal
   #402 permits "a free order of quantifiers".
-- **Resolution:** A constructor with a `foreach` field can have a context
-  of `(~)` constraints after its last field. The constraints can mention
-  the fields. The worker takes the coercions after the fields, and a match
-  gives them as Givens after the field patterns.
+- **Resolution:** A constructor with a `foreach` field can have contexts
+  of `(~)` constraints after its fields, also between fields. The
+  constraints can mention the earlier fields. The worker takes each
+  coercion at its position in the telescope, and a match gives it as a
+  Given after the earlier field patterns.
 - **Reason:** The equality mentions a field, so its evidence must come
   after that field. The coercions have no runtime representation.
-- **Status:** Implemented. A class constraint after a field, a context
-  between fields, a `forall` after a field, and a trailing context together
-  with a prefix context or an existential are not supported yet.
+- **Status:** Implemented. A class constraint after a field, a `forall`
+  after a field, and such a context together with a prefix context or an
+  existential are not supported yet.
 
 ### C2. A result index computed from a retained field
 

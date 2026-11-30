@@ -25,6 +25,7 @@ import GHC.Core.Coercion ( MCoercion(..), coercionLKind, mkUnbranchedAxInstCo )
 import GHC.Core.DataCon ( DataCon, dataConRepType, dataConTyCon, dataConTag
                        , dataConRepArgBinders, dataConRepArity, dataConContextFieldCount
                        , dataConHasLateEvidence, dataConSourceArity
+                       , dataConTeleBndrs, ConTeleBndr(..), interleaveAt
                        , dataConUnivTyVars, dataConUserTyVarBinders )
 import GHC.Core.Type ( binderVar, coreFullView, isManyTy, isNativeIndexType
                      , piResultTys, splitInvisPiTys, substTyVar )
@@ -39,12 +40,12 @@ import GHC.HsToCore.Monad
 import GHC.HsToCore.Errors.Types (DsMessage(DsRetainedPackagePatterns, DsLinearRetainedPackageRows))
 import GHC.HsToCore.Utils
 import GHC.Core ( CoreExpr, Expr(Var), splitNativeIndexedPatternEvidence )
-import GHC.Core.TyCo.Rep ( Type(DepFunTy, FunTy, ft_mult) )
+import GHC.Core.TyCo.Rep ( Type(DepFunTy, FunTy, ft_mult, ft_af, ft_res) )
 import GHC.Core.Utils ( applyTypeToArgs )
 import GHC.Core.Make ( mkCoreLets )
 import GHC.Utils.Misc
 import GHC.Types.Id
-import GHC.Types.Var ( isCoVar, isTyVar, updateVarType, varType )
+import GHC.Types.Var ( isCoVar, isTyVar, updateVarType, varType, isInvisibleFunArg )
 import GHC.Types.Var.Env ( mkInScopeSetList )
 import GHC.Types.Var.Set ( mapVarSet, nonDetStrictFoldVarSet )
 import GHC.Types.Name.Env
@@ -470,7 +471,9 @@ matchOneConLike scrut vars ty (eqn1 :| eqns)   -- All eqns for a single construc
                               alt_bndrs = case con1 of
                                 RealDataCon con
                                   | dataConHasLateEvidence con
-                                  -> arg_vars ++ dicts1
+                                  , (tele_dicts, eq_dicts) <- splitAtList (dataConTeleBndrs con) dicts1
+                                  -> interleaveAt (zip (map ctb_after (dataConTeleBndrs con)) tele_dicts)
+                                                  arg_vars ++ eq_dicts
                                   | null tvs1, [proof] <- dicts1, isCoVar proof
                                   , isNativeIndexType (mkTyConApp (dataConTyCon con) arg_tys)
                                   -- See Note [Retained constructor field scope].
@@ -489,14 +492,17 @@ matchOneConLike scrut vars ty (eqn1 :| eqns)   -- All eqns for a single construc
 
     -- See Note [Retained package equation scope].
     retained_fields _ [] = return []
-    retained_fields ty (L _ pat : pats)
+    retained_fields ty pats@(L _ pat : rest)
       = case coreFullView ty of
           DepFunTy _ b _ -> select (mkMultMul mult (idMult b))
+          -- Skip a telescope coercion between fields.
+          -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+          FunTy { ft_af = af, ft_res = res } | isInvisibleFunArg af -> retained_fields res pats
           FunTy { ft_mult = w } -> select (mkMultMul mult w)
           _ -> package_error
       where
         select w = do { field <- selectMatchVar w pat
-                      ; fields <- retained_fields (applyTypeToArgs ty [Var field]) pats
+                      ; fields <- retained_fields (applyTypeToArgs ty [Var field]) rest
                       ; return (field : fields) }
 
     select_indexed_field (L _ (ParPat _ pat)) = select_indexed_field pat

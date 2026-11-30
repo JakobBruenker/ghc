@@ -5801,7 +5801,7 @@ tcConDecl new_or_data dd_info rep_tycon tc_bndrs _ tag_map
            _ -> failWithTc $ TcRnRetainedQuantificationError RetainedPackageDeclaration
        ; skol_info <- mkSkolemInfo (DataConSkol name)
        ; tcCheckRuntimeForAllMatchability (hsOuterMatchability outer_bndrs)
-       ; (tclvl, wanted, (tc_outer, (inner_tvbs, ctxt, (retained, bangs, n_field_eqs, full_ty)))) <-
+       ; (tclvl, wanted, (tc_outer, (inner_tvbs, ctxt, (retained, bangs, field_eq_positions, full_ty)))) <-
            pushLevelAndSolveEqualitiesX "tcConDecl:retained" $
            tcOuterTKBndrs skol_info outer_bndrs $
            tcConDeclTelescope skol_info inner_bndrs $
@@ -5811,12 +5811,11 @@ tcConDecl new_or_data dd_info rep_tycon tc_bndrs _ tag_map
                     (retainedResultAllowed outer_bndrs inner_bndrs args) True
                     (tcDataConMult IsPrefixConGADT) hs_res_ty
               ; let suffix_bang = HsSrcBang NoSourceText NoSrcUnpack NoSrcStrict
-                    -- The result still mentions the TcTyCon here, so this split is safe.
-                    n_field_eqs = length (fst (tcSplitPhiTy
-                                    (snd (splitRetainedConFields retained suffix_ty))))
+                    -- The result still mentions the TcTyCon here, so this walk is safe.
+                    positions = map (+ length prefix) (conTelePositions retained suffix_ty)
               ; return (replicate (length prefix) Nothing ++ retained,
                         map snd prefix ++ map (const suffix_bang) retained,
-                        n_field_eqs,
+                        positions,
                         tcMkScaledFunTysU (map fst prefix) suffix_ty) }
        -- Sort outer binders after solving equalities (#28135).
        ; tc_outer <- scopedSortOuter tc_outer
@@ -5832,9 +5831,8 @@ tcConDecl new_or_data dd_info rep_tycon tc_bndrs _ tag_map
              do { ctxt <- zonkTcTypesToTypesX ctxt
                 ; full_ty <- zonkTcTypeToTypeX full_ty
                 ; return (inf_bndrs, tvbs, ctxt, full_ty) }
-       ; let (arg_tys, fields_res_ty) = splitRetainedConFields retained full_ty
-             -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
-             (field_eqs, res_ty) = splitFieldEqs n_field_eqs fields_res_ty
+       ; let -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+             (arg_tys, field_eqs, res_ty) = splitRetainedConTele retained field_eq_positions full_ty
              res_tmpl = mkDDHeaderTy dd_info rep_tycon tc_bndrs
              (univ_tvs, ex_tvs, user_bndrs, eq_preds, arg_subst)
                = rejigConRes tc_bndrs res_tmpl inf_bndrs tvbs res_ty
@@ -5844,10 +5842,10 @@ tcConDecl new_or_data dd_info rep_tycon tc_bndrs _ tag_map
        -- The zonked type mentions the knot-tied TyCon. Do not force anything
        -- that comes from it here: count the binders on the unzonked type, and
        -- take the spine of the list from the names.
-       ; co_names <- replicateM n_field_eqs (newSysName (mkVarOcc "co"))
-       ; let tele = [ ConTeleBndr (length retained)
+       ; co_names <- mapM (const (newSysName (mkVarOcc "co"))) field_eq_positions
+       ; let tele = [ ConTeleBndr pos
                         (mkCoVar co_name (fieldEqPrimPred (substTy arg_subst (field_eqs !! i))))
-                    | (co_name, i) <- zip co_names [0 :: Int ..] ]
+                    | (co_name, pos, i) <- zip3 co_names field_eq_positions [0 :: Int ..] ]
              -- Keep the field list spine independent of the knot-tied rejig.
              -- See Note [Source retained constructor declarations].
        ; fam_envs <- tcGetFamInstEnvs
@@ -6110,13 +6108,39 @@ boxFieldEqualities preds ty = go ty
                           else mkTyConApp heqTyCon [k1, k2, ty1, ty2]
       | otherwise = pred
 
--- | Split the given number of predicates of a context after the fields.
--- Do not look through synonyms: the result mentions the knot-tied TyCon.
-splitFieldEqs :: Int -> Type -> ([PredType], Type)
-splitFieldEqs 0 ty = ([], ty)
-splitFieldEqs n (FunTy { ft_af = af, ft_arg = arg, ft_res = res })
-  | isInvisibleFunArg af, (args, body) <- splitFieldEqs (n - 1) res = (arg : args, body)
-splitFieldEqs _ ty = pprPanic "splitFieldEqs" (ppr ty)
+-- | The number of fields before each predicate of a retained constructor
+-- telescope. The type is unzonked: it still mentions the TcTyCon.
+-- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+conTelePositions :: [Maybe Id] -> TcType -> [Int]
+conTelePositions = go 0
+  where
+    go n bs (FunTy { ft_af = af, ft_res = res })
+      | isInvisibleFunArg af = n : go n bs res
+    go n (_ : bs) ty = case coreFullView ty of
+      DepFunTy _ _ body       -> go (n + 1) bs body
+      FunTy { ft_res = body } -> go (n + 1) bs body
+      _ -> pprPanic "conTelePositions" (ppr ty)
+    go _ [] _ = []
+
+-- | Split a zonked retained constructor telescope into its fields, the
+-- predicates at the given positions, and the result. Do not look through
+-- synonyms: the result mentions the knot-tied TyCon.
+splitRetainedConTele :: [Maybe Id] -> [Int] -> Type -> ([Scaled Type], [PredType], Type)
+splitRetainedConTele = go 0
+  where
+    go n bs (p : ps) (FunTy { ft_arg = arg, ft_res = res })
+      | p == n, (fields, preds, body) <- go n bs ps res = (fields, arg : preds, body)
+    go n (mb : bs) ps ty = case (mb, ty) of
+      (Just b, DepFunTy _ b' body)
+        | b == b' -> add (Scaled ManyTy (varType b)) body
+      (_, FunTy { ft_mult = mult, ft_arg = arg, ft_res = body })
+        -> add (Scaled mult arg) body
+      _ -> pprPanic "splitRetainedConTele" (ppr ty)
+      where
+        add field body = let (fields, preds, result) = go (n + 1) bs ps body
+                         in (field : fields, preds, result)
+    go _ [] [] ty = ([], [], ty)
+    go _ _ _ ty = pprPanic "splitRetainedConTele" (ppr ty)
 
 -- | Split fields with their explicit metadata, including vacuous binders.
 splitRetainedConFields :: [Maybe Id] -> Type -> ([Scaled Type], Type)

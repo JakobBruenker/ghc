@@ -3031,8 +3031,9 @@ dataConInstPat fss uniqs mult con inst_tys
           zip retained_binders (zip4 id_uniqs id_fss arg_tys arg_strs)
     retained_binders = case dataConRepArgBinders con of
       [] -> []
-      binders -> [Nothing | _ <- dataConOtherTheta con] ++ binders
-                 ++ [Nothing | _ <- dataConLateEvidence con]
+      binders -> [Nothing | _ <- dataConOtherTheta con]
+                 ++ interleaveConTele (dataConTeleBndrs con) (const Nothing) binders
+                 ++ [Nothing | let (_, _, eq_spec, _, _, _) = dataConFullSig con, _ <- eq_spec]
       -- See Note [Retained constructor result equality] and
       -- Note [Constructor telescope after the fields] in GHC.Core.DataCon.
 

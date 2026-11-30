@@ -16,7 +16,7 @@ module GHC.Core.DataCon (
 
         -- ** Equality specs
         EqSpec, mkEqSpec, eqSpecTyVar, eqSpecType,
-        ConTeleBndr(..), validConTeleBndrs,
+        ConTeleBndr(..), validConTeleBndrs, interleaveAt, interleaveConTele, mkConTeleTys,
         eqSpecPair, eqSpecPreds, buildGadtProofs_maybe, dataConGadtProof_maybe,
         dataConGadtSourceCoercions_maybe,
 
@@ -932,21 +932,49 @@ data ConTeleBndr = ConTeleBndr
   }
 
 -- | Check the binders that follow the fields of a retained constructor.
--- Each binder is a nominal equality coercion after the last field. Its type
--- can mention the universals and the retained fields.
--- See Note [Constructor telescope after the fields].
+-- Each binder is a nominal equality coercion. The positions do not decrease.
+-- The type of a binder can mention the universals and the retained fields
+-- before it. See Note [Constructor telescope after the fields].
 validConTeleBndrs :: [TyVar] -> [Maybe Id] -> [ConTeleBndr] -> Bool
 validConTeleBndrs univs arg_binders bndrs
-  = all valid bndrs && sizeVarSet (mkVarSet vars) == length vars
+  = not (null arg_binders)
+    && and (zipWith (<=) positions (drop 1 positions))
+    && all valid bndrs && sizeVarSet (mkVarSet vars) == length vars
   where
     vars = map ctb_var bndrs
-    scope = mkVarSet (univs ++ [b | Just b <- arg_binders])
+    positions = map ctb_after bndrs
+    fields = [b | Just b <- arg_binders]
+    scope_at n = mkVarSet (univs ++ [b | Just b <- take n arg_binders])
     valid (ConTeleBndr after var)
-      = after == length arg_binders && not (null arg_binders)
-        && isCoVar var && not (var `elemVarSet` scope)
+      = after >= 0 && after <= length arg_binders
+        && isCoVar var && var `notElem` univs && var `notElem` fields
         && case getEqPredTys_maybe (varType var) of
-             Just (Nominal, _, _) -> tyCoVarsOfType (varType var) `subVarSet` scope
+             Just (Nominal, _, _) -> tyCoVarsOfType (varType var) `subVarSet` scope_at after
              _ -> False
+
+-- | Put each entry after the given number of elements of the list.
+-- The positions do not decrease. See Note [Constructor telescope after the fields].
+interleaveAt :: [(Arity, a)] -> [a] -> [a]
+interleaveAt = go 0
+  where
+    go n ((p, x) : ps) ys | p <= n = x : go n ps ys
+    go n ps (y : ys) = y : go (n + 1) ps ys
+    go _ ps [] = map snd ps
+
+-- | Put the image of each telescope binder at its position among the fields.
+interleaveConTele :: [ConTeleBndr] -> (ConTeleBndr -> a) -> [a] -> [a]
+interleaveConTele tele f = interleaveAt [(ctb_after b, f b) | b <- tele]
+
+-- | Rebuild a retained field telescope with the telescope coercions at their
+-- positions. See Note [Constructor telescope after the fields].
+mkConTeleTys :: [Maybe Id] -> [Scaled Type] -> [ConTeleBndr] -> Type -> Type
+mkConTeleTys [] args [] res = mkRetainedArgTys [] args res
+mkConTeleTys binders args tele res = go 0 binders args tele
+  where
+    go n bs as (b : bs') | ctb_after b <= n = mkInvisFunTy (varType (ctb_var b)) (go n bs as bs')
+    go n (b : bs) (a : as) tl = mkRetainedArgTys [b] [a] (go (n + 1) bs as tl)
+    go _ [] [] [] = res
+    go _ _ _ _ = panic "mkConTeleTys: misaligned telescope"
 
 -- | A worker field and any coercion needed to recover the source endpoints.
 type GadtProofField = (PredType, Maybe (Either Coercion Coercion))
@@ -1590,8 +1618,8 @@ mkDataConWithTelescope source_order arg_binders tele_bndrs name declared_infix p
       = pprPanic "mkDataConWithTelescope: telescope binders without retained fields" (ppr name)
       | dataConHasLateEvidence con
       = mkInfForAllTys [(unmatchableDataConTy, tv) | tv <- univ_tvs] $
-        mkRetainedArgTys arg_binders orig_arg_tys $
-        mkScaledFunctionTysU (map unrestricted (dataConLateEvidence con)) $
+        mkConTeleTys arg_binders orig_arg_tys tele_bndrs $
+        mkScaledFunctionTysU (map unrestricted (eqSpecPreds eq_spec)) $
         mkTyConApp rep_tycon (mkTyVarTys univ_tvs)
       | NoDataConRep <- rep, not (name `hasKey` heqDataConKey)
       = dataConWrapperTypeUnchecked con
@@ -2188,8 +2216,7 @@ dataConWrapperTypeUnchecked con@(MkData { dcOtherTheta = theta, dcOrigArgTys = a
   | otherwise
   = mkForAllTys [(unmatchableDataConTy, bndr) | bndr <- early] $
     mkInvisFunTys (stupid_theta ++ early_theta) $
-    mkRetainedArgTys arg_binders arg_tys $
-    mkInvisFunTys (map (varType . ctb_var) (dcTeleBndrs con)) $
+    mkConTeleTys arg_binders arg_tys (dcTeleBndrs con) $
     mkForAllTys [(unmatchableDataConTy, bndr) | bndr <- late] $
     mkInvisFunTys late_theta res_ty
   where
@@ -2272,8 +2299,8 @@ dataConHasRetainedResult :: DataCon -> Bool
 dataConHasRetainedResult con
   = not (null (dcOrigArgBinders con)) && not (null (dcEqSpec con))
 
--- | The coercions that the worker takes after the source fields, in order.
--- See Note [Constructor telescope after the fields].
+-- | The coercions that the worker takes after source fields: the telescope
+-- coercions by position, then the EqSpec. See Note [Constructor telescope after the fields].
 dataConLateEvidence :: DataCon -> ThetaType
 dataConLateEvidence con
   | null (dcOrigArgBinders con) = []
@@ -2548,9 +2575,13 @@ equality]. An EqSpec coercion comes last because it is about the result.
 The wrapper supplies the EqSpec coercions. A dcTeleBndrs coercion is an
 argument of the wrapper.
 
-At present each entry is a coercion variable of a nominal equality after
-the last field. Its type can mention the universals and the retained fields.
-The constructor has no existentials and no dcOtherTheta. The coercions have
+At present each entry is a coercion variable of a nominal equality. Its
+type can mention the universals and the retained fields before it. A
+context between fields scopes over the later fields: pattern checking
+brings its Givens in after the earlier field patterns, in one evidence
+group for each position (cpt_ordered_binds), and the Core alternative binds
+the coercion between the fields. The constructor has no existentials and no
+dcOtherTheta. The coercions have
 no runtime representation. The representation and the interface format
 also allow type variables and earlier positions for a later extension.
 

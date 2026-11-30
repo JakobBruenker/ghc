@@ -21,6 +21,10 @@ stretch n xs = case cmp (S Z) n of
 pad :: CmpA (S Z) n -> Vec n Char
 pad (LTNatA z) = vappend ('a' :> V0) (vcopies (S z) '+')
 
+-- The interior equality makes the vector non-empty.
+frameHead :: Framed n -> Char
+frameHead (Framed _ (c :> _)) = c
+
 main = do
   putStrLn (describe (LTNat (S Z) :: Cmp Z (S (S Z))))
   putStrLn (describe (GTNat Z :: Cmp (S Z) Z))
@@ -31,3 +35,4 @@ main = do
   let four = intToNat 4 in putStrLn (vstr (procrustes '.' (S (S Z)) four ('a' :> 'b' :> V0)))
   mapM_ (\k -> let n = intToNat k in putStrLn (vstr (stretch n ('a' :> V0)))) [0, 1, 3]
   let two = intToNat 2 in putStrLn (vstr (pad (LTNatA two)))
+  putStrLn [frameHead (Framed (S Z) ('x' :> 'y' :> V0))]

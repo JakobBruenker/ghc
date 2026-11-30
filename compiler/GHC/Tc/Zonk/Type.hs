@@ -1705,8 +1705,10 @@ zonk_pat p@(ConPat { pat_con = L con_loc con
           -- /kind/ need potential zonking.
           -- cf typecheck/should_compile/tc221.hs
         -- The result coercion can refer to the selected field Id.
+        -- Telescope coercions between fields use the ordered groups below.
+        -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
         ; retained_args <- case con of
-            RealDataCon dc | dataConHasLateEvidence dc -> Just <$> zonkConStuff args
+            RealDataCon dc | dataConHasLateEvidence dc, null ordered_binds -> Just <$> zonkConStuff args
             _ -> pure Nothing
         ; new_evs     <- zonkEvBndrsX evs
         ; (new_binds, new_wrapper, new_args, new_ordered) <- case con of

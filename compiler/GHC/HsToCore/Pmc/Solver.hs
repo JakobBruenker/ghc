@@ -101,7 +101,7 @@ import Data.Coerce
 import Data.Functor.Const (Const(..))
 import Data.Foldable (foldlM, toList)
 import Data.Monoid   (Any(..))
-import Data.List     (sortBy, find)
+import Data.List     (sortBy, find, partition)
 import qualified Data.List.NonEmpty as NE
 import Data.Ord      (comparing)
 
@@ -1959,7 +1959,7 @@ instCon fuel nabla@MkNabla{nabla_ty_st = ty_st} x con = {-# SCC "instCon" #-} Ma
                                      (inst_tys ++ mkTyVarTys ex_bndrs)
               gammas_rep = substTheta subst_rep (eqSpecPreds eq_spec ++ thetas)
           if dataConHasLateEvidence dc
-            then let (values, evidence) = splitAt (dataConSourceArity dc) fields
+            then let (evidence, values) = partition isCoVar fields
                  in pure (ex_bndrs, map varType evidence, values)
             else pure (ex_bndrs, gammas_rep, drop (length thetas) fields)
         _ -> (ex_tvs, gammas,) <$> mapM mkPmId field_tys'

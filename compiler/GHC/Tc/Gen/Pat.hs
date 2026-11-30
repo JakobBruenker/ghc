@@ -1550,11 +1550,16 @@ tcDataConPatWithIndex index (L con_span con_name) data_con pat_ty_scaled
               do { let PrefixCon ann pats = val_arg_pats
                        check_rep = tc_rep_fields mc tenv [] 1 (zipEqual rep_binders arg_tys) pats
                  ; if null ex_tvs' && null theta
-                   then do { (pats', (givens, binds, r)) <- check_rep
-                           ; pure (idHsWrapper, [], givens, binds, [], PrefixCon ann pats', r) }
+                   then do { (pats', (givens, groups, binds, r)) <- check_rep
+                           -- Telescope coercions between fields need ordered groups.
+                           -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+                           ; let (end_binds, ordered)
+                                   | null groups = (binds, [])
+                                   | otherwise   = (emptyTcEvBinds, groups ++ [(length rep_binders, binds)])
+                           ; pure (idHsWrapper, [], givens, end_binds, ordered, PrefixCon ann pats', r) }
                    else do { when (any isEqClassPred theta) warnMonoLocalBinds
                            ; given <- newEvVars (substTheta tenv theta)
-                           ; (binds, (pats', (_, _, r))) <-
+                           ; (binds, (pats', (_, _, _, r))) <-
                                checkConstraints skol ex_tvs' given $
                                  tcConTyArgs tenv penv ex_ty_args check_rep
                            ; pure (idHsWrapper, ex_tvs', given, binds, [], PrefixCon ann pats', r) } }
@@ -1764,17 +1769,35 @@ tcDataConPatWithIndex index (L con_span con_name) data_con pat_ty_scaled
         prepend co b (rco, tys, rb) = (mkTransCo co rco, tys, b `unionBags` rb)
 
     -- The Givens after the fields: the telescope coercions, then the EqSpec.
+    -- A telescope coercion between fields scopes over the later fields. Its
+    -- group records the number of fields before it.
     -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
-    tc_rep_fields _ subst _ _ [] []
-      | null (dataConLateEvidence data_con)
-      = do { r <- thing_inside Nothing; pure ([], ([], emptyTcEvBinds, r)) }
+    tc_rep_fields _ subst _ pos [] []
+      | null end_preds
+      = do { r <- thing_inside Nothing; pure ([], ([], [], emptyTcEvBinds, r)) }
       | otherwise
       = do { let mc = case pe_ctxt penv of { LamPat c -> c; LetPat {} -> PatBindRhs }
            ; skol <- mkSkolemInfo (PatSkol (RealDataCon data_con) mc)
-           ; givens <- newEvVars (substTheta subst (dataConLateEvidence data_con))
+           ; givens <- newEvVars (substTheta subst end_preds)
            ; (binds, r) <- checkConstraints (getSkolemInfo skol) [] givens (thing_inside Nothing)
-           ; pure ([], (givens, binds, r)) }
-    tc_rep_fields mc subst refs pos ((Nothing, arg_ty) : args) (pat : pats)
+           ; pure ([], (givens, [], binds, r)) }
+      where
+        (_, _, eq_spec, _, _, _) = dataConFullSig data_con
+        end_preds = tele_preds_at (pos - 1) ++ eqSpecPreds eq_spec
+    tc_rep_fields mc subst refs pos args pats
+      | not (null args)
+      , preds@(_ : _) <- tele_preds_at (pos - 1)
+      = do { skol <- mkSkolemInfo (PatSkol (RealDataCon data_con) mc)
+           ; givens <- newEvVars (substTheta subst preds)
+           ; (binds, (pats', (later, groups, end_binds, r))) <-
+               checkConstraints (getSkolemInfo skol) [] givens $
+                 tc_rep_field mc subst refs pos args pats
+           ; pure (pats', (givens ++ later, (pos - 1, binds) : groups, end_binds, r)) }
+      | otherwise = tc_rep_field mc subst refs pos args pats
+
+    tele_preds_at n = [varType (ctb_var b) | b <- dataConTeleBndrs data_con, ctb_after b == n]
+
+    tc_rep_field mc subst refs pos ((Nothing, arg_ty) : args) (pat : pats)
       = setSrcSpanA (getLoc pat) $
         do { let orig_ty = scaleScaled (scaledMult pat_ty_scaled) (substScaledTy subst arg_ty)
            ; co <- refine_rep_type (isRetainedVarPat pat) refs (scaledThing orig_ty)
@@ -1783,7 +1806,7 @@ tcDataConPatWithIndex index (L con_span con_name) data_con pat_ty_scaled
            ; (pat', (pats', r)) <- tcConArg (RealDataCon data_con) penv (pos, pat, scaled_ty) $
                                      tc_rep_fields mc subst refs (pos + 1) args pats
            ; pure (wrap_pat pat' : pats', r) }
-    tc_rep_fields mc subst refs pos ((Just template, arg_ty) : args) (pat : pats)
+    tc_rep_field mc subst refs pos ((Just template, arg_ty) : args) (pat : pats)
       = setSrcSpanA (getLoc pat) $
         do { let orig_ty = scaleScaled (scaledMult pat_ty_scaled) (substScaledTy subst arg_ty)
                  as_pat  = split_alias pat
@@ -1808,7 +1831,7 @@ tcDataConPatWithIndex index (L con_span con_name) data_con pat_ty_scaled
                           idx (maybe pat snd as_pat) $ \new_refs ->
                             tc_rep_fields mc subst' (refs ++ new_refs) (pos + 1) args pats
                     ; pure (pat' : pats', r) } }
-    tc_rep_fields _ _ _ _ _ _ = bad_pkg_pat
+    tc_rep_field _ _ _ _ _ _ = bad_pkg_pat
 
     tc_rep_con_field
       :: HsMatchContextRn -> ConLike -> Int -> Maybe (LocatedN Name) -> Id -> LPat GhcRn

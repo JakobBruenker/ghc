@@ -2350,6 +2350,9 @@ reifyDataCon isGadtDataCon tys dc
   -- RetainedGadtC has no field labels.
   | not (null (dataConRepArgBinders dc)), not (null (dataConFieldLabels dc))
   = noTH NamedRetainedRecordCon (dataConWrapperType dc)
+  -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
+  | any ((< dataConSourceArity dc) . ctb_after) (dataConTeleBndrs dc)
+  = noTH InteriorConstructorContext (dataConWrapperType dc)
   | otherwise
   = do { let -- used for H98 data constructors
              (ex_tvs, theta, arg_tys)

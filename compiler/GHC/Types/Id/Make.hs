@@ -751,7 +751,7 @@ mkDataConRep platform dc_bang_opts fam_envs wrap_name data_con
                      -- See Note [Retained constructor result equality] in GHC.Core.DataCon.
                      -- The wrapper passes its telescope coercions on to the worker.
                      -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
-                     ; let args = fields ++ tele_vars
+                     ; let args = interleaveConTele tele ctb_var fields
                      ; return (args, mkCoApps (mkVarApps initial_wrap_app args) refls) }
              else if not (null (dataConRepArgBinders data_con))
                then do { let mb_binders = replicate (length (stupid_theta ++ theta)) Nothing
@@ -808,7 +808,7 @@ mkDataConRep platform dc_bang_opts fam_envs wrap_name data_con
                | Just n <- dataConContextFieldCount data_con
                , (prefix, suffix) <- splitAt n field_dmds
                = prefix ++ dict_dmds ++ suffix
-               | otherwise = dict_dmds ++ field_dmds ++ map (const topDmd) tele_vars
+               | otherwise = dict_dmds ++ interleaveConTele tele (const topDmd) field_dmds
                where
                  field_dmds = map mk_dmd arg_ibangs
                  dict_dmds = replicate (length stupid_theta + length theta) topDmd
@@ -877,11 +877,11 @@ mkDataConRep platform dc_bang_opts fam_envs wrap_name data_con
     ev_tys       = eq_tys ++ theta
     -- A constructor with late evidence has no theta.
     -- See Note [Constructor telescope after the fields] in GHC.Core.DataCon.
-    tele_vars    = map ctb_var (dataConTeleBndrs data_con)
+    tele         = dataConTeleBndrs data_con
+    tele_ty      = unrestricted . varType . ctb_var
     late_evidence = dataConHasLateEvidence data_con
     all_arg_tys
-      | late_evidence = orig_arg_tys ++ map (unrestricted . varType) tele_vars
-                        ++ map unrestricted ev_tys
+      | late_evidence = interleaveConTele tele tele_ty orig_arg_tys ++ map unrestricted ev_tys
       | otherwise = map unrestricted ev_tys ++ orig_arg_tys
     ev_ibangs    = map (const HsLazy) ev_tys
     orig_bangs   = dataConSrcBangs data_con
@@ -892,8 +892,7 @@ mkDataConRep platform dc_bang_opts fam_envs wrap_name data_con
       -- in Note [Desugaring unlifted newtypes] in GHC.Core.SimpleOpt.
       = map unrestricted stupid_theta
       | otherwise
-      = (map unrestricted $ stupid_theta ++ theta) ++ orig_arg_tys
-        ++ map (unrestricted . varType) tele_vars
+      = (map unrestricted $ stupid_theta ++ theta) ++ interleaveConTele tele tele_ty orig_arg_tys
     non_wrap_arg_ty
       | omit_newtype_arg
       , [arg_ty] <- map unrestricted theta ++ orig_arg_tys
@@ -932,7 +931,7 @@ mkDataConRep platform dc_bang_opts fam_envs wrap_name data_con
 
     (rep_tys_w_strs, wrappers)
       = unzip (zipWith (dataConArgRep platform) all_arg_tys all_ibangs)
-    all_ibangs | late_evidence = arg_ibangs ++ map (const HsLazy) tele_vars ++ ev_ibangs
+    all_ibangs | late_evidence = interleaveConTele tele (const HsLazy) arg_ibangs ++ ev_ibangs
                | otherwise = ev_ibangs ++ arg_ibangs
 
     (unboxers, boxers) = unzip wrappers

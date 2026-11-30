@@ -2172,8 +2172,10 @@ lintCoreAlt scrut_index case_bndr scrut_ty _scrut_mult alt_ty alt@(Alt (DataAlt 
             expected_binders
               | dataConHasLateEvidence con
               = null ex_args
-                && map isCoVar field_args == (replicate (dataConSourceArity con) False
-                                              ++ map (const True) (dataConLateEvidence con))
+                && map isCoVar field_args
+                     == (interleaveConTele (dataConTeleBndrs con) (const True)
+                           (replicate (dataConSourceArity con) False)
+                         ++ [True | let (_, _, eq_spec, _, _, _) = dataConFullSig con, _ <- eq_spec])
               | otherwise = all isTyVar ex_args && all (not . isCoVar) field_args
       ; lintL (all (\v -> not (v `elemInScopeSet` in_scope)) args
                && all isLocalId field_args
