@@ -1794,6 +1794,13 @@ instance Diagnostic TcRnMessage where
            2
            (hsep $ punctuate comma $
             map ppr (take maxCons cons) ++ [ ellipsis | lengthExceeds cons maxCons ])
+    TcRnIncompleteTypeCase scrut -> mkSimpleDecorated $
+      vcat [ text "The type case on" <+> quotes (ppr scrut)
+               <+> text "has no catch-all alternative."
+           , text "Type patterns cannot cover every type, so any other type"
+               <+> text "fails with a pattern-match error at runtime."
+           , text "Add a final" <+> quotes (text "_ -> ...")
+               <+> text "alternative to handle the remaining types." ]
     TcRnBadFieldAnnotation n con reason -> mkSimpleDecorated $
       hang (pprBadFieldAnnotationReason reason)
          2 (text "on the" <+> speakNth n
@@ -2791,6 +2798,8 @@ instance Diagnostic TcRnMessage where
       -> WarningWithFlag Opt_WarnPartialFields
     TcRnHasFieldResolvedIncomplete{}
       -> WarningWithFlag Opt_WarnIncompleteRecordSelectors
+    TcRnIncompleteTypeCase{}
+      -> WarningWithFlag Opt_WarnIncompletePatterns
     TcRnBadFieldAnnotation _ _ LazyFieldsDisabled
       -> ErrorWithoutFlag
     TcRnBadFieldAnnotation _ _ UnusableUnpackPragma
@@ -3546,6 +3555,8 @@ instance Diagnostic TcRnMessage where
     TcRnPartialFieldSelector{}
       -> noHints
     TcRnHasFieldResolvedIncomplete{}
+      -> noHints
+    TcRnIncompleteTypeCase{}
       -> noHints
     TcRnBadFieldAnnotation _ _ LazyFieldsDisabled
       -> [suggestExtension LangExt.LazyFieldAnnotations]

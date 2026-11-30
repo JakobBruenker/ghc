@@ -167,8 +167,8 @@ expressions in the static subset as well as ``(type T)``::
     sample = (ex5 Int 42, ex5 (Maybe Char) (Just 'z'))
 
 Inside the body of a ``foreach (a :: Type) ->`` function, ``case`` expressions
-can match the runtime ``Type`` witness directly using unadorned type patterns
-and a catch-all branch::
+can match the runtime ``Type`` witness directly using unadorned type patterns,
+optionally followed by a catch-all branch::
 
     describeType :: foreach (a :: Type) -> Maybe a
     describeType a = case a of
@@ -176,6 +176,12 @@ and a catch-all branch::
       Bool   -> Just True
       [Char] -> Just "ok"
       _      -> Nothing
+
+``Type`` is open, so a type case without a catch-all branch can never be
+exhaustive. Such a case is accepted like any other incomplete match: GHC warns
+under :ghc-flag:`-Wincomplete-patterns`, and a type that matches no
+alternative raises a pattern-match failure at runtime. Use
+``-Werror=incomplete-patterns`` to require a catch-all branch.
 
 Required type arguments (``T2T``) also accept left and right operator sections,
 including sections that capture enclosing ``foreach`` runtime binders::

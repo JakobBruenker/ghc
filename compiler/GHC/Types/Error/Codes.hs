@@ -670,6 +670,7 @@ type family GhcDiagnosticCode c = n | n -> c where
   GhcDiagnosticCode "TcRnAbstractClosedTyFamDecl"                   = 60012
   GhcDiagnosticCode "TcRnPartialFieldSelector"                      = 82712
   GhcDiagnosticCode "TcRnHasFieldResolvedIncomplete"                = 86894
+  GhcDiagnosticCode "TcRnIncompleteTypeCase"                        = 61748
   GhcDiagnosticCode "TcRnSuperclassCycle"                           = 29210
   GhcDiagnosticCode "TcRnDefaultSigMismatch"                        = 72771
   GhcDiagnosticCode "TcRnTyFamResultDisabled"                       = 44012

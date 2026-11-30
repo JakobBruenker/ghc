@@ -3719,6 +3719,26 @@ data TcRnMessage where
                                  -> !Int          -- ^ The max number of constructors reported
                                  -> TcRnMessage
 
+  {-| TcRnIncompleteTypeCase is a warning (controlled by -Wincomplete-patterns)
+      triggered by a runtime type case on a retained @foreach (a :: Type)@
+      binder that has no catch-all alternative. 'Type' is open, so such a case
+      can never be exhaustive; types not matched by any alternative raise a
+      pattern-match failure at runtime.
+      See Note [Runtime Type case refinement via eqTypeRep] in GHC.Tc.Gen.Expr.
+
+      Example(s):
+      f :: foreach (a :: Type) -> Maybe a
+      f a = case a of
+        Int  -> Just 0
+        Bool -> Just True
+
+     Test cases:
+       NativeTypeCaseOpenMissingCatchAll
+       NativeTypeCaseMissingCatchAllRun
+  -}
+  TcRnIncompleteTypeCase :: !Name -- ^ The scrutinised @foreach@ binder
+                         -> TcRnMessage
+
   {-| TcRnBadFieldAnnotation is an error/warning group indicating that a
     strictness/unpack related data type field annotation is invalid.
   -}

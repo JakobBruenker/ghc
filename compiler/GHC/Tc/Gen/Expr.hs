@@ -68,7 +68,7 @@ import GHC.Core.Dependent ( hasNativeDependentExpr, supportsQuickLookType )
 import GHC.Core.Utils (applyTypeToArgs)
 import GHC.Core.UsageEnv
 import GHC.Core.FamInstEnv    ( FamInstEnvs )
-import GHC.Core.Make (mkCoreConApps, rEC_CON_ERROR_ID, tYPE_ERROR_ID)
+import GHC.Core.Make (mkCoreConApps, pAT_ERROR_ID, rEC_CON_ERROR_ID, tYPE_ERROR_ID)
 import GHC.Core.ConLike
 import GHC.Core.DataCon
 import GHC.Core.Class(classTyCon)
@@ -1494,10 +1494,8 @@ Proposal #378 §4.9 allows runtime pattern matching on a retained
 `foreach (a :: Type) ->` binder `a`, whose runtime representation is
 `a_rep :: TypeRep @Type a_tv` for a skolem type variable `a_tv :: Type`.
 
-In `case a of { Int -> e1; Bool -> e2; [Char] -> e3; _ -> def }`, `Type` is an
-open universe, so a final catch-all branch (`_` or a variable pattern) is
-mandatory. Each concrete or in-scope `Typeable` type pattern `PatTy` elaborates
-to:
+In `case a of { Int -> e1; Bool -> e2; [Char] -> e3; _ -> def }`, each concrete
+or in-scope `Typeable` type pattern `PatTy` elaborates to:
 
   case eqTypeRep @Type @Type @a_tv a_rep (type PatTy) of
     Just HRefl -> e_i
@@ -1507,10 +1505,20 @@ Checking `type PatTy` at `TypeRep @Type beta` reuses `instCallWithLocalTypeReps`
 so both standard `Typeable` instances and in-scope `foreach (b :: Type)` witness
 variables supply `Typeable` evidence, while matching `Just HRefl` introduces the
 nominal equality `a_tv ~ PatTy` on the right-hand side.
+
+The final `<next_branch>` is the catch-all alternative (`_` or a variable
+pattern), if there is one. `Type` is an open universe, so a type case without a
+catch-all can never be exhaustive. Like any other incomplete match, it is still
+accepted: the final `Nothing` branch becomes a `patError` call (the same runtime
+failure the desugarer inserts for incomplete `case` expressions), and GHC emits
+`TcRnIncompleteTypeCase` under -Wincomplete-patterns. Because the fallback is an
+ordinary call to an external error function, the advisory totality check (see
+Note [Advisory structural totality report] in GHC.Tc.Gen.Totality) never
+classifies such a binding as checked-structural.
 -}
 
 -- | Elaborate a runtime `Type` pattern match on a `foreach (a :: Type)` witness
--- into nested `eqTypeRep` equality checks with a required final catch-all.
+-- into nested `eqTypeRep` equality checks with an optional final catch-all.
 -- See Note [Runtime Type case refinement via eqTypeRep].
 tcTypeWitnessCase :: Id -> TcType -> TcType
                   -> MatchGroup GhcRn (LHsExpr GhcRn)
@@ -1529,7 +1537,7 @@ tcTypeWitnessCase scrut_id scrut_ty mult matches expected = do
             then pure Nothing
             else case split_type_alts classified of
               Nothing -> failWithTc (TcRnRetainedQuantificationError RetainedCasePatterns)
-              Just (ty_alts, catch_match) -> do
+              Just (ty_alts, mb_catch_match) -> do
                 tcEqMult (OccurrenceOf (idName scrut_id)) mult ManyTy
                 eq_rep_nm <- lookupOrig
                   (mkGhcInternalModule (fsLit "GHC.Internal.Data.Typeable.Internal"))
@@ -1538,10 +1546,21 @@ tcTypeWitnessCase scrut_id scrut_ty mult matches expected = do
                   (mkGhcInternalModule (fsLit "GHC.Internal.Data.Type.Equality"))
                   (mkDataOcc "HRefl")
                 let scrut_var = genLHsVar (idName scrut_id)
-                    fallback_mg = mkMatchGroup (Generated OtherExpansion SkipPmc)
-                                    noAnn (wrapGenSpan [catch_match])
-                    fallback_expr = wrapGenSpan (HsCase CaseAlt scrut_var fallback_mg)
-                    mk_branch (pat_loc, pat_wc_ty, grhss) next_expr =
+                fallback_expr <- case mb_catch_match of
+                  Just catch_match ->
+                    let fallback_mg = mkMatchGroup (Generated OtherExpansion SkipPmc)
+                                        noAnn (wrapGenSpan [catch_match])
+                    in pure (wrapGenSpan (HsCase CaseAlt scrut_var fallback_mg))
+                  Nothing -> do
+                    -- No catch-all: fail at runtime like any incomplete match.
+                    -- See Note [Runtime Type case refinement via eqTypeRep].
+                    addDiagnosticTc (TcRnIncompleteTypeCase (idName scrut_id))
+                    dflags <- getDynFlags
+                    site <- getSrcSpanM
+                    let message = showSDoc dflags (hcat [ppr site, vbar, text "case"])
+                    pure (wrapGenSpan (genHsApps (idName pAT_ERROR_ID)
+                      [genLHsLit (HsStringPrim NoSourceText (bytesFS (mkFastString message)))]))
+                let mk_branch (pat_loc, pat_wc_ty, grhss) next_expr =
                       let k_ty    = wrapGenSpan (XHsType (HsCoreTyRn scrut_kind))
                           a_ty_rn = wrapGenSpan (XHsType (HsCoreTyRn target_ty))
                           c_k1    = wrapGenSpan (HsAppType Nothing (genLHsVar eq_rep_nm) (HsWC [] k_ty))
@@ -1587,8 +1606,10 @@ tcTypeWitnessCase scrut_id scrut_ty mult matches expected = do
     is_catch_all (L _ VarPat{})     = True
     is_catch_all _                  = False
 
-    split_type_alts [Left (Just catch_m)] = Just ([], catch_m)
-    split_type_alts (Right ty_alt : rest@(_ : _)) = do
+    -- One or more type alternatives, optionally followed by a single catch-all.
+    split_type_alts [Left (Just catch_m)] = Just ([], Just catch_m)
+    split_type_alts [] = Just ([], Nothing)
+    split_type_alts (Right ty_alt : rest) = do
       (more, catch_m) <- split_type_alts rest
       pure (ty_alt : more, catch_m)
     split_type_alts _ = Nothing
