@@ -5086,8 +5086,9 @@ GHC.Tc.Gen.SourceClosure. For a mutual group, every member must carry the pragma
 records the names in tcg_terminating and accepts the pragma only at the top
 level. Without DependentTypes the lexer does not know the pragma (Note
 [Pragmas of DependentTypes] in GHC.Parser.Lexer), as in stock GHC. The
-advisory totality report does not read the pragma, so it still reports the
-function as unknown.
+advisory totality report reads tcg_terminating and reports the function and
+its callers as of unknown totality, because the pragma does not prove
+termination.
 -}
 
 sourceTableTyCons :: Bool -> Bool -> LHsBinds GhcTc -> TcM [(Id, TyCon)]
