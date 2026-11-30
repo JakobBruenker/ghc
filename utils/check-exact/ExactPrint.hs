@@ -2768,6 +2768,12 @@ instance ExactPrint (Sig GhcPs) where
     c' <- markEpToken c
     return (SCCFunSig ((o',c'),src) ln' ml')
 
+  exact (TerminatingSig ((o,c),src) ln) = do
+    o' <- markAnnOpen'' o src "{-# TERMINATING"
+    ln' <- markAnnotated ln
+    c' <- markEpToken c
+    return (TerminatingSig ((o',c'),src) ln')
+
   exact (CompleteMatchSig ((o,md,c),src) cs mty) = do
     o' <- markAnnOpen'' o src "{-# COMPLETE"
     cs' <- mapM markAnnotated cs

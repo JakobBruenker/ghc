@@ -177,6 +177,8 @@ instance Diagnostic DsMessage where
                -> mkMsg "MINIMAL pragmas" empty
              ThSCCPragmas
                -> mkMsg "SCC pragmas" empty
+             ThTerminatingPragmas
+               -> mkMsg "TERMINATING pragmas" empty
              ThNoUserInline
                -> mkMsg "NOUSERINLINE" empty
              ThTypeCase

@@ -1929,6 +1929,9 @@ instance HiePass p => ToHie (SigContext (LocatedA (Sig (GhcPass p)))) where
           [ toHie $ (C Use) name
           , maybe (pure []) (locOnly . getLocA) mtxt
           ]
+        TerminatingSig _ name ->
+          [ toHie $ (C Use) name
+          ]
         CompleteMatchSig _ names typ ->
           [ toHie $ map (C Use) names
           , toHie $ fmap (C Use) typ

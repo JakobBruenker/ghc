@@ -406,6 +406,16 @@ data Sig pass
   | SCCFunSig  (XSCCFunSig pass)
                (LIdP pass)    -- Function name
                (Maybe (XRec pass (StringLiteral pass)))
+
+        -- | A termination assertion pragma, under DependentTypes
+        --
+        -- > {-# TERMINATING funName #-}
+        --
+        -- The user asserts that the function terminates. GHC then uses the
+        -- equations of the function in types although it cannot prove
+        -- termination.
+  | TerminatingSig (XTerminatingSig pass)
+                   (LIdP pass)    -- Function name
        -- | A complete match pragma
        --
        -- > {-# COMPLETE C, D [:: T] #-}
@@ -450,6 +460,7 @@ isPragLSig (unXRec @p -> SpecSig {})   = True
 isPragLSig (unXRec @p -> SpecSigE {})  = True
 isPragLSig (unXRec @p -> InlineSig {}) = True
 isPragLSig (unXRec @p -> SCCFunSig {}) = True
+isPragLSig (unXRec @p -> TerminatingSig {}) = True
 isPragLSig (unXRec @p -> CompleteMatchSig {}) = True
 isPragLSig _                    = False
 

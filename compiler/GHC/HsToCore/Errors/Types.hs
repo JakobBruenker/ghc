@@ -198,6 +198,7 @@ data ThRejectionReason
   | ThForeignExport !(LForeignDecl GhcRn)
   | ThMinimalPragmas
   | ThSCCPragmas
+  | ThTerminatingPragmas
   | ThNoUserInline
   | ThExoticFormOfType !(HsType GhcRn)
   | ThAmbiguousRecordSelectors !(HsExpr GhcRn)

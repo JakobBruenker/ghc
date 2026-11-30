@@ -3779,6 +3779,7 @@ signatureOwners :: Sig GhcRn -> [Name]
 signatureOwners (TypeSig _ _ ns _) = map unLoc ns
 signatureOwners (InlineSig _ (L _ n) _) = [n]
 signatureOwners (SCCFunSig _ (L _ n) _) = [n]
+signatureOwners (TerminatingSig _ (L _ n)) = [n]
 signatureOwners (SpecSig _ (L _ n) _ _) = [n]
 signatureOwners (SpecSigE n _ _ _) = [n]
 signatureOwners _ = []

@@ -361,6 +361,7 @@ initTcGblEnv hsc_env hsc_src keep_rn_syntax mod loc =
      ; has_dep_imports      <- newIORef False
      ; used_gre_var         <- newIORef []
      ; source_check         <- newIORef emptySourceCheckState
+     ; terminating_var      <- newIORef emptyNameSet
      ; th_var               <- newIORef False
      ; infer_var            <- newIORef True
      ; infer_reasons_var    <- newIORef emptyMessages
@@ -434,6 +435,7 @@ initTcGblEnv hsc_env hsc_src keep_rn_syntax mod loc =
           , tcg_used_gres          = used_gre_var
           , tcg_has_dep_imports    = has_dep_imports
           , tcg_source_check        = source_check
+          , tcg_terminating         = terminating_var
           , tcg_local_open_demands  = Nothing
           , tcg_local_open_defs     = emptyNameEnv
           , tcg_local_open_owners   = emptyNameEnv

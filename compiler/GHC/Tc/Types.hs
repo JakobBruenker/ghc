@@ -720,6 +720,9 @@ data TcGblEnv
           -- ^ Accumulated source-equation, evaluated-term, and rewrite-rule
           -- dependencies for this module.
 
+        tcg_terminating :: !(TcRef NameSet),
+          -- ^ The functions of this module with a TERMINATING pragma.
+
         tcg_local_open_demands :: Maybe (TcRef [(Name, SrcSpan)]),
           -- ^ Record only the local term heads admitted by the source group renamer.
 
