@@ -125,8 +125,19 @@ closed type family over unmatchable (`%U`, GHC Proposal #242; Kiss et al.,
 ICFP 2019) callback kinds. Every generated equation preserves call-by-need
 definedness (Johann and Voigtländer, Fundam. Inform. 2006; Schmidt-Schauß,
 Sabel, and Machkasova, LMCS 2015):
-  1. Desugared Core and post-Simplifier Core must produce alpha-identical
-     `CoAxBranch` equations (`sameIndexedRow`) or identical traversal recipes.
+  1. GHC compiles the equations from desugared Core. An early table is not
+     compiled again after the Simplifier ('validateEarlyIndexedLookups').
+     Without plugins, HPC, or an active user `RULES` on the owner or a
+     reachable helper, the Simplifier keeps the meaning of the owner. So the
+     equations still describe the code that runs: when the Simplifier
+     inlines a helper, the shape of the Core changes, but the result does
+     not. The nominal certifier uses the same argument for its ordinary
+     tables (Note [Certifying source equations from Core] in
+     GHC.Tc.Gen.SourceTable, item 3). The three conditions stay: with a
+     plugin or HPC, GHC does not accept the early table, and an active user
+     rule gives the error `RetainedSourceRule`. A traversal recipe
+     (`$closure:`, `$substMap:`, `$weaken:`) must still be identical in
+     desugared and post-Simplifier Core.
   2. Constructor fields and scrutinized branches must stay lazy.
   3. Referenced source datatypes and constructors must be exported or ordinarily
      imported, with no active user `RULES` on the owner or reachable helpers.
@@ -2754,8 +2765,13 @@ validateEarlyIndexedLookups plugins_free rules desugared_binds mb_simplified mb_
           (do guard (null companions || (length companions == 1 && hasPrefix "$case:" companions))
               d_w <- checkIndexed False False desug
               checkOnlyCalls exported False (idName owner : maybeToList (idName <$> d_w) ++ helpers) raw_desug raw_rhs
-              _ <- checkIndexed True True simplified
-              whenTidy (\t -> () <$ checkIndexed True True t)) <|>
+              -- After the Simplifier only the rule checks apply.
+              -- See Note [Certifying a checked source closure], item 1.
+              let checkRules sb = do
+                    (actual, raw_s_rhs) <- lookupStage owner True helpers sb
+                    for_ (fst (resolveForwardCseAlias (sb_env sb) actual raw_s_rhs)) (guard . noUserIdRules)
+              checkRules simplified
+              whenTidy checkRules) <|>
             (do guard (null companions || (length companions == 1 && hasPrefix "$weaken:" companions))
                 checkOnlyCalls exported False (idName owner : helpers) raw_desug raw_rhs
                 checkScopeOp exported False d_actual helpers desug d_rhs
