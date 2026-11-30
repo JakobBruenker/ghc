@@ -2117,8 +2117,8 @@ tcTopSrcDeclsThenWith prev_deriv requests group finish = do
         check_current
           | null current = tcTopSrcTablesWith prev_deriv group >>= finish
           | otherwise =
-              tcTopSrcTablesCont True prev_deriv
-                (\derivs extra_demands rest_grp ->
+              tcTopSrcTablesCont True prev_deriv []
+                (\derivs methods extra_demands rest_grp ->
                   let merged_current = current ++
                         [ d | d@(nm, _) <- extra_demands, not (any ((== nm) . fst) current) ]
                       checked_early = mkNameSet
@@ -2135,8 +2135,9 @@ tcTopSrcDeclsThenWith prev_deriv requests group finish = do
                         run_rem
                           | null rem_current = do
                               (envs, _, _) <- tcTopSrcDeclGroupWithMethods Nothing (Just derivs) rest_grp
-                              finish envs
-                          | otherwise = tcIndependentFamilyProducersWith derivs rem_current rest_grp finish
+                              withDeferredMethods methods finish envs
+                          | otherwise = tcIndependentFamilyProducersWith derivs rem_current rest_grp
+                                          (withDeferredMethods methods finish)
                     if null done_early
                       then run_rem
                       else do
@@ -2650,24 +2651,46 @@ constraints differently. Use the ordinary declaration order in that case.
 -- Note [Staging mutually recursive large eliminations].
 tcTopSrcTablesWith :: [DerivInfo] -> HsGroup GhcRn -> TcM (TcGblEnv, TcLclEnv)
 tcTopSrcTablesWith prev_deriv =
-  tcTopSrcTablesCont False prev_deriv $ \derivs extra_demands g ->
+  tcTopSrcTablesCont False prev_deriv [] $ \derivs methods extra_demands g ->
     if null extra_demands
       then do
         (envs, _, _) <- tcTopSrcDeclGroupWithMethods Nothing (Just derivs) g
-        pure envs
+        withDeferredMethods methods pure envs
       else do
         checkLocalOpenDeferrals extra_demands
-        tcIndependentFamilyProducersWith derivs extra_demands g pure
+        tcIndependentFamilyProducersWith derivs extra_demands g (withDeferredMethods methods pure)
+
+-- | Instance methods that an early batch leaves for a later batch: the
+-- default-method Ids, the class declarations and the instance declarations.
+type DeferredMethods = ([Id], [LTyClDecl GhcRn], [InstInfo GhcRn])
+
+-- | Check deferred instance methods in the given environments, then continue.
+withDeferredMethods :: [DeferredMethods]
+                    -> ((TcGblEnv, TcLclEnv) -> TcM (TcGblEnv, TcLclEnv))
+                    -> (TcGblEnv, TcLclEnv) -> TcM (TcGblEnv, TcLclEnv)
+withDeferredMethods [] finish envs = finish envs
+withDeferredMethods methods finish envs = restoreEnvs envs $
+  tcExtendGlobalValEnv (concat [ids | (ids, _, _) <- methods]) $ do
+    bindings <- tcInstDecls2 (concat [classes | (_, classes, _) <- methods])
+                             (concat [infos | (_, _, infos) <- methods])
+    (env, lcl) <- getEnvs
+    env' <- installForgetMTyCons (env { tcg_binds = tcg_binds env ++ bindings })
+    finish (env', lcl)
 
 -- | Return 'True' when any typechecker plugin is active in 'HscEnv'.
 hasTcPlugins :: TcM Bool
 hasTcPlugins =
   not . null . catMaybes . flip mapPlugins tcPlugin . hsc_plugins <$> getTopEnv
 
-tcTopSrcTablesCont :: Bool -> [DerivInfo]
-                   -> ([DerivInfo] -> [(Name, SrcSpan)] -> HsGroup GhcRn -> TcM (TcGblEnv, TcLclEnv))
+-- | Check the early source-table batches of a group, then call the
+-- continuation on the last batch. The continuation receives the deferred
+-- deriving clauses and instance methods of the early batches. It checks the
+-- methods after the last batch with 'withDeferredMethods'.
+tcTopSrcTablesCont :: Bool -> [DerivInfo] -> [DeferredMethods]
+                   -> ([DerivInfo] -> [DeferredMethods] -> [(Name, SrcSpan)] -> HsGroup GhcRn
+                       -> TcM (TcGblEnv, TcLclEnv))
                    -> HsGroup GhcRn -> TcM (TcGblEnv, TcLclEnv)
-tcTopSrcTablesCont has_open_demands prev_deriv finish_cont group = do
+tcTopSrcTablesCont has_open_demands prev_deriv prev_methods finish_cont group = do
     enabled <- xoptM LangExt.DependentTypes
     env <- getGblEnv
     has_tc_plugins <- hasTcPlugins
@@ -2678,7 +2701,7 @@ tcTopSrcTablesCont has_open_demands prev_deriv finish_cont group = do
       , goptM Opt_DeferTypedHoles
       , goptM Opt_DeferOutOfScopeVariables ]
     let use = TableInType (sourceTableExternalTyConOk env)
-        finish = finish_cont prev_deriv []
+        finish = finish_cont prev_deriv prev_methods []
         specialised_in grp = mkNameSet
           [ b
           | XValBindsLR (HsVBG _ sigs) <- [hs_valds grp]
@@ -2693,7 +2716,7 @@ tcTopSrcTablesCont has_open_demands prev_deriv finish_cont group = do
         let early_names = mkNameSet (collectHsValBinders CollNoDictBinders (hs_valds early))
         if isEmptyNameSet early_names
           then case splitMutualLargeElim env needed group of
-                 Just stage -> tcMutualLargeElimStageCont has_open_demands prev_deriv finish_cont stage
+                 Just stage -> tcMutualLargeElimStageCont has_open_demands prev_deriv prev_methods finish_cont stage
                  Nothing
                    | has_open_demands -> finish group
                    | otherwise -> do
@@ -2713,7 +2736,7 @@ tcTopSrcTablesCont has_open_demands prev_deriv finish_cont group = do
                                      && not hpc_mode
                                      && all (\(t, _) -> not (t `elemNameSet` grp_spec)) unresolved))
                        if can_demote
-                         then finish_cont prev_deriv [(t, nameSrcSpan t) | (t, _) <- unresolved] group
+                         then finish_cont prev_deriv prev_methods [(t, nameSrcSpan t) | (t, _) <- unresolved] group
                          else do
                            for_ needed $ \(term, family) ->
                              unless (family `elemNameEnv` tcg_type_env env) $
@@ -2777,7 +2800,7 @@ tcTopSrcTablesCont has_open_demands prev_deriv finish_cont group = do
                 tables_env <- installEarlyTables (tables, companions, helpers)
                 setGblEnv tables_env $
                   withLocalOpenDefinitions local_defs $
-                    tcTopSrcTablesCont has_open_demands (prev_deriv ++ deriving_info) finish_cont rest
+                    tcTopSrcTablesCont has_open_demands (prev_deriv ++ deriving_info) prev_methods finish_cont rest
 
 closedSourceFamilyUsesIn :: HsGroup GhcRn -> Name -> Bool
 closedSourceFamilyUsesIn grp fam = check_closed_uses grp
@@ -3040,10 +3063,11 @@ splitMutualLargeElim _ _ _ = Nothing
 
 -- | Typecheck one mutually recursive large-elimination stage and continue on the remainder.
 -- See Note [Staging mutually recursive large eliminations].
-tcMutualLargeElimStageCont :: Bool -> [DerivInfo]
-                           -> ([DerivInfo] -> [(Name, SrcSpan)] -> HsGroup GhcRn -> TcM (TcGblEnv, TcLclEnv))
+tcMutualLargeElimStageCont :: Bool -> [DerivInfo] -> [DeferredMethods]
+                           -> ([DerivInfo] -> [DeferredMethods] -> [(Name, SrcSpan)] -> HsGroup GhcRn
+                               -> TcM (TcGblEnv, TcLclEnv))
                            -> MutualLargeElimStage -> TcM (TcGblEnv, TcLclEnv)
-tcMutualLargeElimStageCont has_open_demands prev_deriv finish_cont MutualLargeElimStage
+tcMutualLargeElimStageCont has_open_demands prev_deriv prev_methods finish_cont MutualLargeElimStage
   { mles_term         = term
   , mles_family       = fam_name
   , mles_sig_loc      = sig_loc
@@ -3154,7 +3178,7 @@ tcMutualLargeElimStageCont has_open_demands prev_deriv finish_cont MutualLargeEl
                       tables_env <- installEarlyTables ([(owner_B, final_fam)], [], [])
                       setGblEnv tables_env $ do
                         sourceTableFamilyUse final_fam
-                        tcTopSrcTablesCont has_open_demands (prev_deriv ++ deriv_pre ++ deriv_mutual) finish_cont rest_group
+                        tcTopSrcTablesCont has_open_demands (prev_deriv ++ deriv_pre ++ deriv_mutual) prev_methods finish_cont rest_group
 
 {- Note [Scheduling a retained witness projection]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3405,15 +3429,8 @@ tcLocalOpenGroupWith prev_deriv demands group@HsGroup
             unless (fam_nm `elemNameEnv` tcg_type_env env_with_cases || demoted_ok (term, fam_nm)) $
               setSrcSpan (nameSrcSpan term) (addErr (TcRnNoSourceTable term))
           failIfErrsM
-          tcTopSrcDeclsThen (map fst (reverse blocked)) rest $ \rest_envs ->
-            case methods of
-              Nothing -> finish rest_envs
-              Just (dm_ids, classes, infos) -> restoreEnvs rest_envs $
-                tcExtendGlobalValEnv dm_ids $ do
-                  bindings <- tcInstDecls2 classes infos
-                  (env, lcl) <- getEnvs
-                  env' <- installForgetMTyCons (env { tcg_binds = tcg_binds env ++ bindings })
-                  finish (env', lcl)
+          tcTopSrcDeclsThen (map fst (reverse blocked)) rest $
+            withDeferredMethods (maybeToList methods) finish
   where
     externalDeclUsesList :: Data a => a -> [Name]
     externalDeclUsesList node
